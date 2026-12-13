@@ -85,6 +85,20 @@ export interface DiscordProfileConfig {
   notifyOnCrash: boolean;
 }
 
+export interface ScheduledBroadcast {
+  cron: string;
+  message: string;
+}
+
+export interface ScheduleConfig {
+  autoSaveIntervalMin: number;
+  restartCron: string;
+  restartCountdownSec: number;
+  restartMessage: string;
+  backupOnlyWhenOnline: boolean;
+  broadcasts: ScheduledBroadcast[];
+}
+
 export interface ServerProfile {
   id: string;
   name: string;
@@ -96,4 +110,5 @@ export interface ServerProfile {
   adapterOptions: Record<string, unknown>;
   backup: BackupConfig;
   discord?: DiscordProfileConfig;
+  schedules?: ScheduleConfig;
 }

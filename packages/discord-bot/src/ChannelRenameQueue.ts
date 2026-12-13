@@ -70,6 +70,34 @@ export class ChannelRenameQueue {
     this.scheduleFlush(channelId, bucket, this.debounceMs);
   }
 
+  /**
+   * 外部直接完成一次改名（例如測試按鈕立即同步）時，同步更新快取與視窗紀錄，避免重複改名撞限流
+   */
+  recordManualRename(channelId: string, appliedName: string): void {
+    if (this.disposed || !channelId || !appliedName) return;
+    let bucket = this.buckets.get(channelId);
+    if (!bucket) {
+      bucket = {
+        desiredName: appliedName,
+        lastAppliedName: appliedName,
+        historyTimestamps: [],
+        timer: null,
+        inFlight: false,
+      };
+      this.buckets.set(channelId, bucket);
+    } else {
+      if (bucket.timer) {
+        clearTimeout(bucket.timer);
+        bucket.timer = null;
+      }
+      bucket.desiredName = appliedName;
+      bucket.lastAppliedName = appliedName;
+    }
+    const currentTime = this.now();
+    bucket.historyTimestamps = bucket.historyTimestamps.filter((ts) => currentTime - ts < this.windowMs);
+    bucket.historyTimestamps.push(currentTime);
+  }
+
   dispose(): void {
     this.disposed = true;
     for (const bucket of this.buckets.values()) {

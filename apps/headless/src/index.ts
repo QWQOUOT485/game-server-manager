@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDefaultAdapters } from '@gsm/adapters';
-import { loadGlobalConfig, registerCrashGuard, ServerManager } from '@gsm/core';
+import { loadGlobalConfig, registerCrashGuard, Scheduler, ServerManager } from '@gsm/core';
 import { DiscordBotService } from '@gsm/discord-bot';
 import { StatusWebServer } from '@gsm/status-web';
 
@@ -20,6 +20,8 @@ const profiles = manager.loadAllProfiles();
 console.log(`[Headless] 已載入 ${profiles.length} 個伺服器設定檔 (${config.profilesDir})`);
 
 manager.startMonitoring();
+const scheduler = new Scheduler(manager);
+scheduler.start();
 
 let statusWeb: StatusWebServer | null = null;
 if (config.enableStatusWeb) {
@@ -41,6 +43,7 @@ async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`\n[Headless] 收到 ${signal}，正在安全停止服務...`);
+  scheduler.stop();
   manager.stopMonitoring();
   if (discordBot) await discordBot.stop();
   if (statusWeb) await statusWeb.stop();

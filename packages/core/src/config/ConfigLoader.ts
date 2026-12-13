@@ -119,9 +119,20 @@ export function validateProfile(raw: unknown, fileLabel = 'profile'): ServerProf
   const networkRaw = (obj.network ?? {}) as Record<string, unknown>;
   const backupRaw = (obj.backup ?? {}) as Record<string, unknown>;
   const discordRaw = obj.discord as Record<string, unknown> | undefined;
+  const schedulesRaw = (obj.schedules ?? {}) as Record<string, unknown>;
 
   const channelNamesRaw = (discordRaw?.channelNames ?? {}) as Record<string, unknown>;
   const defaults = DEFAULT_CHANNEL_NAMES(id);
+
+  const broadcasts = Array.isArray(schedulesRaw.broadcasts)
+    ? schedulesRaw.broadcasts
+        .filter((b): b is Record<string, unknown> => !!b && typeof b === 'object')
+        .map((b) => ({
+          cron: String(b.cron || '').trim(),
+          message: String(b.message || '').trim(),
+        }))
+        .filter((b) => b.cron && b.message)
+    : [];
 
   return {
     id,
@@ -151,12 +162,12 @@ export function validateProfile(raw: unknown, fileLabel = 'profile'): ServerProf
       outputDir: String(backupRaw.outputDir || ''),
       maxKeep: Math.max(1, Number(backupRaw.maxKeep || 10)),
       backupBeforeShutdown: backupRaw.backupBeforeShutdown === true,
-      cronSchedule: backupRaw.cronSchedule ? String(backupRaw.cronSchedule) : '',
+      cronSchedule: backupRaw.cronSchedule ? String(backupRaw.cronSchedule).trim() : '',
     },
     discord: discordRaw
       ? {
-          statusChannelId: discordRaw.statusChannelId ? String(discordRaw.statusChannelId) : '',
-          announceChannelId: discordRaw.announceChannelId ? String(discordRaw.announceChannelId) : '',
+          statusChannelId: discordRaw.statusChannelId ? String(discordRaw.statusChannelId).trim() : '',
+          announceChannelId: discordRaw.announceChannelId ? String(discordRaw.announceChannelId).trim() : '',
           channelNames: {
             online: String(channelNamesRaw.online || defaults.online),
             starting: String(channelNamesRaw.starting || defaults.starting),
@@ -168,6 +179,16 @@ export function validateProfile(raw: unknown, fileLabel = 'profile'): ServerProf
           notifyOnCrash: discordRaw.notifyOnCrash !== false,
         }
       : undefined,
+    schedules: {
+      autoSaveIntervalMin: Math.max(0, Math.floor(Number(schedulesRaw.autoSaveIntervalMin || 0))),
+      restartCron: schedulesRaw.restartCron ? String(schedulesRaw.restartCron).trim() : '',
+      restartCountdownSec: Math.max(5, Math.floor(Number(schedulesRaw.restartCountdownSec || 60))),
+      restartMessage: String(
+        schedulesRaw.restartMessage || '排程自動重啟，請盡快下線保存進度'
+      ).trim(),
+      backupOnlyWhenOnline: schedulesRaw.backupOnlyWhenOnline !== false,
+      broadcasts,
+    },
   };
 }
 

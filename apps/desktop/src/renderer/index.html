@@ -73,7 +73,9 @@
       <!-- 頁籤切換 -->
       <nav class="tabs" id="main-tabs">
         <button class="tab active" data-tab="overview">總覽 & 主控台</button>
+        <button class="tab" data-tab="players">玩家管理</button>
         <button class="tab" data-tab="backups">世界備份</button>
+        <button class="tab" data-tab="schedules">排程自動化</button>
         <button class="tab" data-tab="settings">伺服器設定</button>
         <button class="tab" data-tab="integrations">全域整合設定</button>
       </nav>
@@ -137,6 +139,55 @@
         </div>
       </section>
 
+      <!-- Tab: 玩家管理 -->
+      <section class="tab-panel" id="tab-players">
+        <div class="panel-card">
+          <div class="panel-head">
+            <div>
+              <h2>線上玩家即時管理</h2>
+              <p id="players-status-hint" class="muted">可對目前在線玩家執行踢出、白名單與管理員授權</p>
+            </div>
+            <button id="btn-players-refresh" class="btn btn-secondary">重新整理名單</button>
+          </div>
+          <div id="players-online-list" class="players-grid"></div>
+        </div>
+
+        <div id="mc-player-lists" class="three-col-grid">
+          <div class="panel-card">
+            <div class="panel-head-sm">
+              <h3>白名單 (Whitelist)</h3>
+            </div>
+            <form class="inline-action-form" data-action="whitelist_add">
+              <input type="text" class="input-flex" placeholder="玩家名稱" required />
+              <button type="submit" class="btn btn-primary">加入</button>
+            </form>
+            <div id="list-whitelist" class="list-stack"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-head-sm">
+              <h3>管理員 (OP)</h3>
+            </div>
+            <form class="inline-action-form" data-action="op">
+              <input type="text" class="input-flex" placeholder="玩家名稱" required />
+              <button type="submit" class="btn btn-warning">設為 OP</button>
+            </form>
+            <div id="list-ops" class="list-stack"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-head-sm">
+              <h3>封禁名單 (Banned)</h3>
+            </div>
+            <form class="inline-action-form" data-action="ban">
+              <input type="text" class="input-flex" placeholder="玩家名稱" required />
+              <button type="submit" class="btn btn-danger">封禁</button>
+            </form>
+            <div id="list-banned" class="list-stack"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- Tab 2: 世界備份 -->
       <section class="tab-panel" id="tab-backups">
         <div class="panel-card">
@@ -168,9 +219,83 @@
         </div>
       </section>
 
+      <!-- Tab: 排程自動化 -->
+      <section class="tab-panel" id="tab-schedules">
+        <form id="schedule-form" class="panel-card form-grid" novalidate>
+          <div class="panel-head span-2">
+            <div>
+              <h2>排程自動化</h2>
+              <p class="muted">設定定時存檔、自動熱備份、自動重啟與定時全服公告（使用本機系統時間）。</p>
+            </div>
+            <button type="submit" class="btn btn-primary">儲存排程設定</button>
+          </div>
+
+          <div class="section-divider span-2">定時存檔</div>
+          <label class="field">
+            <span>自動存檔間隔（分鐘，0 = 關閉）</span>
+            <input type="number" id="sc-autosave-min" min="0" max="1440" value="0" />
+          </label>
+          <div class="field">
+            <span>常用間隔預設</span>
+            <div class="btn-group">
+              <button type="button" class="chip" data-autosave="0">關閉</button>
+              <button type="button" class="chip" data-autosave="15">每 15 分鐘</button>
+              <button type="button" class="chip" data-autosave="30">每 30 分鐘</button>
+              <button type="button" class="chip" data-autosave="60">每 60 分鐘</button>
+            </div>
+          </div>
+
+          <div class="section-divider span-2">定時世界備份（5 欄 Cron 表達式：分 時 日 月 週）</div>
+          <label class="field">
+            <span>備份 Cron 排程（留空 = 關閉）</span>
+            <input type="text" id="sc-backup-cron" placeholder="例如 0 4 * * *（每天凌晨 4:00）" />
+          </label>
+          <div class="field">
+            <span>快捷排程 & 選項</span>
+            <div class="btn-group" style="flex-wrap: wrap; margin-bottom: 6px;">
+              <button type="button" class="chip" data-cron-target="sc-backup-cron" data-cron="">關閉</button>
+              <button type="button" class="chip" data-cron-target="sc-backup-cron" data-cron="0 */4 * * *">每 4 小時</button>
+              <button type="button" class="chip" data-cron-target="sc-backup-cron" data-cron="0 */6 * * *">每 6 小時</button>
+              <button type="button" class="chip" data-cron-target="sc-backup-cron" data-cron="0 4 * * *">每天 04:00</button>
+            </div>
+            <label class="checkbox-inline">
+              <input type="checkbox" id="sc-backup-online-only" checked /> 僅在伺服器運行中才執行排程備份
+            </label>
+          </div>
+
+          <div class="section-divider span-2">定時安全重啟</div>
+          <label class="field">
+            <span>重啟 Cron 排程（留空 = 關閉）</span>
+            <input type="text" id="sc-restart-cron" placeholder="例如 0 5 * * *（每天凌晨 5:00）" />
+          </label>
+          <div class="field">
+            <span>快捷排程</span>
+            <div class="btn-group">
+              <button type="button" class="chip" data-cron-target="sc-restart-cron" data-cron="">關閉</button>
+              <button type="button" class="chip" data-cron-target="sc-restart-cron" data-cron="0 5 * * *">每天 05:00</button>
+              <button type="button" class="chip" data-cron-target="sc-restart-cron" data-cron="0 5 * * 1,4">每週一/四 05:00</button>
+            </div>
+          </div>
+          <label class="field">
+            <span>重啟前倒數秒數</span>
+            <input type="number" id="sc-restart-sec" min="5" max="600" value="60" />
+          </label>
+          <label class="field">
+            <span>重啟前廣播訊息</span>
+            <input type="text" id="sc-restart-msg" value="排程自動重啟，請盡快下線保存進度" />
+          </label>
+
+          <div class="section-divider span-2">定時全服公告</div>
+          <div class="span-2">
+            <div id="sc-broadcast-list" class="broadcast-list"></div>
+            <button type="button" id="btn-add-broadcast" class="btn btn-secondary" style="margin-top: 8px;">＋ 新增一條定時公告</button>
+          </div>
+        </form>
+      </section>
+
       <!-- Tab 3: 伺服器設定 -->
       <section class="tab-panel" id="tab-settings">
-        <form id="profile-form" class="panel-card form-grid">
+        <form id="profile-form" class="panel-card form-grid" novalidate>
           <div class="panel-head span-2">
             <div>
               <h2>伺服器設定檔</h2>
@@ -184,7 +309,7 @@
 
           <label class="field">
             <span>設定檔 ID (不可含空白)</span>
-            <input type="text" id="pf-id" required pattern="[a-zA-Z0-9_-]+" />
+            <input type="text" id="pf-id" required pattern="[a-zA-Z0-9_\-]+" />
           </label>
           <label class="field">
             <span>顯示名稱</span>
@@ -261,7 +386,10 @@
           <div class="section-divider span-2">Discord 頻道同步設定</div>
           <label class="field">
             <span>狀態同步頻道 ID (statusChannelId)</span>
-            <input type="text" id="pf-dc-status-ch" placeholder="留空則不改名頻道" />
+            <div class="inline-sync-row">
+              <input type="text" id="pf-dc-status-ch" placeholder="輸入純數字頻道 ID，留空則不同步" />
+              <button type="button" id="btn-test-dc-sync" class="btn btn-info">儲存並測試同步</button>
+            </div>
           </label>
           <label class="field">
             <span>開關服公告頻道 ID (announceChannelId)</span>
@@ -283,6 +411,11 @@
             <span>離線頻道名稱</span>
             <input type="text" id="pf-dc-name-offline" />
           </label>
+
+          <div class="sticky-save-bar span-2">
+            <span id="pf-dirty-hint" class="muted">設定修改後請記得儲存</span>
+            <button type="submit" class="btn btn-primary">儲存設定檔</button>
+          </div>
         </form>
       </section>
 

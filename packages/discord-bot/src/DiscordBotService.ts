@@ -18,6 +18,16 @@ export interface DiscordBotRuntimeInfo {
   error?: string;
 }
 
+export interface DiscordSyncResult {
+  ok: boolean;
+  channelName?: string;
+  error?: string;
+}
+
+export interface DiscordBotOptions {
+  onStatusChange?: (status: DiscordBotRuntimeInfo) => void;
+}
+
 const STATE_LABEL: Record<ServerLifecycleState, string> = {
   online: '🟢 運行中',
   starting: '🟠 啟動載入中',
@@ -41,7 +51,8 @@ export class DiscordBotService {
 
   constructor(
     private readonly manager: ServerManager,
-    private readonly config: GlobalRuntimeConfig
+    private readonly config: GlobalRuntimeConfig,
+    private readonly options: DiscordBotOptions = {}
   ) {}
 
   getStatus(): DiscordBotRuntimeInfo {
@@ -78,7 +89,9 @@ export class DiscordBotService {
 
     client.once(Events.ClientReady, async (readyClient) => {
       this.botTag = readyClient.user.tag;
+      this.lastError = undefined;
       console.log(`[DiscordBot] 已上線: ${this.botTag}`);
+      this.options.onStatusChange?.(this.getStatus());
       await this.registerSlashCommands(readyClient.user.id);
       this.syncAllChannelNames();
     });
@@ -100,9 +113,10 @@ export class DiscordBotService {
     try {
       await client.login(this.config.discordToken);
     } catch (err) {
-      this.lastError = err instanceof Error ? err.message : String(err);
+      this.lastError = formatDiscordError(err);
       console.error(`[DiscordBot] 登入失敗: ${this.lastError}`);
       await this.stop();
+      this.options.onStatusChange?.(this.getStatus());
     }
 
     return this.getStatus();
@@ -125,6 +139,7 @@ export class DiscordBotService {
       this.botTag = undefined;
       await c.destroy();
     }
+    this.options.onStatusChange?.(this.getStatus());
   }
 
   private subscribeCoreEvents(): void {
@@ -191,7 +206,7 @@ export class DiscordBotService {
     this.unsubscribers = [unsubState, unsubCrash];
   }
 
-  private syncAllChannelNames(): void {
+  syncAllChannelNames(): void {
     if (!this.renameQueue) return;
     for (const snap of this.manager.getSnapshots(false)) {
       const profile = this.manager.getProfile(snap.profileId);
@@ -201,6 +216,51 @@ export class DiscordBotService {
           this.renameQueue.enqueue(profile.discord.statusChannelId, target);
         }
       }
+    }
+  }
+
+  async syncProfileChannel(profileId: string, immediate = false): Promise<DiscordSyncResult> {
+    const profile = this.manager.getProfile(profileId);
+    const snap = this.manager.getSnapshot(profileId);
+    if (!profile || !snap) {
+      return { ok: false, error: `找不到伺服器設定檔 (${profileId})` };
+    }
+    const channelId = profile.discord?.statusChannelId?.trim();
+    if (!channelId) {
+      return { ok: false, error: '尚未填寫狀態同步頻道 ID (statusChannelId)' };
+    }
+    const targetName = profile.discord?.channelNames?.[snap.state];
+    if (!targetName) {
+      return { ok: false, error: `狀態 ${snap.state} 尚未設定對應的頻道名稱` };
+    }
+    if (!this.client?.isReady()) {
+      return {
+        ok: false,
+        error: this.lastError || 'Discord 機器人尚未連線就緒（請先在全域整合設定啟用並填入有效 Token）',
+      };
+    }
+
+    if (!immediate) {
+      this.renameQueue?.enqueue(channelId, targetName);
+      return { ok: true, channelName: targetName };
+    }
+
+    try {
+      const ch = await this.client.channels.fetch(channelId);
+      if (!ch || !('setName' in ch) || typeof ch.setName !== 'function') {
+        return { ok: false, error: '目標頻道不支援更改名稱（請確認為文字或語音頻道 ID）' };
+      }
+      const currentName = 'name' in ch ? String(ch.name) : '';
+      if (currentName !== targetName) {
+        await ch.setName(targetName);
+        this.renameQueue?.recordManualRename(channelId, targetName);
+        console.log(`[DiscordBot] 頻道 ${channelId} 名稱已立即同步為 ${targetName}`);
+      }
+      return { ok: true, channelName: targetName };
+    } catch (err) {
+      const friendly = formatDiscordError(err);
+      console.error(`[DiscordBot] 立即同步頻道 ${channelId} 失敗:`, err);
+      return { ok: false, error: friendly };
     }
   }
 
@@ -358,4 +418,21 @@ export class DiscordBotService {
       return embed;
     });
   }
+}
+
+function formatDiscordError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/Missing Permissions/i.test(msg)) {
+    return '權限不足：請確認 Discord 機器人擁有該頻道的「管理頻道 (Manage Channels)」權限';
+  }
+  if (/Unknown Channel/i.test(msg)) {
+    return '找不到頻道：請確認頻道 ID 是否正確，且機器人已加入該 Discord 伺服器';
+  }
+  if (/Missing Access/i.test(msg)) {
+    return '無法存取該頻道：請確認機器人有權檢視與管理該頻道';
+  }
+  if (/Invalid Form Body|400 Bad Request/i.test(msg)) {
+    return `頻道名稱格式不合 Discord 規範: ${msg}`;
+  }
+  return msg;
 }

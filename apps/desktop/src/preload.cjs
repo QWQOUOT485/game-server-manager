@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('gsm', {
   getInitialState: () => ipcRenderer.invoke('gsm:getInitialState'),
   getConsoleHistory: (profileId) => ipcRenderer.invoke('gsm:getConsoleHistory', profileId),
   listBackups: (profileId) => ipcRenderer.invoke('gsm:listBackups', profileId),
+  getPlayerLists: (profileId) => ipcRenderer.invoke('gsm:getPlayerLists', profileId),
   getGlobalSettings: () => ipcRenderer.invoke('gsm:getGlobalSettings'),
   getLoginItemSetting: () => ipcRenderer.invoke('gsm:getLoginItemSetting'),
 
@@ -21,14 +22,17 @@ contextBridge.exposeInMainWorld('gsm', {
   saveWorld: (profileId) => ipcRenderer.invoke('gsm:saveWorld', profileId),
   sendCommand: (profileId, command) => ipcRenderer.invoke('gsm:sendCommand', profileId, command),
   broadcast: (profileId, message) => ipcRenderer.invoke('gsm:broadcast', profileId, message),
+  runPlayerAction: (profileId, action, playerName, reason) =>
+    ipcRenderer.invoke('gsm:runPlayerAction', profileId, action, playerName, reason),
   createBackup: (profileId) => ipcRenderer.invoke('gsm:createBackup', profileId),
   deleteBackup: (profileId, fileName) => ipcRenderer.invoke('gsm:deleteBackup', profileId, fileName),
   openFolder: (targetPath) => ipcRenderer.invoke('gsm:openFolder', targetPath),
   openExternalUrl: (url) => ipcRenderer.invoke('gsm:openExternalUrl', url),
 
-  // Config actions
+  // Config & Discord actions
   upsertProfile: (profile) => ipcRenderer.invoke('gsm:upsertProfile', profile),
   deleteProfile: (profileId) => ipcRenderer.invoke('gsm:deleteProfile', profileId),
+  testDiscordChannelSync: (profileId) => ipcRenderer.invoke('gsm:testDiscordChannelSync', profileId),
   updateGlobalSettings: (settings) => ipcRenderer.invoke('gsm:updateGlobalSettings', settings),
   setLoginItemSetting: (enabled) => ipcRenderer.invoke('gsm:setLoginItemSetting', enabled),
 

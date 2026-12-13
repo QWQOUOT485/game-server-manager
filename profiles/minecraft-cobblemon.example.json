@@ -60,5 +60,13 @@
     "notifyOnStart": true,
     "notifyOnShutdown": true,
     "notifyOnCrash": true
+  },
+  "schedules": {
+    "autoSaveIntervalMin": 0,
+    "restartCron": "",
+    "restartCountdownSec": 60,
+    "restartMessage": "排程自動重啟，請盡快下線保存進度",
+    "backupOnlyWhenOnline": true,
+    "broadcasts": []
   }
 }

@@ -377,6 +377,172 @@ function populateProfileForm(profile) {
   document.getElementById('pf-dc-name-offline').value = p.discord?.channelNames?.offline || `🔴關-${p.id}`;
 
   document.getElementById('btn-delete-profile').disabled = isNew;
+  setProfileDirty(false);
+}
+
+function setProfileDirty(dirty) {
+  const hint = document.getElementById('pf-dirty-hint');
+  if (!hint) return;
+  if (dirty) {
+    hint.textContent = '尚有未儲存的變更';
+    hint.classList.add('dirty-active');
+  } else {
+    hint.textContent = '設定已同步至磁碟';
+    hint.classList.remove('dirty-active');
+  }
+}
+
+function populateScheduleForm(profile) {
+  const p = profile;
+  const sched = p?.schedules || {};
+  document.getElementById('sc-autosave-min').value = sched.autoSaveIntervalMin ?? 0;
+  document.getElementById('sc-backup-cron').value = p?.backup?.cronSchedule || '';
+  document.getElementById('sc-backup-online-only').checked = sched.backupOnlyWhenOnline !== false;
+  document.getElementById('sc-restart-cron').value = sched.restartCron || '';
+  document.getElementById('sc-restart-sec').value = sched.restartCountdownSec ?? 60;
+  document.getElementById('sc-restart-msg').value =
+    sched.restartMessage || '排程自動重啟，請盡快下線保存進度';
+
+  renderBroadcastRows(sched.broadcasts || []);
+}
+
+function renderBroadcastRows(items) {
+  const container = document.getElementById('sc-broadcast-list');
+  container.innerHTML = '';
+  for (const item of items) {
+    addBroadcastRow(item.cron, item.message);
+  }
+}
+
+function addBroadcastRow(cron = '0 */2 * * *', message = '') {
+  const container = document.getElementById('sc-broadcast-list');
+  const row = document.createElement('div');
+  row.className = 'broadcast-row';
+
+  const cronInput = document.createElement('input');
+  cronInput.type = 'text';
+  cronInput.className = 'bc-cron';
+  cronInput.placeholder = 'Cron (如 */30 * * * *)';
+  cronInput.value = cron;
+
+  const msgInput = document.createElement('input');
+  msgInput.type = 'text';
+  msgInput.className = 'bc-msg';
+  msgInput.placeholder = '廣播公告內容...';
+  msgInput.value = message;
+
+  const delBtn = document.createElement('button');
+  delBtn.type = 'button';
+  delBtn.className = 'btn-ghost-sm';
+  delBtn.textContent = '刪除';
+  delBtn.onclick = () => row.remove();
+
+  row.append(cronInput, msgInput, delBtn);
+  container.appendChild(row);
+}
+
+async function refreshPlayersTab() {
+  const profile = getActiveProfile();
+  const onlineContainer = document.getElementById('players-online-list');
+  const mcListsContainer = document.getElementById('mc-player-lists');
+  const hint = document.getElementById('players-status-hint');
+
+  if (!profile) {
+    onlineContainer.innerHTML = '<div class="muted">請先選擇伺服器</div>';
+    mcListsContainer.classList.add('hidden');
+    return;
+  }
+
+  const snap = getActiveSnapshot();
+  const isOnline = snap?.state === 'online' || snap?.state === 'closing';
+  hint.textContent = isOnline
+    ? '可對目前在線玩家執行踢出、白名單與管理員授權'
+    : '伺服器目前未運行；白名單/OP/封禁名單操作需在開服後才可透過主控台指令生效';
+
+  try {
+    const data = await window.gsm.getPlayerLists(profile.id);
+    const online = data.onlinePlayers || [];
+
+    if (online.length === 0) {
+      onlineContainer.innerHTML = '<div class="muted">目前沒有玩家在線上</div>';
+    } else {
+      onlineContainer.innerHTML = '';
+      for (const pl of online) {
+        const row = document.createElement('div');
+        row.className = 'player-row';
+        const info = document.createElement('div');
+        info.innerHTML = '<strong></strong>';
+        info.querySelector('strong').textContent = pl.level != null ? `${pl.name} (Lv.${pl.level})` : pl.name;
+
+        const actions = document.createElement('div');
+        actions.className = 'btn-group';
+        if (profile.adapter === 'minecraft') {
+          const btns = [
+            { label: '加白名單', action: 'whitelist_add', cls: 'btn-ghost-sm' },
+            { label: '設為 OP', action: 'op', cls: 'btn-ghost-sm' },
+            { label: '踢出', action: 'kick', cls: 'btn-danger-outline btn-ghost-sm' },
+          ];
+          for (const b of btns) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = b.cls;
+            btn.textContent = b.label;
+            btn.onclick = () => void executePlayerAction(b.action, pl.name);
+            actions.appendChild(btn);
+          }
+        }
+        row.append(info, actions);
+        onlineContainer.appendChild(row);
+      }
+    }
+
+    if (profile.adapter === 'minecraft') {
+      mcListsContainer.classList.remove('hidden');
+      renderPlayerListStack('list-whitelist', data.whitelist || [], 'whitelist_remove', '移除');
+      renderPlayerListStack('list-ops', data.ops || [], 'deop', '取消 OP');
+      renderPlayerListStack('list-banned', data.banned || [], 'pardon', '解封');
+    } else {
+      mcListsContainer.classList.add('hidden');
+    }
+  } catch (err) {
+    showToast(`讀取玩家名單失敗：${err.message}`, 'error');
+  }
+}
+
+function renderPlayerListStack(elementId, entries, removeAction, removeLabel) {
+  const container = document.getElementById(elementId);
+  container.innerHTML = '';
+  if (!entries || entries.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'muted';
+    empty.textContent = '目前為空';
+    container.appendChild(empty);
+    return;
+  }
+  for (const item of entries) {
+    const row = document.createElement('div');
+    row.className = 'list-entry';
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = item.name || item.uuid || '(未知)';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn-ghost-sm';
+    btn.textContent = removeLabel;
+    btn.onclick = () => void executePlayerAction(removeAction, item.name);
+    row.append(nameSpan, btn);
+    container.appendChild(row);
+  }
+}
+
+async function executePlayerAction(action, playerName) {
+  if (!state.activeProfileId) return;
+  try {
+    await window.gsm.runPlayerAction(state.activeProfileId, action, playerName);
+    showToast(`已對 ${playerName} 執行操作 (${action})`, 'success');
+    await refreshPlayersTab();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
 }
 
 async function selectProfile(profileId) {
@@ -386,11 +552,13 @@ async function selectProfile(profileId) {
   const history = await window.gsm.getConsoleHistory(profileId);
   state.logs.set(profileId, history || []);
 
+  const active = getActiveProfile();
   renderSidebar();
   renderHeaderAndMetrics();
   renderConsole();
-  populateProfileForm(getActiveProfile());
-  await refreshBackups();
+  populateProfileForm(active);
+  populateScheduleForm(active);
+  await Promise.all([refreshBackups(), refreshPlayersTab()]);
 }
 
 function switchTab(tabName) {
@@ -402,6 +570,8 @@ function switchTab(tabName) {
   });
   if (tabName === 'backups') {
     void refreshBackups();
+  } else if (tabName === 'players') {
+    void refreshPlayersTab();
   }
 }
 
@@ -600,10 +770,24 @@ function wireEvents() {
     await window.gsm.openFolder(p.backup.outputDir);
   });
 
-  // Profile form save & delete
-  document.getElementById('profile-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
+  async function saveProfileFromForm() {
     const id = document.getElementById('pf-id').value.trim();
+    if (!id || !/^[a-zA-Z0-9_-]+$/.test(id)) {
+      showToast('設定檔 ID 只能包含英數字、底線 (_) 與連字號 (-)', 'error');
+      return null;
+    }
+    const name = document.getElementById('pf-name').value.trim();
+    if (!name) {
+      showToast('請輸入伺服器顯示名稱', 'error');
+      return null;
+    }
+    const workingDir = document.getElementById('pf-workdir').value.trim();
+    const executable = document.getElementById('pf-exe').value.trim();
+    if (!workingDir || !executable) {
+      showToast('請填寫伺服器工作目錄與執行檔路徑', 'error');
+      return null;
+    }
+
     const existing = state.profiles.find((p) => p.id === id);
     const argsText = document.getElementById('pf-args').value.trim();
     const args = argsText
@@ -615,13 +799,13 @@ function wireEvents() {
 
     const payload = {
       id,
-      name: document.getElementById('pf-name').value.trim(),
+      name,
       adapter: document.getElementById('pf-adapter').value,
       enabled: document.getElementById('pf-enabled').checked,
       publicVisible: document.getElementById('pf-public').checked,
       launch: {
-        workingDir: document.getElementById('pf-workdir').value.trim(),
-        executable: document.getElementById('pf-exe').value.trim(),
+        workingDir,
+        executable,
         args,
         startupTimeoutSec: existing?.launch?.startupTimeoutSec ?? 300,
         shutdownTimeoutSec: existing?.launch?.shutdownTimeoutSec ?? 180,
@@ -661,6 +845,7 @@ function wireEvents() {
         notifyOnShutdown: existing?.discord?.notifyOnShutdown ?? true,
         notifyOnCrash: existing?.discord?.notifyOnCrash ?? true,
       },
+      schedules: existing?.schedules,
     };
 
     try {
@@ -671,8 +856,98 @@ function wireEvents() {
 
       showToast(`設定檔「${saved.name}」已儲存`, 'success');
       await selectProfile(saved.id);
+      return saved;
     } catch (err) {
       showToast(`儲存失敗：${err.message}`, 'error');
+      return null;
+    }
+  }
+
+  // Profile form save, dirty state & Discord sync test
+  const profileForm = document.getElementById('profile-form');
+  profileForm.addEventListener('input', () => setProfileDirty(true));
+  profileForm.addEventListener('change', () => setProfileDirty(true));
+  profileForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await saveProfileFromForm();
+  });
+
+  document.getElementById('btn-test-dc-sync').addEventListener('click', async () => {
+    const saved = await saveProfileFromForm();
+    if (!saved) return;
+    const res = await window.gsm.testDiscordChannelSync(saved.id);
+    if (res?.ok) {
+      showToast(`Discord 頻道名稱已同步為：${res.channelName}`, 'success');
+    } else {
+      showToast(`Discord 同步失敗：${res?.error || '未知錯誤'}`, 'error');
+    }
+  });
+
+  // Players tab actions
+  document.getElementById('btn-players-refresh').addEventListener('click', () => {
+    void refreshPlayersTab();
+  });
+  document.querySelectorAll('.inline-action-form').forEach((form) => {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = form.querySelector('input');
+      const name = input.value.trim();
+      if (!name) return;
+      await executePlayerAction(form.dataset.action, name);
+      input.value = '';
+    });
+  });
+
+  // Schedules tab actions
+  document.querySelectorAll('[data-autosave]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.getElementById('sc-autosave-min').value = btn.dataset.autosave;
+    });
+  });
+  document.querySelectorAll('[data-cron-target]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.getElementById(btn.dataset.cronTarget).value = btn.dataset.cron;
+    });
+  });
+  document.getElementById('btn-add-broadcast').addEventListener('click', () => {
+    addBroadcastRow('0 */2 * * *', '');
+  });
+  document.getElementById('schedule-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const p = getActiveProfile();
+    if (!p) return;
+
+    const broadcasts = [];
+    document.querySelectorAll('#sc-broadcast-list .broadcast-row').forEach((row) => {
+      const cron = row.querySelector('.bc-cron').value.trim();
+      const message = row.querySelector('.bc-msg').value.trim();
+      if (cron && message) broadcasts.push({ cron, message });
+    });
+
+    const updated = {
+      ...p,
+      backup: {
+        ...p.backup,
+        cronSchedule: document.getElementById('sc-backup-cron').value.trim(),
+      },
+      schedules: {
+        autoSaveIntervalMin: Math.max(0, Number(document.getElementById('sc-autosave-min').value || 0)),
+        restartCron: document.getElementById('sc-restart-cron').value.trim(),
+        restartCountdownSec: Math.max(5, Number(document.getElementById('sc-restart-sec').value || 60)),
+        restartMessage: document.getElementById('sc-restart-msg').value.trim(),
+        backupOnlyWhenOnline: document.getElementById('sc-backup-online-only').checked,
+        broadcasts,
+      },
+    };
+
+    try {
+      const saved = await window.gsm.upsertProfile(updated);
+      const idx = state.profiles.findIndex((x) => x.id === saved.id);
+      if (idx >= 0) state.profiles[idx] = saved;
+      populateScheduleForm(saved);
+      showToast('排程設定已儲存並立即生效', 'success');
+    } catch (err) {
+      showToast(`儲存排程失敗：${err.message}`, 'error');
     }
   });
 

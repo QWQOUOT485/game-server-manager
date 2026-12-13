@@ -25,6 +25,13 @@ export interface ServerCrashedEvent {
   occurredAt: string;
 }
 
+export interface SchedulerTaskEvent {
+  profileId: string;
+  task: 'auto-save' | 'backup' | 'restart' | 'broadcast';
+  detail?: string;
+  occurredAt: string;
+}
+
 export interface GsmEventMap {
   'server:stateChanged': StateChangedEvent;
   'server:snapshotUpdated': ServerSnapshot;
@@ -32,6 +39,8 @@ export interface GsmEventMap {
   'server:crashed': ServerCrashedEvent;
   'backup:completed': BackupRecord;
   'backup:failed': { profileId: string; error: string; occurredAt: string };
+  'scheduler:taskExecuted': SchedulerTaskEvent;
+  'scheduler:taskFailed': SchedulerTaskEvent & { error: string };
 }
 
 /**

@@ -11,10 +11,11 @@ import {
   Tray,
   type MenuItemConstructorOptions,
 } from 'electron';
-import { createDefaultAdapters } from '@gsm/adapters';
+import { createDefaultAdapters, readMinecraftPlayerLists } from '@gsm/adapters';
 import {
   loadGlobalConfig,
   registerCrashGuard,
+  Scheduler,
   ServerManager,
   updateEnvValues,
   type GlobalRuntimeConfig,
@@ -41,6 +42,7 @@ const manager = new ServerManager(config);
 for (const adapter of createDefaultAdapters()) {
   manager.registerAdapter(adapter);
 }
+const scheduler = new Scheduler(manager);
 
 let statusWeb: StatusWebServer | null = null;
 let discordBot: DiscordBotService | null = null;
@@ -227,6 +229,7 @@ async function handleSafeQuit(): Promise<void> {
   }
 
   isQuitting = true;
+  scheduler.stop();
   manager.stopMonitoring();
   if (discordBot) await discordBot.stop();
   if (statusWeb) await statusWeb.stop();
@@ -255,7 +258,12 @@ async function syncIntegrations(): Promise<void> {
     discordBot = null;
   }
   if (config.enableDiscordBot && config.discordToken) {
-    discordBot = new DiscordBotService(manager, config);
+    discordBot = new DiscordBotService(manager, config, {
+      onStatusChange: () => {
+        sendToRenderer('gsm:serviceStatus', getServiceStatusPayload());
+        refreshTray();
+      },
+    });
     await discordBot.start();
   }
 
@@ -277,6 +285,81 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('gsm:listBackups', (_evt, profileId: string) =>
     manager.listBackups(profileId)
+  );
+
+  ipcMain.handle('gsm:getPlayerLists', (_evt, profileId: string) => {
+    const profile = manager.getProfile(profileId);
+    const snap = manager.getSnapshot(profileId);
+    if (!profile) {
+      throw new Error(`找不到伺服器設定檔: ${profileId}`);
+    }
+    const lists =
+      profile.adapter === 'minecraft'
+        ? readMinecraftPlayerLists(profile.launch.workingDir)
+        : { whitelist: [], ops: [], banned: [] };
+    return {
+      adapter: profile.adapter,
+      onlinePlayers: snap?.players ?? [],
+      ...lists,
+    };
+  });
+
+  ipcMain.handle(
+    'gsm:runPlayerAction',
+    async (
+      _evt,
+      profileId: string,
+      action: 'kick' | 'whitelist_add' | 'whitelist_remove' | 'op' | 'deop' | 'ban' | 'pardon',
+      playerName: string,
+      reason?: string
+    ) => {
+      const cleanName = String(playerName || '').replace(/[\r\n]/g, '').trim();
+      if (!cleanName || /\s/.test(cleanName)) {
+        throw new Error('請輸入有效的玩家名稱（不可包含空白）');
+      }
+      const cleanReason = String(reason || '').replace(/[\r\n]/g, '').trim();
+      let cmd = '';
+      switch (action) {
+        case 'kick':
+          cmd = cleanReason ? `kick ${cleanName} ${cleanReason}` : `kick ${cleanName}`;
+          break;
+        case 'whitelist_add':
+          cmd = `whitelist add ${cleanName}`;
+          break;
+        case 'whitelist_remove':
+          cmd = `whitelist remove ${cleanName}`;
+          break;
+        case 'op':
+          cmd = `op ${cleanName}`;
+          break;
+        case 'deop':
+          cmd = `deop ${cleanName}`;
+          break;
+        case 'ban':
+          cmd = cleanReason ? `ban ${cleanName} ${cleanReason}` : `ban ${cleanName}`;
+          break;
+        case 'pardon':
+          cmd = `pardon ${cleanName}`;
+          break;
+        default:
+          throw new Error(`不支援的操作: ${String(action)}`);
+      }
+
+      await manager.sendCommand(profileId, cmd);
+      await new Promise((r) => setTimeout(r, 400));
+
+      const profile = manager.getProfile(profileId);
+      const snap = manager.getSnapshot(profileId);
+      const lists =
+        profile?.adapter === 'minecraft'
+          ? readMinecraftPlayerLists(profile.launch.workingDir)
+          : { whitelist: [], ops: [], banned: [] };
+      return {
+        adapter: profile?.adapter ?? 'generic',
+        onlinePlayers: snap?.players ?? [],
+        ...lists,
+      };
+    }
   );
 
   ipcMain.handle('gsm:getGlobalSettings', () => {
@@ -346,14 +429,27 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('gsm:upsertProfile', (_evt, profile: ServerProfile) => {
     const saved = manager.upsertProfile(profile);
+    scheduler.reloadProfiles();
+    void discordBot?.syncProfileChannel(saved.id, false);
     refreshTray();
     return saved;
   });
 
   ipcMain.handle('gsm:deleteProfile', (_evt, profileId: string) => {
     const ok = manager.removeProfile(profileId);
+    scheduler.reloadProfiles();
     refreshTray();
     return ok;
+  });
+
+  ipcMain.handle('gsm:testDiscordChannelSync', async (_evt, profileId: string) => {
+    if (!discordBot) {
+      return {
+        ok: false,
+        error: 'Discord 機器人未啟動，請先到「全域整合設定」啟用並填入有效 Token',
+      };
+    }
+    return discordBot.syncProfileChannel(profileId, true);
   });
 
   ipcMain.handle(
@@ -407,6 +503,7 @@ app.on('before-quit', (event) => {
 void app.whenReady().then(async () => {
   manager.loadAllProfiles();
   manager.startMonitoring();
+  scheduler.start();
 
   manager.events.on('server:snapshotUpdated', (snap) => {
     sendToRenderer('gsm:snapshotUpdated', snap);

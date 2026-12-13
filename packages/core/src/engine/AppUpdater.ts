@@ -632,26 +632,28 @@ export class AppUpdater {
       // ignore log error
     }
 
-    const systemPs = path.join(
-      process.env.SystemRoot || 'C:\\Windows',
-      'System32',
-      'WindowsPowerShell',
-      'v1.0',
-      'powershell.exe'
-    );
+    const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+    const systemPs = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const psExe = fs.existsSync(systemPs) ? systemPs : 'powershell.exe';
+    const systemWscript = path.join(sysRoot, 'System32', 'wscript.exe');
+    const wscriptExe = fs.existsSync(systemWscript) ? systemWscript : 'wscript.exe';
 
-    const child = spawn(
-      psExe,
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
-      {
-        cwd: opts.workDir,
-        env: cleanEnv,
-        detached: true,
-        windowsHide: true,
-        stdio: 'ignore',
-      }
+    // Launch PowerShell via GUI-subsystem wscript.exe so Node's detached spawn does not silently abort on Windows
+    const psCmd = `"${psExe}" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${scriptPath}"`;
+    const vbsEscaped = psCmd.replace(/"/g, '""');
+    const vbsContent = `CreateObject("WScript.Shell").Run "${vbsEscaped}", 0, False\r\n`;
+    const vbsPath = path.join(opts.workDir, 'launch-update.vbs');
+    fs.writeFileSync(
+      vbsPath,
+      Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(vbsContent, 'utf16le')])
     );
+
+    const child = spawn(wscriptExe, ['//B', '//Nologo', vbsPath], {
+      cwd: opts.workDir,
+      env: cleanEnv,
+      detached: true,
+      stdio: 'ignore',
+    });
     child.on('error', (err) => {
       try {
         fs.appendFileSync(
@@ -666,7 +668,7 @@ export class AppUpdater {
     try {
       fs.appendFileSync(
         logFile,
-        `[${new Date().toISOString()}] [Node] Helper spawned exe=${psExe} pid=${child.pid ?? 'unknown'}\r\n`,
+        `[${new Date().toISOString()}] [Node] Helper spawned wscript=${wscriptExe} vbs=${vbsPath} pid=${child.pid ?? 'unknown'}\r\n`,
         'utf-8'
       );
     } catch {

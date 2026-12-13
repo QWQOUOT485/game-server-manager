@@ -325,5 +325,47 @@ describe('AppUpdater framework', () => {
       expect(fs.existsSync(`${targetExe}.bak`)).toBe(false);
       expect(fs.existsSync(markerOut)).toBe(true);
     });
+
+    it('launches detached updater helper reliably via UTF-16 wscript.exe', async () => {
+      const root = makeTempDir('gsm-e2e-wscript-');
+      const workDir = path.join(root, 'work');
+      fs.mkdirSync(workDir, { recursive: true });
+
+      const targetExe = path.join(root, 'GameServerManager-portable.exe');
+      const downloadedExe = path.join(workDir, 'GameServerManager-0.4.2-portable.exe');
+      const markerOut = path.join(root, 'relaunched-wscript.txt');
+      const relaunchCmd = path.join(root, 'relaunch-marker.cmd');
+      const logFile = path.join(os.tmpdir(), 'gsm-last-update.log');
+
+      fs.writeFileSync(targetExe, 'OLD-WSCRIPT-BINARY');
+      fs.writeFileSync(downloadedExe, 'NEW-WSCRIPT-BINARY-v0.4.2');
+      fs.writeFileSync(relaunchCmd, `@echo off\r\necho OK > "${markerOut}"\r\n`);
+      fs.writeFileSync(logFile, '=== wscript test start ===\r\n', 'utf-8');
+
+      const updater = new AppUpdater({ repo: 'QWQOUOT485/game-server-manager' });
+      const scriptPath = updater.spawnWindowsUpdateHelper({
+        pid: 999999,
+        installMode: 'portable',
+        downloadedFile: downloadedExe,
+        targetPath: targetExe,
+        relaunchExe: relaunchCmd,
+        workDir,
+      });
+      expect(fs.existsSync(scriptPath)).toBe(true);
+      expect(fs.existsSync(path.join(workDir, 'launch-update.vbs'))).toBe(true);
+
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        const logText = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf-8') : '';
+        if (fs.existsSync(markerOut) && logText.includes('[PS] Portable update finished')) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+
+      expect(fs.existsSync(markerOut)).toBe(true);
+      expect(fs.readFileSync(targetExe, 'utf-8')).toBe('NEW-WSCRIPT-BINARY-v0.4.2');
+      expect(fs.readFileSync(logFile, 'utf-8')).toContain('[PS] Portable update finished');
+    }, 20_000);
   }
 });

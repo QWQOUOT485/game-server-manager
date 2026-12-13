@@ -99,6 +99,15 @@ export interface ScheduleConfig {
   broadcasts: ScheduledBroadcast[];
 }
 
+export interface QuickCommandItem {
+  id: string;
+  label: string;
+  command: string;
+  category?: string;
+  confirm?: boolean;
+  fillOnly?: boolean;
+}
+
 export interface ServerProfile {
   id: string;
   name: string;
@@ -111,4 +120,5 @@ export interface ServerProfile {
   backup: BackupConfig;
   discord?: DiscordProfileConfig;
   schedules?: ScheduleConfig;
+  quickCommands?: QuickCommandItem[];
 }

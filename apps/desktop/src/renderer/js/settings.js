@@ -171,6 +171,7 @@
         notifyOnCrash: existing?.discord?.notifyOnCrash ?? true,
       },
       schedules: existing?.schedules,
+      quickCommands: existing?.quickCommands,
     };
 
     try {

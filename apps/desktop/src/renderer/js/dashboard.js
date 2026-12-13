@@ -286,23 +286,6 @@
       }
     });
 
-    document.querySelectorAll('.chip[data-cmd]').forEach((chip) => {
-      chip.addEventListener('click', async () => {
-        const cmd = chip.dataset.cmd;
-        const input = document.getElementById('console-input');
-        if (cmd.endsWith(' ')) {
-          input.value = cmd;
-          input.focus();
-        } else if (G.state.activeProfileId) {
-          try {
-            await window.gsm.sendCommand(G.state.activeProfileId, cmd);
-          } catch (err) {
-            G.showToast(err.message, 'error');
-          }
-        }
-      });
-    });
-
     const consoleInput = document.getElementById('console-input');
     consoleInput.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowUp' && G.state.cmdHistory.length > 0) {

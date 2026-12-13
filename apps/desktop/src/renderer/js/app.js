@@ -26,6 +26,7 @@
     G.renderSidebar();
     G.renderHeaderAndMetrics();
     G.renderConsole();
+    G.renderQuickCommands();
     G.populateProfileForm(active);
     G.populateScheduleForm(active);
     await Promise.all([G.refreshBackups(), G.refreshPlayersTab()]);
@@ -61,6 +62,7 @@
   async function init() {
     wireNavigation();
     G.wireDashboardEvents();
+    G.wireQuickCommandsEvents();
     G.wirePlayersEvents();
     G.wireBackupsEvents();
     G.wireSchedulesEvents();

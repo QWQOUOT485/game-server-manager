@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import type { AdapterKind, ServerLifecycleState, ServerProfile } from '../types/server.js';
+import { getDefaultQuickCommands, sanitizeQuickCommands } from './quickCommands.js';
 
 export interface GlobalRuntimeConfig {
   rootDir: string;
@@ -189,6 +190,9 @@ export function validateProfile(raw: unknown, fileLabel = 'profile'): ServerProf
       backupOnlyWhenOnline: schedulesRaw.backupOnlyWhenOnline !== false,
       broadcasts,
     },
+    quickCommands: Array.isArray(obj.quickCommands)
+      ? sanitizeQuickCommands(obj.quickCommands)
+      : getDefaultQuickCommands(adapter),
   };
 }
 

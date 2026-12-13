@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import { app, ipcMain, shell } from 'electron';
 import { readMinecraftPlayerLists } from '@gsm/adapters';
 import {
+  getDefaultQuickCommands,
   loadGlobalConfig,
   sleep,
   updateEnvValues,
+  type AdapterKind,
   type Scheduler,
   type ServerManager,
   type ServerProfile,
@@ -155,6 +157,23 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   ipcMain.handle('gsm:sendCommand', (_evt, profileId: string, command: string) =>
     manager.sendCommand(profileId, command)
   );
+  ipcMain.handle('gsm:getDefaultQuickCommands', (_evt, adapter: AdapterKind) =>
+    getDefaultQuickCommands(adapter)
+  );
+  ipcMain.handle('gsm:runQuickCommand', async (_evt, profileId: string, lines: string[]) => {
+    const cleanLines = (Array.isArray(lines) ? lines : [])
+      .map((l) => String(l || '').trim())
+      .filter(Boolean);
+    if (cleanLines.length === 0) return 0;
+
+    for (let i = 0; i < cleanLines.length; i += 1) {
+      await manager.sendCommand(profileId, cleanLines[i]!);
+      if (i < cleanLines.length - 1) {
+        await sleep(150);
+      }
+    }
+    return cleanLines.length;
+  });
   ipcMain.handle('gsm:broadcast', (_evt, profileId: string, message: string) =>
     manager.broadcast(profileId, message)
   );

@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('gsm', {
   getConsoleHistory: (profileId) => ipcRenderer.invoke('gsm:getConsoleHistory', profileId),
   listBackups: (profileId) => ipcRenderer.invoke('gsm:listBackups', profileId),
   getPlayerLists: (profileId) => ipcRenderer.invoke('gsm:getPlayerLists', profileId),
+  getDefaultQuickCommands: (adapter) => ipcRenderer.invoke('gsm:getDefaultQuickCommands', adapter),
   getGlobalSettings: () => ipcRenderer.invoke('gsm:getGlobalSettings'),
   getLoginItemSetting: () => ipcRenderer.invoke('gsm:getLoginItemSetting'),
 
@@ -21,6 +22,7 @@ contextBridge.exposeInMainWorld('gsm', {
   restartServer: (profileId, options) => ipcRenderer.invoke('gsm:restartServer', profileId, options),
   saveWorld: (profileId) => ipcRenderer.invoke('gsm:saveWorld', profileId),
   sendCommand: (profileId, command) => ipcRenderer.invoke('gsm:sendCommand', profileId, command),
+  runQuickCommand: (profileId, lines) => ipcRenderer.invoke('gsm:runQuickCommand', profileId, lines),
   broadcast: (profileId, message) => ipcRenderer.invoke('gsm:broadcast', profileId, message),
   runPlayerAction: (profileId, action, playerName, reason) =>
     ipcRenderer.invoke('gsm:runPlayerAction', profileId, action, playerName, reason),

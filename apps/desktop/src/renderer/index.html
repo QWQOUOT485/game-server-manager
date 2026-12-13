@@ -120,10 +120,14 @@
           <div id="console-output" class="console-output"></div>
 
           <div class="console-quick">
-            <span class="quick-label">快捷指令：</span>
-            <button class="chip" data-cmd="list">list</button>
-            <button class="chip" data-cmd="save-all flush">save-all flush</button>
-            <button class="chip" data-cmd="say ">say 廣播...</button>
+            <div class="console-quick-header">
+              <div class="quick-left">
+                <span class="quick-label">快捷指令：</span>
+                <div id="quick-categories" class="quick-cats"></div>
+              </div>
+              <button type="button" id="btn-manage-quickcmds" class="btn-ghost-sm">⚙ 管理快捷指令</button>
+            </div>
+            <div id="quick-cmd-list" class="quick-cmd-list"></div>
           </div>
 
           <form id="console-form" class="console-input-row">
@@ -510,11 +514,78 @@
     </div>
   </div>
 
+  <!-- 快捷指令參數輸入對話框 -->
+  <div id="modal-quickcmd-params" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <form id="qc-params-form" class="modal-card">
+      <h3 id="qc-params-title">執行快捷指令</h3>
+      <div id="qc-params-fields" class="qc-params-fields"></div>
+      <div class="field">
+        <span>指令預覽</span>
+        <pre id="qc-preview" class="qc-preview"></pre>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="qc-params-cancel" class="btn btn-secondary">取消</button>
+        <button type="submit" class="btn btn-primary">送出執行</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- 快捷指令管理對話框 -->
+  <div id="modal-quickcmd-mgr" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-card-wide">
+      <div class="panel-head" style="margin-bottom: 4px;">
+        <div>
+          <h3>管理快捷指令</h3>
+          <p class="muted">支援 <code>{參數}</code> 動態輸入（名稱含「玩家」可快速點選在線玩家），也支援多行巨集指令。</p>
+        </div>
+        <button type="button" id="qc-mgr-load-defaults" class="btn-ghost-sm">載入預設範本</button>
+      </div>
+
+      <div class="qc-mgr-layout">
+        <div id="qc-mgr-list" class="qc-mgr-list"></div>
+
+        <form id="qc-mgr-form" class="qc-mgr-editor">
+          <div class="qc-editor-title" id="qc-editor-title">新增快捷指令</div>
+          <label class="field">
+            <span>按鈕名稱</span>
+            <input type="text" id="qc-ed-label" placeholder="例如：全服廣播、切換白天" required />
+          </label>
+          <label class="field">
+            <span>分類標籤</span>
+            <input type="text" id="qc-ed-category" placeholder="例如：常用、世界、玩家" />
+          </label>
+          <label class="field">
+            <span>指令內容（支援 {參數} 與換行多條指令）</span>
+            <textarea id="qc-ed-command" rows="3" placeholder="例如：tp {玩家} {目標玩家}" required></textarea>
+          </label>
+          <label class="checkbox-inline">
+            <input type="checkbox" id="qc-ed-confirm" /> 執行前跳出二次確認（高風險指令建議勾選）
+          </label>
+          <label class="checkbox-inline">
+            <input type="checkbox" id="qc-ed-fillonly" /> 點擊時僅帶入指令輸入框，不直接送出
+          </label>
+          <div class="btn-group" style="margin-top: 4px;">
+            <button type="submit" class="btn btn-info" id="qc-ed-submit">加入清單</button>
+            <button type="button" class="btn btn-secondary hidden" id="qc-ed-cancel-edit">取消編輯</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" id="qc-mgr-close" class="btn btn-secondary">關閉</button>
+        <button type="button" id="qc-mgr-save" class="btn btn-primary">儲存變更</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast 通知容器 -->
   <div id="toast-container" class="toast-container"></div>
 
   <script src="./js/state.js" charset="UTF-8"></script>
   <script src="./js/dashboard.js" charset="UTF-8"></script>
+  <script src="./js/quickCommands.js" charset="UTF-8"></script>
   <script src="./js/players.js" charset="UTF-8"></script>
   <script src="./js/backups.js" charset="UTF-8"></script>
   <script src="./js/schedules.js" charset="UTF-8"></script>

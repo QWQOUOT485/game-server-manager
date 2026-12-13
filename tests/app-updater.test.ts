@@ -253,12 +253,51 @@ describe('AppUpdater framework', () => {
     expect(unpackedScript).toContain('GetFileNameWithoutExtension($exe)');
     expect(unpackedScript).toContain('$targetPrefix = $targetClean + "\\"');
     expect(unpackedScript).toContain('Unblock-File');
-    expect(unpackedScript).toContain('ZipFile]::ExtractToDirectory');
-    expect(unpackedScript).toContain('Expand-Archive');
+    expect(unpackedScript).toContain('ZipFile]::OpenRead');
+    expect(unpackedScript).toContain('GetFullPath');
+    expect(unpackedScript).toContain('Zip Slip detected');
     expect(unpackedScript).toContain('robocopy');
     expect(unpackedScript).toContain('"gsm-data", "profiles", "backups", "data", "logs", "crash-logs"');
     expect(unpackedScript).toContain('"/XD"');
     expect(unpackedScript).toContain('"/XF", (Join-Path $targetClean ".env")');
+  });
+
+  it('rejects missing SHA256SUMS.txt by default and invalid repo strings', async () => {
+    const dir = makeTempDir('gsm-upd-sec-');
+    const badRepoUpdater = new AppUpdater({ repo: 'owner/repo?foo=bar' });
+    await expect(
+      badRepoUpdater.checkForUpdates({ currentVersion: '0.5.0', installMode: 'unpacked' })
+    ).rejects.toThrow();
+
+    const traversalRepoUpdater = new AppUpdater({ repo: 'owner/..' });
+    await expect(
+      traversalRepoUpdater.checkForUpdates({ currentVersion: '0.5.0', installMode: 'unpacked' })
+    ).rejects.toThrow();
+
+    const updater = new AppUpdater({ repo: 'QWQOUOT485/game-server-manager' });
+    const fakeCheck = {
+      hasUpdate: true,
+      skipped: false,
+      currentVersion: '0.5.3',
+      latestVersion: '0.5.4',
+      tagName: 'v0.5.4',
+      releaseName: 'v0.5.4',
+      releaseNotes: '',
+      releaseUrl: 'https://github.com/QWQOUOT485/game-server-manager/releases/tag/v0.5.4',
+      publishedAt: new Date().toISOString(),
+      installMode: 'unpacked' as const,
+      asset: {
+        name: 'GameServerManager-0.5.4-win-x64.zip',
+        size: 4,
+        downloadUrl: 'https://example.com/a.zip',
+        apiUrl: 'https://example.com/a.zip',
+      },
+      checkedAt: new Date().toISOString(),
+    };
+    const fakeFetch = (async () => new Response('data', { status: 200 })) as typeof fetch;
+    await expect(updater.downloadUpdateAsset(fakeCheck, dir, undefined, fakeFetch)).rejects.toThrow(
+      'SHA256SUMS.txt'
+    );
   });
 
   if (process.platform === 'win32') {

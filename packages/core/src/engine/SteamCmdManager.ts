@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { SteamUpdateConfig } from '../types/server.js';
+import { buildSafeChildEnv } from '../utils/path.js';
 
 export interface SteamCmdDetectResult {
   found: boolean;
@@ -121,13 +122,16 @@ export async function runSteamCmdProcess(
 ): Promise<{ ok: boolean; exitCode: number | null; output: string }> {
   return new Promise((resolve, reject) => {
     const isWinBatch = process.platform === 'win32' && /\.(bat|cmd)$/i.test(executablePath);
+    const safeEnv = buildSafeChildEnv();
     const child = isWinBatch
       ? spawn('cmd.exe', ['/d', '/s', '/c', `"${executablePath}"`, ...args], {
+          env: safeEnv,
           windowsHide: true,
           windowsVerbatimArguments: true,
           stdio: ['ignore', 'pipe', 'pipe'],
         })
       : spawn(executablePath, args, {
+          env: safeEnv,
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'pipe'],
         });

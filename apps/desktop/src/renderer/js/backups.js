@@ -78,7 +78,7 @@
         G.showToast('尚未設定備份輸出資料夾', 'error');
         return;
       }
-      await window.gsm.openFolder(targetDir);
+      await window.gsm.openFolder({ kind: 'backups', profileId: p.id });
     });
   }
 

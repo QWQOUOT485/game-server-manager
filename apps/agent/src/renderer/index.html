@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self';" />
   <title>GSM 接收器節點</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
@@ -24,6 +25,10 @@
         <label class="toggle-inline">
           <input type="checkbox" id="chk-autostart" />
           <span>開機自啟</span>
+        </label>
+        <label class="toggle-inline" title="開啟後，遠端主控端不可新增設定檔、修改執行檔／工作目錄或遠端刪除伺服器檔案">
+          <input type="checkbox" id="chk-security-lock" />
+          <span>安全鎖定</span>
         </label>
         <button type="button" id="btn-check-update" class="btn btn-secondary">檢查更新</button>
       </div>

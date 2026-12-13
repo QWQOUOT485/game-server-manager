@@ -375,7 +375,13 @@
         botAppearanceDraft.bannerDataUri !== undefined
           ? botAppearanceDraft.bannerDataUri
           : botAppearanceDraft.currentBannerUrl;
-      bannerEl.style.backgroundImage = bannerSrc ? `url("${bannerSrc}")` : '';
+      const safeBannerUrl =
+        typeof bannerSrc === 'string' &&
+        (/^(https:\/\/cdn\.discordapp\.com\/[^\s"'()\\]+)$/i.test(bannerSrc) ||
+          /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(bannerSrc))
+          ? bannerSrc
+          : '';
+      bannerEl.style.backgroundImage = safeBannerUrl ? `url("${safeBannerUrl}")` : '';
     }
   }
 
@@ -479,7 +485,7 @@
 
     document.getElementById('btn-open-root-dir').addEventListener('click', () => {
       if (G.state.rootDir) {
-        void window.gsm.openFolder(G.state.rootDir);
+        void window.gsm.openFolder({ kind: 'root' });
       }
     });
 

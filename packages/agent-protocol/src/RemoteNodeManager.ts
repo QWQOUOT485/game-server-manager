@@ -3,17 +3,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   formatHostForUrl,
+  isEncryptedSecretValue,
   normalizeHostInput,
   parseValidPort,
   type BackupRecord,
   type ConsoleLogEvent,
   type MetricsPoint,
   type PlayerPlaytimeStats,
+  type SecretCipher,
   type ServerAlertEvent,
   type ServerProfile,
   type ServerSnapshot,
   type StopOptions,
 } from '@gsm/core';
+import { signAgentRequest } from './AgentServer.js';
 import {
   buildRemoteServerId,
   type AgentHostInfo,
@@ -52,12 +55,36 @@ const RECONNECT_BACKOFF_MS = [1500, 3000, 5000, 10_000];
 export class RemoteNodeManager {
   private readonly nodes = new Map<string, NodeRuntime>();
   private started = false;
+  private secretCipher: SecretCipher | null = null;
 
   constructor(
     private readonly storagePath: string,
-    private readonly callbacks: RemoteNodeCallbacks = {}
+    private readonly callbacks: RemoteNodeCallbacks = {},
+    secretCipher?: SecretCipher | null
   ) {
+    this.secretCipher = secretCipher ?? null;
     this.loadFromDisk();
+  }
+
+  setSecretCipher(cipher: SecretCipher | null): void {
+    this.secretCipher = cipher;
+    // Re-read encrypted keys cleanly once DPAPI is ready
+    this.nodes.clear();
+    this.loadFromDisk();
+    if (this.nodes.size > 0) {
+      this.saveToDisk();
+    }
+  }
+
+  private buildAuthHeaders(pairingKey: string, method: string, pathWithQuery: string): Record<string, string> {
+    const ts = String(Date.now());
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const sig = signAgentRequest(pairingKey, method, pathWithQuery, ts, nonce);
+    return {
+      'X-GSM-Auth-Ts': ts,
+      'X-GSM-Auth-Nonce': nonce,
+      'X-GSM-Auth-Sig': sig,
+    };
   }
 
   start(): void {
@@ -96,6 +123,7 @@ export class RemoteNodeManager {
         lastError: rt.lastError,
         latencyMs: rt.latencyMs,
         hostInfo: rt.hostInfo,
+        fingerprint: rt.config.fingerprint || rt.hostInfo?.fingerprint,
         serverCount: snaps.length,
         onlineServerCount: snaps.filter((s) => s.state === 'online').length,
         lastConnectedAt: rt.lastConnectedAt,
@@ -147,10 +175,10 @@ export class RemoteNodeManager {
     if (!host) throw new Error('請輸入機台 IP 或主機名稱');
     if (!pairingKey) throw new Error('請輸入配對金鑰');
 
-    // Verify connectivity and pairing key immediately before persisting
+    // Verify connectivity and pairing key immediately via HMAC-SHA256 before persisting
     const start = Date.now();
     const res = await fetch(`http://${formatHostForUrl(host)}:${port}/api/v1/agent/info`, {
-      headers: { Authorization: `Bearer ${pairingKey}` },
+      headers: this.buildAuthHeaders(pairingKey, 'GET', '/api/v1/agent/info'),
       signal: AbortSignal.timeout(4000),
     });
     if (res.status === 401 || res.status === 429) {
@@ -173,6 +201,7 @@ export class RemoteNodeManager {
       host,
       port,
       pairingKey,
+      ...(hostInfo?.fingerprint ? { fingerprint: hostInfo.fingerprint } : {}),
       addedAt: existing?.config.addedAt || new Date().toISOString(),
     };
 
@@ -524,7 +553,7 @@ export class RemoteNodeManager {
     const res = await fetch(`http://${formatHostForUrl(rt.config.host)}:${rt.config.port}${urlPath}`, {
       method,
       headers: {
-        Authorization: `Bearer ${rt.config.pairingKey}`,
+        ...this.buildAuthHeaders(rt.config.pairingKey, method, urlPath),
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -555,11 +584,46 @@ export class RemoteNodeManager {
       connectTimer.unref?.();
       try {
         const start = Date.now();
+        // TOFU fingerprint check before subscribing to SSE
+        const infoRes = await fetch(
+          `http://${formatHostForUrl(rt.config.host)}:${rt.config.port}/api/v1/agent/info`,
+          {
+            headers: this.buildAuthHeaders(rt.config.pairingKey, 'GET', '/api/v1/agent/info'),
+            signal: ac.signal,
+          }
+        );
+        if (rt.abortController !== ac) return;
+        if (infoRes.status === 401 || infoRes.status === 429) {
+          clearTimeout(connectTimer);
+          rt.state = 'auth_failed';
+          rt.lastError = '配對金鑰驗證失敗，請重新配對';
+          this.emitNodesChanged();
+          return;
+        }
+        if (infoRes.ok) {
+          const infoData = (await infoRes.json().catch(() => ({}))) as { hostInfo?: AgentHostInfo };
+          const remoteFp = infoData.hostInfo?.fingerprint;
+          if (infoData.hostInfo) {
+            rt.hostInfo = infoData.hostInfo;
+          }
+          if (remoteFp && rt.config.fingerprint && remoteFp !== rt.config.fingerprint) {
+            clearTimeout(connectTimer);
+            rt.state = 'auth_failed';
+            rt.lastError = '主機指紋變更（疑似 IP 異動或區網偽造），請核對後重新配對';
+            this.emitNodesChanged();
+            return;
+          }
+          if (remoteFp && !rt.config.fingerprint) {
+            rt.config.fingerprint = remoteFp;
+            this.saveToDisk();
+          }
+        }
+
         const res = await fetch(
           `http://${formatHostForUrl(rt.config.host)}:${rt.config.port}/api/v1/events`,
           {
             headers: {
-              Authorization: `Bearer ${rt.config.pairingKey}`,
+              ...this.buildAuthHeaders(rt.config.pairingKey, 'GET', '/api/v1/events'),
               Accept: 'text/event-stream',
             },
             signal: ac.signal,
@@ -793,9 +857,18 @@ export class RemoteNodeManager {
       if (Array.isArray(raw.nodes)) {
         for (const cfg of raw.nodes) {
           if (!cfg?.id || !cfg.host || !cfg.pairingKey) continue;
+          let pairingKey = String(cfg.pairingKey);
+          if (this.secretCipher && isEncryptedSecretValue(pairingKey)) {
+            try {
+              pairingKey = this.secretCipher.decrypt(pairingKey);
+            } catch {
+              // Keep raw string if decryption fails (e.g. moved across PCs)
+            }
+          }
           this.nodes.set(cfg.id, {
             config: {
               ...cfg,
+              pairingKey,
               port: Number(cfg.port || 3456),
             },
             state: 'offline',
@@ -816,7 +889,13 @@ export class RemoteNodeManager {
   private saveToDisk(): void {
     try {
       fs.mkdirSync(path.dirname(this.storagePath), { recursive: true });
-      const nodes = Array.from(this.nodes.values()).map((rt) => rt.config);
+      const nodes = Array.from(this.nodes.values()).map((rt) => {
+        const storedKey =
+          this.secretCipher && rt.config.pairingKey && !isEncryptedSecretValue(rt.config.pairingKey)
+            ? this.secretCipher.encrypt(rt.config.pairingKey)
+            : rt.config.pairingKey;
+        return { ...rt.config, pairingKey: storedKey };
+      });
       fs.writeFileSync(this.storagePath, JSON.stringify({ version: 1, nodes }, null, 2), {
         encoding: 'utf-8',
         mode: 0o600,

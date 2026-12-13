@@ -357,7 +357,7 @@
         return;
       }
       if (p?.launch?.workingDir) {
-        void window.gsm.openFolder(`${p.launch.workingDir}\\mods`);
+        void window.gsm.openFolder({ kind: 'mods', profileId: p.id });
       }
     });
 

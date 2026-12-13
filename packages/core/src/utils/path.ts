@@ -73,3 +73,34 @@ export function formatHostForUrl(host: string): string {
 export function isValidProfileId(id: string): boolean {
   return typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id);
 }
+
+export interface SecretCipher {
+  encrypt(plain: string): string;
+  decrypt(stored: string): string;
+}
+
+export const ENCRYPTED_SECRET_PREFIX = 'enc:dpapi:';
+
+export function isEncryptedSecretValue(value: string): boolean {
+  return typeof value === 'string' && value.startsWith(ENCRYPTED_SECRET_PREFIX);
+}
+
+const SENSITIVE_ENV_KEY_PATTERNS = [
+  /^(DISCORD_|AGENT_|SECRET_|STATUS_WEB_|GSM_)/i,
+  /^GITHUB_UPDATE_TOKEN$/i,
+];
+
+export function buildSafeChildEnv(extraEnv?: Record<string, string>): NodeJS.ProcessEnv {
+  const safe: NodeJS.ProcessEnv = {};
+  for (const [key, val] of Object.entries(process.env)) {
+    if (val === undefined) continue;
+    if (SENSITIVE_ENV_KEY_PATTERNS.some((re) => re.test(key))) continue;
+    safe[key] = val;
+  }
+  if (extraEnv) {
+    for (const [key, val] of Object.entries(extraEnv)) {
+      safe[key] = val;
+    }
+  }
+  return safe;
+}

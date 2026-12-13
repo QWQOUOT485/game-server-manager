@@ -8,6 +8,8 @@ export interface AgentRuntimeInfo {
   port: number;
   pairingRequired: boolean;
   connectedClients: number;
+  fingerprint?: string;
+  securityLock?: boolean;
 }
 
 export interface AgentHostInfo {
@@ -23,6 +25,8 @@ export interface AgentHostInfo {
   memoryPercent: number;
   diskFreeGB?: number;
   diskTotalGB?: number;
+  fingerprint?: string;
+  securityLock?: boolean;
 }
 
 export interface PairedNodeConfig {
@@ -31,6 +35,7 @@ export interface PairedNodeConfig {
   host: string;
   port: number;
   pairingKey: string;
+  fingerprint?: string;
   addedAt: string;
 }
 
@@ -45,6 +50,7 @@ export interface RemoteNodeStatus {
   lastError?: string;
   latencyMs?: number;
   hostInfo?: AgentHostInfo;
+  fingerprint?: string;
   serverCount: number;
   onlineServerCount: number;
   lastConnectedAt?: string;

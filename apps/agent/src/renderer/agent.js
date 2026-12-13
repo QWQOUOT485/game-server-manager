@@ -164,10 +164,13 @@
     document.getElementById('conn-pill').textContent = s.agentRunning
       ? `● 接收器運行中 (Port ${s.agentPort})`
       : '● 接收器已停止';
-    document.getElementById('host-info').textContent = `${s.hostname} · 區網 IP：${(s.localIps || []).join(' / ') || '無'}`;
+    const fpText = s.fingerprint ? ` · 節點指紋：${s.fingerprint}` : '';
+    document.getElementById('host-info').textContent = `${s.hostname} · 區網 IP：${(s.localIps || []).join(' / ') || '無'}${fpText}`;
     document.getElementById('pairing-key').textContent = s.pairingKey || '未設定';
     document.getElementById('client-count').textContent = String(s.connectedClients || 0);
     document.getElementById('chk-autostart').checked = Boolean(s.openAtLogin);
+    const lockEl = document.getElementById('chk-security-lock');
+    if (lockEl) lockEl.checked = Boolean(s.securityLock);
 
     const listEl = document.getElementById('server-list');
     listEl.innerHTML = '';
@@ -238,6 +241,10 @@
     document.getElementById('chk-autostart').addEventListener('change', async (e) => {
       const val = await window.gsmAgent.setOpenAtLogin(e.target.checked);
       showToast(val ? '已開啟開機自動啟動' : '已關閉開機自動啟動');
+    });
+    document.getElementById('chk-security-lock')?.addEventListener('change', async (e) => {
+      const val = await window.gsmAgent.setSecurityLock(e.target.checked);
+      showToast(val ? '已開啟安全鎖定（禁止遠端改路徑／刪檔）' : '已關閉安全鎖定');
     });
     document.getElementById('btn-add-server').addEventListener('click', () => openEditor(null));
     document.getElementById('btn-close-editor').addEventListener('click', () => {

@@ -2,19 +2,24 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray } from 'electron';
 import { createDefaultAdapters, getLocalIpv4Interfaces, LanDiscoveryService } from '@gsm/adapters';
 import { AgentServer } from '@gsm/agent-protocol';
 import {
   AppUpdater,
+  ENCRYPTED_SECRET_PREFIX,
   ensureAgentPairingKey,
+  ensureNodeIdentity,
   loadGlobalConfig,
   registerCrashGuard,
   Scheduler,
   ServerManager,
+  setGlobalSecretCipher,
   SmartOpsGuard,
+  updateEnvValues,
   type DownloadedUpdateInfo,
   type GlobalRuntimeConfig,
+  type SecretCipher,
   type ServerLifecycleState,
   type ServerProfile,
   type UpdateCheckResult,
@@ -81,9 +86,24 @@ const currentAppVersion = app.isPackaged ? app.getVersion() : (() => {
   }
 })();
 
+const nodeIdentity = ensureNodeIdentity(rootDir);
+
+function createElectronSecretCipher(): SecretCipher {
+  return {
+    encrypt(plain: string): string {
+      if (!plain || !app.isReady() || !safeStorage.isEncryptionAvailable()) return plain;
+      return `${ENCRYPTED_SECRET_PREFIX}${safeStorage.encryptString(plain).toString('base64')}`;
+    },
+    decrypt(stored: string): string {
+      if (!stored.startsWith(ENCRYPTED_SECRET_PREFIX) || !app.isReady() || !safeStorage.isEncryptionAvailable()) {
+        return stored;
+      }
+      return safeStorage.decryptString(Buffer.from(stored.slice(ENCRYPTED_SECRET_PREFIX.length), 'base64'));
+    },
+  };
+}
+
 let config: GlobalRuntimeConfig = loadGlobalConfig(rootDir);
-const pairingKey = ensureAgentPairingKey(rootDir, false);
-config.agentPairingKey = pairingKey;
 registerCrashGuard({ logDir: config.crashLogsDir, exitOnFatal: false });
 
 const updater = new AppUpdater({
@@ -117,10 +137,13 @@ function sendToRenderer(channel: string, payload: unknown): void {
 const agentServer = new AgentServer(manager, {
   host: config.agentHost,
   port: config.agentPort,
-  pairingKey,
+  pairingKey: config.agentPairingKey,
   role: 'agent',
   appVersion: currentAppVersion,
+  rootDir,
   crashLogsDir: config.crashLogsDir,
+  fingerprint: nodeIdentity.fingerprint,
+  securityLock: config.agentSecurityLock,
   onClientsChange: () => {
     sendToRenderer('agent:stateUpdated', getAgentUiState());
     refreshTray();
@@ -139,6 +162,7 @@ const lanDiscovery = new LanDiscoveryService({
     const st = agentServer.getStatus();
     return { running: st.running, port: st.port };
   },
+  getFingerprint: () => nodeIdentity.fingerprint,
   getLocalServers: () =>
     manager.getProfiles().map((p) => {
       const snap = manager.getSnapshot(p.id);
@@ -169,6 +193,8 @@ function getAgentUiState() {
     agentRunning: st.running,
     connectedClients: st.connectedClients,
     pairingKey: config.agentPairingKey,
+    fingerprint: nodeIdentity.fingerprint,
+    securityLock: config.agentSecurityLock,
     profiles: manager.getProfiles(),
     snapshots: manager.getSnapshots(false),
     openAtLogin: app.getLoginItemSettings().openAtLogin,
@@ -201,7 +227,16 @@ function createWindow(): void {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
     },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, navUrl) => {
+    if (!navUrl.startsWith('file://')) {
+      event.preventDefault();
+    }
   });
 
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -426,6 +461,14 @@ function registerIpc(): void {
     app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
     return app.getLoginItemSettings().openAtLogin;
   });
+  ipcMain.handle('agent:setSecurityLock', (_evt, enabled: boolean) => {
+    const locked = Boolean(enabled);
+    config.agentSecurityLock = locked;
+    updateEnvValues(rootDir, { AGENT_SECURITY_LOCK: locked ? 'true' : 'false' });
+    agentServer.setSecurityLock(locked);
+    sendToRenderer('agent:stateUpdated', getAgentUiState());
+    return locked;
+  });
   ipcMain.handle('agent:startServer', (_evt, id: string) => manager.startServer(id));
   ipcMain.handle('agent:stopServer', (_evt, id: string) => manager.stopServer(id, { countdownSec: 30 }));
   ipcMain.handle('agent:restartServer', (_evt, id: string) => manager.restartServer(id, { countdownSec: 30 }));
@@ -528,9 +571,16 @@ function registerIpc(): void {
     return true;
   });
   ipcMain.handle('agent:openExternalUrl', async (_evt, url: string) => {
-    if (url && /^https?:\/\//i.test(url)) {
-      await shell.openExternal(url);
+    let parsed: URL;
+    try {
+      parsed = new URL(String(url || ''));
+    } catch {
+      throw new Error('無效的網址格式');
     }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error(`不允許開啟非 HTTP/HTTPS 協定：${parsed.protocol}`);
+    }
+    await shell.openExternal(parsed.toString());
     return true;
   });
   ipcMain.handle('agent:openUpdateLog', async () => {
@@ -553,8 +603,9 @@ function registerIpc(): void {
               includeSkipped: true,
             });
       if (!check.hasUpdate) return { ok: false, error: '目前已是最新版本' };
-      const workDir = path.join(app.getPath('temp'), `gsm-agent-update-${check.latestVersion}`);
-      fs.rmSync(workDir, { recursive: true, force: true });
+      const updatesBase = path.join(app.getPath('userData'), 'updates');
+      fs.mkdirSync(updatesBase, { recursive: true });
+      const workDir = fs.mkdtempSync(path.join(updatesBase, 'upd-'));
       const downloaded = await updater.downloadUpdateAsset(check, workDir, (evt) => {
         sendToRenderer('agent:updateProgress', evt);
       });
@@ -579,6 +630,14 @@ app.on('before-quit', (e) => {
 });
 
 void app.whenReady().then(async () => {
+  const secretCipher = createElectronSecretCipher();
+  setGlobalSecretCipher(secretCipher);
+  config = loadGlobalConfig(rootDir);
+  config.agentPairingKey = ensureAgentPairingKey(rootDir, false);
+  agentServer.setPairingKey(config.agentPairingKey);
+  agentServer.setSecurityLock(config.agentSecurityLock);
+  updater.updateSettings(config.updateRepo, config.githubUpdateToken);
+
   manager.loadAllProfiles();
   manager.startMonitoring();
   scheduler.start();

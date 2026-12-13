@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
 import type { LaunchSpec } from '../adapters/GameAdapter.js';
 import type { ConsoleLogEvent, LogLevel } from '../events/EventBus.js';
+import { buildSafeChildEnv } from '../utils/path.js';
 
 // eslint-disable-next-line no-control-regex
 const ANSI_PATTERN = /\u001B\[[0-?]*[ -/]*[@-~]/g;
@@ -86,7 +87,7 @@ export class ProcessRunner {
 
     const child = spawn(spec.command, spec.args, {
       cwd: spec.cwd || undefined,
-      env: { ...process.env, ...(spec.env || {}) },
+      env: buildSafeChildEnv(spec.env),
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });

@@ -28,6 +28,7 @@ export interface LanPeerNode {
   appVersion: string;
   agentRunning: boolean;
   agentPort: number;
+  fingerprint?: string;
   cpuPercent?: number;
   memoryUsedMB?: number;
   memoryTotalMB?: number;
@@ -79,6 +80,7 @@ export interface LanDiscoveryOptions {
   role?: 'master' | 'agent';
   getAppVersion: () => string;
   getAgentInfo: () => { running: boolean; port: number };
+  getFingerprint?: () => string;
   getLocalServers: () => LanPeerServerSummary[];
   onUpdate?: (snapshot: LanDiscoverySnapshot) => void;
   beaconPort?: number;
@@ -95,6 +97,7 @@ interface LanBeaconPacket {
   appVersion: string;
   agentRunning: boolean;
   agentPort: number;
+  fingerprint?: string;
   servers: LanPeerServerSummary[];
 }
 
@@ -348,6 +351,7 @@ export class LanDiscoveryService {
     if (!this.beaconSocket || !this.broadcastActive) return;
 
     const agentInfo = this.opts.getAgentInfo();
+    const fp = this.opts.getFingerprint?.();
     const packet: LanBeaconPacket = {
       magic: 'GSM_LAN_V1',
       nodeId: this.nodeId,
@@ -356,6 +360,7 @@ export class LanDiscoveryService {
       appVersion: this.opts.getAppVersion(),
       agentRunning: agentInfo.running,
       agentPort: agentInfo.port || 3456,
+      ...(fp ? { fingerprint: fp } : {}),
       servers: this.opts.getLocalServers().slice(0, 6),
     };
     const payload = Buffer.from(JSON.stringify(packet), 'utf-8');
@@ -718,6 +723,7 @@ export class LanDiscoveryService {
       appVersion: String(parsed.appVersion || ''),
       agentRunning: Boolean(parsed.agentRunning),
       agentPort,
+      ...(parsed.fingerprint ? { fingerprint: String(parsed.fingerprint).slice(0, 32) } : {}),
       peerLatencyMs: prev?.peerLatencyMs,
       servers,
       lastSeenAt: new Date(nowMs).toISOString(),

@@ -2,7 +2,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AgentServer, buildRemoteServerId, parseRemoteServerId, RemoteNodeManager } from '@gsm/agent-protocol';
+import {
+  AgentServer,
+  buildRemoteServerId,
+  parseRemoteServerId,
+  RemoteNodeManager,
+  signAgentRequest,
+} from '@gsm/agent-protocol';
 import { createDefaultAdapters } from '@gsm/adapters';
 import { loadGlobalConfig, ServerManager, validateProfile } from '@gsm/core';
 
@@ -300,6 +306,141 @@ describe('agent-protocol (AgentServer + RemoteNodeManager)', () => {
       expect(listed[0]!.profileId).toBe(buildRemoteServerId(added.id, 'rem-bak'));
     } finally {
       remoteMgr.stop();
+      await server.stop();
+      fs.rmSync(agentRoot, { recursive: true, force: true });
+      fs.rmSync(masterRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces HMAC-SHA256 replay protection, rejects browser Origin, enforces securityLock, and detects fingerprint mismatch', async () => {
+    const agentRoot = makeTempDir('gsm-agent-hmac-');
+    const masterRoot = makeTempDir('gsm-master-hmac-');
+    const cfg = loadGlobalConfig(agentRoot);
+    const manager = new ServerManager(cfg);
+    for (const a of createDefaultAdapters()) manager.registerAdapter(a);
+    manager.upsertProfile(
+      validateProfile({
+        id: 'locked-srv',
+        name: 'Locked Server',
+        adapter: 'minecraft',
+        launch: { workingDir: agentRoot, executable: 'java', args: ['-Xmx2G'] },
+        network: { host: '127.0.0.1', port: 25568, protocol: 'tcp' },
+      })
+    );
+
+    const server = new AgentServer(manager, {
+      host: '127.0.0.1',
+      port: 0,
+      pairingKey: 'HMAC-AAAA-BBBB-CCCC',
+      role: 'agent',
+      appVersion: '0.5.4',
+      fingerprint: '1111-2222-3333',
+      securityLock: true,
+      allowLegacyBearer: false,
+    });
+    await server.start();
+    const { port } = server.getStatus();
+
+    try {
+      // Browser Origin header -> 403
+      const corsRes = await fetch(`http://127.0.0.1:${port}/api/v1/agent/ping`, {
+        headers: { Origin: 'https://evil.example.com' },
+      });
+      expect(corsRes.status).toBe(403);
+
+      // Legacy Bearer rejected when allowLegacyBearer: false
+      const bearerRes = await fetch(`http://127.0.0.1:${port}/api/v1/agent/info`, {
+        headers: { Authorization: 'Bearer HMAC-AAAA-BBBB-CCCC' },
+      });
+      expect(bearerRes.status).toBe(401);
+
+      // Valid HMAC request succeeds; replaying same nonce fails with 401
+      const ts = String(Date.now());
+      const nonce = 'nonce-replay-test';
+      const sig = signAgentRequest('HMAC-AAAA-BBBB-CCCC', 'GET', '/api/v1/agent/info', ts, nonce);
+      const hmacHeaders = {
+        'X-GSM-Auth-Ts': ts,
+        'X-GSM-Auth-Nonce': nonce,
+        'X-GSM-Auth-Sig': sig,
+      };
+      const okRes = await fetch(`http://127.0.0.1:${port}/api/v1/agent/info`, { headers: hmacHeaders });
+      expect(okRes.status).toBe(200);
+      const replayRes = await fetch(`http://127.0.0.1:${port}/api/v1/agent/info`, { headers: hmacHeaders });
+      expect(replayRes.status).toBe(401);
+
+      // Expired HMAC timestamp -> 401
+      const oldTs = String(Date.now() - 300_000);
+      const oldSig = signAgentRequest('HMAC-AAAA-BBBB-CCCC', 'GET', '/api/v1/agent/info', oldTs, 'nonce-old');
+      const expRes = await fetch(`http://127.0.0.1:${port}/api/v1/agent/info`, {
+        headers: { 'X-GSM-Auth-Ts': oldTs, 'X-GSM-Auth-Nonce': 'nonce-old', 'X-GSM-Auth-Sig': oldSig },
+      });
+      expect(expRes.status).toBe(401);
+
+      // securityLock blocks remote deleteFiles=true and changing executable
+      const delTs = String(Date.now());
+      const delNonce = 'nonce-del-lock';
+      const delPath = '/api/v1/servers/locked-srv?deleteFiles=true';
+      const delRes = await fetch(`http://127.0.0.1:${port}${delPath}`, {
+        method: 'DELETE',
+        headers: {
+          'X-GSM-Auth-Ts': delTs,
+          'X-GSM-Auth-Nonce': delNonce,
+          'X-GSM-Auth-Sig': signAgentRequest('HMAC-AAAA-BBBB-CCCC', 'DELETE', delPath, delTs, delNonce),
+        },
+      });
+      expect(delRes.status).toBe(403);
+
+      const upTs = String(Date.now());
+      const upNonce = 'nonce-up-lock';
+      const upRes = await fetch(`http://127.0.0.1:${port}/api/v1/profiles`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-GSM-Auth-Ts': upTs,
+          'X-GSM-Auth-Nonce': upNonce,
+          'X-GSM-Auth-Sig': signAgentRequest('HMAC-AAAA-BBBB-CCCC', 'POST', '/api/v1/profiles', upTs, upNonce),
+        },
+        body: JSON.stringify({
+          id: 'locked-srv',
+          name: 'Locked Server',
+          adapter: 'minecraft',
+          launch: { workingDir: agentRoot, executable: 'cmd.exe', args: [] },
+        }),
+      });
+      expect(upRes.status).toBe(403);
+
+      // TOFU fingerprint mismatch puts RemoteNodeManager into auth_failed
+      const nodesPath = path.join(masterRoot, 'nodes.json');
+      fs.writeFileSync(
+        nodesPath,
+        JSON.stringify({
+          version: 1,
+          nodes: [
+            {
+              id: 'spoof-test',
+              name: 'Spoof Node',
+              host: '127.0.0.1',
+              port,
+              pairingKey: 'HMAC-AAAA-BBBB-CCCC',
+              fingerprint: 'AAAA-BBBB-CCCC',
+              addedAt: new Date().toISOString(),
+            },
+          ],
+        })
+      );
+      const remoteMgr = new RemoteNodeManager(nodesPath);
+      try {
+        remoteMgr.start();
+        const deadline = Date.now() + 4000;
+        while (Date.now() < deadline && remoteMgr.getNodeStatuses()[0]?.state !== 'auth_failed') {
+          await new Promise((r) => setTimeout(r, 80));
+        }
+        expect(remoteMgr.getNodeStatuses()[0]?.state).toBe('auth_failed');
+        expect(remoteMgr.getNodeStatuses()[0]?.lastError).toContain('指紋');
+      } finally {
+        remoteMgr.stop();
+      }
+    } finally {
       await server.stop();
       fs.rmSync(agentRoot, { recursive: true, force: true });
       fs.rmSync(masterRoot, { recursive: true, force: true });

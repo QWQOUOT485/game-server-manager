@@ -276,11 +276,37 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     return manager.deleteBackup(profileId, fileName);
   });
 
-  ipcMain.handle('gsm:openFolder', async (_evt, targetPath: string) => {
-    if (!targetPath) return false;
-    fs.mkdirSync(targetPath, { recursive: true });
-    return (await shell.openPath(targetPath)) === '';
-  });
+  ipcMain.handle(
+    'gsm:openFolder',
+    async (_evt, target: { kind: 'root' | 'backups' | 'mods'; profileId?: string } | string) => {
+      let resolved = '';
+      if (target && typeof target === 'object') {
+        if (target.kind === 'root') {
+          resolved = rootDir;
+        } else if (target.kind === 'backups' && target.profileId) {
+          if (parseRemoteServerId(target.profileId)) return false;
+          const profile = manager.getProfile(target.profileId);
+          if (!profile) return false;
+          resolved =
+            profile.backup?.outputDir?.trim() || path.join(rootDir, 'backups', profile.id);
+          fs.mkdirSync(resolved, { recursive: true });
+        } else if (target.kind === 'mods' && target.profileId) {
+          if (parseRemoteServerId(target.profileId)) return false;
+          const profile = manager.getProfile(target.profileId);
+          if (!profile?.launch?.workingDir) return false;
+          resolved = path.join(profile.launch.workingDir, 'mods');
+          fs.mkdirSync(resolved, { recursive: true });
+        }
+      }
+      if (!resolved) {
+        throw new Error('不允許開啟未授權的資料夾路徑');
+      }
+      if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+        return false;
+      }
+      return (await shell.openPath(resolved)) === '';
+    }
+  );
 
   ipcMain.handle('gsm:openExternalUrl', async (_evt, url: string) => {
     let parsed: URL;
@@ -667,7 +693,9 @@ export function registerIpcHandlers(deps: IpcDeps): void {
         return { ok: false, error: '目前已是最新版本，無需更新' };
       }
 
-      const workDir = path.join(app.getPath('temp'), `gsm-update-${check.latestVersion}`);
+      const updatesBase = path.join(app.getPath('userData'), 'updates');
+      fs.mkdirSync(updatesBase, { recursive: true });
+      const workDir = fs.mkdtempSync(path.join(updatesBase, 'upd-'));
       const downloaded = await deps.updater.downloadUpdateAsset(check, workDir, (evt) => {
         deps.sendToRenderer('gsm:updateProgress', evt);
       });

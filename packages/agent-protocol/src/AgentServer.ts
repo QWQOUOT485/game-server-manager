@@ -30,6 +30,9 @@ export interface AgentServerOptions {
   appVersion?: string;
   rootDir?: string;
   crashLogsDir?: string;
+  fingerprint?: string;
+  securityLock?: boolean;
+  allowLegacyBearer?: boolean;
   onClientsChange?: (count: number) => void;
   onProfilesChanged?: () => void;
 }
@@ -39,9 +42,33 @@ interface AuthFailRecord {
   lockedUntilMs: number;
 }
 
+interface PingRateRecord {
+  count: number;
+  resetAtMs: number;
+}
+
 const MAX_AUTH_FAILURES = 5;
 const AUTH_LOCK_MS = 60_000;
+const MAX_AUTH_RECORDS = 1024;
+const MAX_SSE_CLIENTS = 16;
+const HMAC_MAX_SKEW_MS = 120_000;
+const NONCE_TTL_MS = 180_000;
+const MAX_SEEN_NONCES = 1024;
+const PING_RATE_WINDOW_MS = 10_000;
+const PING_RATE_MAX = 30;
 const MAX_BODY_BYTES = 1024 * 1024;
+const BODY_TIMEOUT_MS = 15_000;
+
+export function signAgentRequest(
+  pairingKey: string,
+  method: string,
+  pathWithQuery: string,
+  timestamp: string,
+  nonce: string
+): string {
+  const canonical = `${method.toUpperCase()}\n${pathWithQuery}\n${timestamp}\n${nonce}`;
+  return crypto.createHmac('sha256', pairingKey).update(canonical, 'utf-8').digest('hex');
+}
 
 function constantTimeEquals(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf-8');
@@ -62,18 +89,33 @@ function sendJson(res: http.ServerResponse, statusCode: number, data: unknown): 
 async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let total = 0;
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    total += buf.length;
-    if (total > MAX_BODY_BYTES) {
-      throw new Error('Request body too large');
+  let timer: NodeJS.Timeout | null = null;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      req.destroy(new Error('Request body read timeout'));
+      reject(new Error('Request body read timeout'));
+    }, BODY_TIMEOUT_MS);
+    timer.unref?.();
+  });
+  const readPromise = (async () => {
+    for await (const chunk of req) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > MAX_BODY_BYTES) {
+        throw new Error('Request body too large');
+      }
+      chunks.push(buf);
     }
-    chunks.push(buf);
+    const text = Buffer.concat(chunks).toString('utf-8').trim();
+    if (!text) return {};
+    const parsed = JSON.parse(text) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  })();
+  try {
+    return await Promise.race([readPromise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  const text = Buffer.concat(chunks).toString('utf-8').trim();
-  if (!text) return {};
-  const parsed = JSON.parse(text) as unknown;
-  return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
 }
 
 function getDiskSpaceInfo(targetPath: string): { freeGB?: number; totalGB?: number } {
@@ -91,7 +133,13 @@ function getDiskSpaceInfo(targetPath: string): { freeGB?: number; totalGB?: numb
   }
 }
 
-function collectHostInfo(role: NodeRole, appVersion: string, diskPath: string): AgentHostInfo {
+function collectHostInfo(
+  role: NodeRole,
+  appVersion: string,
+  diskPath: string,
+  fingerprint?: string,
+  securityLock?: boolean
+): AgentHostInfo {
   const totalMem = os.totalmem();
   const freeMem = os.freemem();
   const usedMem = Math.max(0, totalMem - freeMem);
@@ -109,6 +157,8 @@ function collectHostInfo(role: NodeRole, appVersion: string, diskPath: string): 
     memoryPercent: totalMem > 0 ? Math.round((usedMem / totalMem) * 1000) / 10 : 0,
     diskFreeGB: disk.freeGB,
     diskTotalGB: disk.totalGB,
+    ...(fingerprint ? { fingerprint } : {}),
+    securityLock: Boolean(securityLock),
   };
 }
 
@@ -146,10 +196,15 @@ export class AgentServer {
   private readonly appVersion: string;
   private readonly rootDir: string;
   private readonly crashLogsDir: string;
+  private readonly fingerprint: string;
+  private securityLock: boolean;
+  private readonly allowLegacyBearer: boolean;
   private pairingKey: string;
 
   private readonly sseClients = new Set<http.ServerResponse>();
   private readonly authFailures = new Map<string, AuthFailRecord>();
+  private readonly seenNonces = new Map<string, number>();
+  private readonly pingRates = new Map<string, PingRateRecord>();
   private readonly cleanups: Array<() => void> = [];
   private heartbeatTimer: NodeJS.Timeout | null = null;
 
@@ -160,10 +215,17 @@ export class AgentServer {
     this.host = opts.host || '0.0.0.0';
     this.port = opts.port ?? 3456;
     this.role = opts.role ?? 'agent';
-    this.appVersion = opts.appVersion || '0.5.3';
+    this.appVersion = opts.appVersion || '0.5.4';
     this.pairingKey = String(opts.pairingKey || '').trim();
     this.rootDir = opts.rootDir || process.cwd();
     this.crashLogsDir = opts.crashLogsDir || '';
+    this.fingerprint = String(opts.fingerprint || '').trim();
+    this.securityLock = Boolean(opts.securityLock);
+    this.allowLegacyBearer = opts.allowLegacyBearer !== false;
+  }
+
+  setSecurityLock(locked: boolean): void {
+    this.securityLock = Boolean(locked);
   }
 
   setPairingKey(nextKey: string): void {
@@ -189,6 +251,8 @@ export class AgentServer {
       port: activePort,
       pairingRequired: Boolean(this.pairingKey),
       connectedClients: this.sseClients.size,
+      ...(this.fingerprint ? { fingerprint: this.fingerprint } : {}),
+      securityLock: this.securityLock,
     };
   }
 
@@ -207,6 +271,7 @@ export class AgentServer {
       });
     });
 
+    srv.headersTimeout = 15_000;
     try {
       await new Promise<void>((resolve, reject) => {
         srv.once('error', reject);
@@ -225,7 +290,13 @@ export class AgentServer {
     this.heartbeatTimer = setInterval(() => {
       this.broadcastEvent('heartbeat', {
         ts: Date.now(),
-        hostInfo: collectHostInfo(this.role, this.appVersion, process.cwd()),
+        hostInfo: collectHostInfo(
+          this.role,
+          this.appVersion,
+          process.cwd(),
+          this.fingerprint,
+          this.securityLock
+        ),
       });
     }, 10_000);
     this.heartbeatTimer.unref?.();
@@ -309,7 +380,51 @@ export class AgentServer {
     }
   }
 
-  private checkAuth(req: http.IncomingMessage, res: http.ServerResponse): boolean {
+  private checkPingRate(ip: string): boolean {
+    const now = Date.now();
+    if (this.pingRates.size > 256) {
+      for (const [k, v] of this.pingRates.entries()) {
+        if (v.resetAtMs <= now) this.pingRates.delete(k);
+      }
+    }
+    const existing = this.pingRates.get(ip);
+    if (!existing || existing.resetAtMs <= now) {
+      this.pingRates.set(ip, { count: 1, resetAtMs: now + PING_RATE_WINDOW_MS });
+      return true;
+    }
+    if (existing.count >= PING_RATE_MAX) {
+      return false;
+    }
+    existing.count += 1;
+    return true;
+  }
+
+  private recordAuthFailure(ip: string, record: AuthFailRecord | undefined, now: number): void {
+    const prevCount = record && record.lockedUntilMs > 0 && record.lockedUntilMs <= now ? 0 : (record?.count ?? 0);
+    const nextCount = prevCount + 1;
+    if (this.authFailures.size >= MAX_AUTH_RECORDS && !this.authFailures.has(ip)) {
+      for (const [k, rec] of this.authFailures.entries()) {
+        if (rec.lockedUntilMs > 0 && rec.lockedUntilMs <= now) {
+          this.authFailures.delete(k);
+        }
+      }
+      if (this.authFailures.size >= MAX_AUTH_RECORDS) {
+        const oldestKey = this.authFailures.keys().next().value;
+        if (oldestKey) this.authFailures.delete(oldestKey);
+      }
+    }
+    this.authFailures.set(ip, {
+      count: nextCount,
+      lockedUntilMs: nextCount >= MAX_AUTH_FAILURES ? now + AUTH_LOCK_MS : 0,
+    });
+  }
+
+  private checkAuth(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    method: string,
+    pathWithQuery: string
+  ): boolean {
     // Fail-closed: never allow unauthenticated control when pairingKey is empty
     if (!this.pairingKey) {
       sendJson(res, 503, { ok: false, error: '節點尚未設定配對金鑰，已拒絕未授權連線' });
@@ -332,33 +447,89 @@ export class AgentServer {
       return false;
     }
 
-    const authHeader = String(req.headers.authorization || '').trim();
-    const token = authHeader.toLowerCase().startsWith('bearer ')
-      ? authHeader.slice(7).trim()
-      : '';
-
-    if (token && constantTimeEquals(token, this.pairingKey)) {
+    // Preferred: HMAC-SHA256 signed headers (never transmits pairingKey over HTTP)
+    const hmacTs = String(req.headers['x-gsm-auth-ts'] || '').trim();
+    const hmacNonce = String(req.headers['x-gsm-auth-nonce'] || '').trim();
+    const hmacSig = String(req.headers['x-gsm-auth-sig'] || '').trim().toLowerCase();
+    if (hmacTs || hmacNonce || hmacSig) {
+      const tsNum = Number(hmacTs);
+      if (
+        !hmacTs ||
+        !hmacNonce ||
+        hmacNonce.length > 128 ||
+        !hmacSig ||
+        !Number.isFinite(tsNum) ||
+        Math.abs(now - tsNum) > HMAC_MAX_SKEW_MS
+      ) {
+        this.recordAuthFailure(ip, record, now);
+        sendJson(res, 401, { ok: false, error: '配對簽章格式無效或時間戳已過期' });
+        return false;
+      }
+      // Prune expired nonces
+      if (this.seenNonces.size > 128) {
+        for (const [k, exp] of this.seenNonces.entries()) {
+          if (exp <= now) this.seenNonces.delete(k);
+        }
+      }
+      const nonceKey = `${ip}:${hmacNonce}`;
+      const existingExp = this.seenNonces.get(nonceKey);
+      if (existingExp && existingExp > now) {
+        this.recordAuthFailure(ip, record, now);
+        sendJson(res, 401, { ok: false, error: '偵測到重放請求 (nonce 已使用)' });
+        return false;
+      }
+      const expectedSig = signAgentRequest(this.pairingKey, method, pathWithQuery, hmacTs, hmacNonce);
+      if (!constantTimeEquals(hmacSig, expectedSig)) {
+        this.recordAuthFailure(ip, record, now);
+        sendJson(res, 401, { ok: false, error: '配對金鑰簽章驗證失敗' });
+        return false;
+      }
+      if (this.seenNonces.size >= MAX_SEEN_NONCES) {
+        const oldestNonce = this.seenNonces.keys().next().value;
+        if (oldestNonce) this.seenNonces.delete(oldestNonce);
+      }
+      this.seenNonces.set(nonceKey, now + NONCE_TTL_MS);
       this.authFailures.delete(ip);
       return true;
     }
 
-    const prevCount = record && record.lockedUntilMs > 0 && record.lockedUntilMs <= now ? 0 : (record?.count ?? 0);
-    const nextCount = prevCount + 1;
-    this.authFailures.set(ip, {
-      count: nextCount,
-      lockedUntilMs: nextCount >= MAX_AUTH_FAILURES ? now + AUTH_LOCK_MS : 0,
-    });
+    // Legacy Bearer token fallback (for older v0.5.3 clients during upgrade)
+    if (this.allowLegacyBearer) {
+      const authHeader = String(req.headers.authorization || '').trim();
+      const token = authHeader.toLowerCase().startsWith('bearer ')
+        ? authHeader.slice(7).trim()
+        : '';
+
+      if (token && constantTimeEquals(token, this.pairingKey)) {
+        this.authFailures.delete(ip);
+        return true;
+      }
+    }
+
+    this.recordAuthFailure(ip, record, now);
     sendJson(res, 401, { ok: false, error: '配對金鑰驗證失敗' });
     return false;
   }
 
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    // Reject browser cross-origin / DNS-rebinding requests
+    if (req.headers.origin) {
+      sendJson(res, 403, { ok: false, error: '拒絕跨來源瀏覽器請求' });
+      return;
+    }
+
     const reqUrl = new URL(req.url || '/', 'http://localhost');
     const pathname = reqUrl.pathname;
+    const pathWithQuery = `${pathname}${reqUrl.search}`;
     const method = (req.method || 'GET').toUpperCase();
 
-    // Public discovery ping (never leaks pairing key or sensitive paths)
+    // Public discovery ping (rate-limited; never leaks pairing key or sensitive paths)
     if (method === 'GET' && pathname === '/api/v1/agent/ping') {
+      const ip = req.socket.remoteAddress || 'unknown';
+      if (!this.checkPingRate(ip)) {
+        sendJson(res, 429, { ok: false, error: '請求過於頻繁，請稍後再試' });
+        return;
+      }
       const snaps = this.manager.getSnapshots(false);
       sendJson(res, 200, {
         ok: true,
@@ -367,21 +538,29 @@ export class AgentServer {
         role: this.role,
         appVersion: this.appVersion,
         pairingRequired: Boolean(this.pairingKey),
+        ...(this.fingerprint ? { fingerprint: this.fingerprint } : {}),
+        securityLock: this.securityLock,
         serverCount: snaps.length,
         onlineServerCount: snaps.filter((s) => s.state === 'online').length,
       });
       return;
     }
 
-    // All other routes require Bearer pairing key
-    if (!this.checkAuth(req, res)) {
+    // All other routes require HMAC-SHA256 or legacy Bearer pairing key auth
+    if (!this.checkAuth(req, res, method, pathWithQuery)) {
       return;
     }
 
     if (method === 'GET' && pathname === '/api/v1/agent/info') {
       sendJson(res, 200, {
         ok: true,
-        hostInfo: collectHostInfo(this.role, this.appVersion, process.cwd()),
+        hostInfo: collectHostInfo(
+          this.role,
+          this.appVersion,
+          process.cwd(),
+          this.fingerprint,
+          this.securityLock
+        ),
       });
       return;
     }
@@ -402,6 +581,10 @@ export class AgentServer {
     }
 
     if (method === 'GET' && pathname === '/api/v1/events') {
+      if (this.sseClients.size >= MAX_SSE_CLIENTS) {
+        sendJson(res, 503, { ok: false, error: '節點即時事件連線數已達上限' });
+        return;
+      }
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache',
@@ -413,7 +596,13 @@ export class AgentServer {
 
       // Push initial snapshot & host info immediately
       const initPayload = {
-        hostInfo: collectHostInfo(this.role, this.appVersion, process.cwd()),
+        hostInfo: collectHostInfo(
+          this.role,
+          this.appVersion,
+          process.cwd(),
+          this.fingerprint,
+          this.securityLock
+        ),
         profiles: this.manager.getProfiles(),
         snapshots: this.manager.getSnapshots(false),
       };
@@ -426,6 +615,23 @@ export class AgentServer {
 
     if (method === 'POST' && pathname === '/api/v1/profiles') {
       const body = await readJsonBody(req);
+      if (this.securityLock) {
+        const incoming = body as Partial<ServerProfile>;
+        const existing = incoming.id ? this.manager.getProfile(String(incoming.id)) : undefined;
+        const incomingDir = String(incoming.launch?.workingDir || '').trim();
+        const incomingExe = String(incoming.launch?.executable || '').trim();
+        if (
+          !existing ||
+          incomingDir !== String(existing.launch?.workingDir || '').trim() ||
+          incomingExe !== String(existing.launch?.executable || '').trim()
+        ) {
+          sendJson(res, 403, {
+            ok: false,
+            error: '此節點已開啟安全鎖定，禁止遠端新增設定檔或修改執行檔／工作目錄',
+          });
+          return;
+        }
+      }
       const saved = this.manager.upsertProfile(body as unknown as ServerProfile);
       this.broadcastProfilesChanged();
       sendJson(res, 200, { ok: true, profile: saved });
@@ -456,6 +662,13 @@ export class AgentServer {
       const deleteFiles =
         reqUrl.searchParams.get('deleteFiles') === '1' ||
         reqUrl.searchParams.get('deleteFiles') === 'true';
+      if (deleteFiles && this.securityLock) {
+        sendJson(res, 403, {
+          ok: false,
+          error: '此節點已開啟安全鎖定，禁止遠端刪除伺服器檔案',
+        });
+        return;
+      }
       const removed = this.manager.removeProfile(profileId, { deleteFiles });
       this.broadcastProfilesChanged();
       sendJson(res, 200, { ok: removed, deletedFiles: deleteFiles });

@@ -28,7 +28,7 @@ contextBridge.exposeInMainWorld('gsm', {
     ipcRenderer.invoke('gsm:runPlayerAction', profileId, action, playerName, reason),
   createBackup: (profileId) => ipcRenderer.invoke('gsm:createBackup', profileId),
   deleteBackup: (profileId, fileName) => ipcRenderer.invoke('gsm:deleteBackup', profileId, fileName),
-  openFolder: (targetPath) => ipcRenderer.invoke('gsm:openFolder', targetPath),
+  openFolder: (target) => ipcRenderer.invoke('gsm:openFolder', target),
   openExternalUrl: (url) => ipcRenderer.invoke('gsm:openExternalUrl', url),
 
   // Config & Discord actions

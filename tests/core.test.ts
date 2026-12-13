@@ -4,11 +4,17 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   BackupManager,
+  buildSafeChildEnv,
+  ensureNodeIdentity,
+  generatePairingKey,
+  loadEnvFile,
   loadGlobalConfig,
   loadProfiles,
   saveProfile,
   ServerManager,
+  setGlobalSecretCipher,
   TypedEventBus,
+  updateEnvValues,
   validateDeletableWorkingDir,
   validateProfile,
   type GameAdapter,
@@ -69,6 +75,59 @@ describe('ConfigLoader & TypedEventBus', () => {
     unsub();
     bus.emit('backup:failed', { profileId: 's2', error: 'disk full', occurredAt: new Date().toISOString() });
     expect(seen).toEqual(['s1']);
+  });
+
+  it('strips sensitive GSM env vars for child processes, generates 16-char pairing key, encrypts .env secrets, and persists node identity', () => {
+    const prevDiscord = process.env.DISCORD_TOKEN;
+    const prevGh = process.env.GITHUB_UPDATE_TOKEN;
+    const prevAgent = process.env.AGENT_PAIRING_KEY;
+    const prevSecret = process.env.SECRET_MC_RCON_PASSWORD;
+    process.env.DISCORD_TOKEN = 'secret-discord';
+    process.env.GITHUB_UPDATE_TOKEN = 'secret-gh';
+    process.env.AGENT_PAIRING_KEY = 'secret-agent';
+    process.env.SECRET_MC_RCON_PASSWORD = 'secret-rcon';
+    try {
+      const childEnv = buildSafeChildEnv({ CUSTOM_FLAG: '1' });
+      expect(childEnv.DISCORD_TOKEN).toBeUndefined();
+      expect(childEnv.GITHUB_UPDATE_TOKEN).toBeUndefined();
+      expect(childEnv.AGENT_PAIRING_KEY).toBeUndefined();
+      expect(childEnv.SECRET_MC_RCON_PASSWORD).toBeUndefined();
+      expect(childEnv.CUSTOM_FLAG).toBe('1');
+    } finally {
+      if (prevDiscord === undefined) delete process.env.DISCORD_TOKEN;
+      else process.env.DISCORD_TOKEN = prevDiscord;
+      if (prevGh === undefined) delete process.env.GITHUB_UPDATE_TOKEN;
+      else process.env.GITHUB_UPDATE_TOKEN = prevGh;
+      if (prevAgent === undefined) delete process.env.AGENT_PAIRING_KEY;
+      else process.env.AGENT_PAIRING_KEY = prevAgent;
+      if (prevSecret === undefined) delete process.env.SECRET_MC_RCON_PASSWORD;
+      else process.env.SECRET_MC_RCON_PASSWORD = prevSecret;
+    }
+
+    expect(generatePairingKey()).toMatch(/^[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){3}$/);
+
+    const rootDir = makeTempDir('gsm-sec-env-');
+    const id1 = ensureNodeIdentity(rootDir);
+    const id2 = ensureNodeIdentity(rootDir);
+    expect(id1.nodeId).toBe(id2.nodeId);
+    expect(id1.fingerprint).toMatch(/^[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/);
+
+    const mockCipher = {
+      encrypt: (plain: string) => `enc:dpapi:${Buffer.from(plain, 'utf-8').toString('base64')}`,
+      decrypt: (stored: string) => Buffer.from(stored.slice(10), 'base64').toString('utf-8'),
+    };
+    setGlobalSecretCipher(mockCipher);
+    try {
+      updateEnvValues(rootDir, { DISCORD_TOKEN: 'tok-123' });
+      const rawFile = fs.readFileSync(path.join(rootDir, '.env'), 'utf-8');
+      expect(rawFile).toContain('enc:dpapi:');
+      expect(rawFile).not.toContain('tok-123');
+      const loaded = loadEnvFile(rootDir);
+      expect(loaded.DISCORD_TOKEN).toBe('tok-123');
+    } finally {
+      setGlobalSecretCipher(null);
+      delete process.env.DISCORD_TOKEN;
+    }
   });
 });
 

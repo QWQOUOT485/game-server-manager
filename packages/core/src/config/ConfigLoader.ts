@@ -38,6 +38,7 @@ export interface GlobalRuntimeConfig {
   agentHost: string;
   agentPort: number;
   agentPairingKey: string;
+  agentSecurityLock: boolean;
   pollIntervalMs: number;
   autoCheckUpdates: boolean;
   updateRepo: string;
@@ -94,19 +95,51 @@ const DEFAULT_CHANNEL_NAMES = (id: string): Record<ServerLifecycleState, string>
   offline: `🔴關-${id}`,
 });
 
+export const SENSITIVE_ENV_KEYS: ReadonlySet<string> = new Set([
+  'DISCORD_TOKEN',
+  'AGENT_PAIRING_KEY',
+  'GITHUB_UPDATE_TOKEN',
+  'SECRET_MC_RCON_PASSWORD',
+  'SECRET_PALWORLD_REST_PASSWORD',
+]);
+
+let globalSecretCipher: SecretCipher | null = null;
+
+export function setGlobalSecretCipher(cipher: SecretCipher | null): void {
+  globalSecretCipher = cipher;
+}
+
 export function loadEnvFile(rootDir: string): Record<string, string> {
   const envPath = path.join(rootDir, '.env');
   const parsed: Record<string, string> = {};
   if (fs.existsSync(envPath)) {
     const result = dotenv.config({ path: envPath, override: true });
     if (result.parsed) {
-      Object.assign(parsed, result.parsed);
+      for (const [k, v] of Object.entries(result.parsed)) {
+        if (globalSecretCipher && isEncryptedSecretValue(v)) {
+          try {
+            const plain = globalSecretCipher.decrypt(v);
+            parsed[k] = plain;
+            process.env[k] = plain;
+            continue;
+          } catch {
+            // Fall through to raw value if decryption fails (e.g. copied from another PC)
+          }
+        }
+        parsed[k] = v;
+      }
     }
   }
   return parsed;
 }
 
-import { isPathInside, isValidProfileId, parseValidPort } from '../utils/path.js';
+import {
+  isEncryptedSecretValue,
+  isPathInside,
+  isValidProfileId,
+  parseValidPort,
+  type SecretCipher,
+} from '../utils/path.js';
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
@@ -149,7 +182,11 @@ export function updateEnvValues(rootDir: string, updates: Record<string, string>
       remaining.delete(key);
       seenUpdated.add(key);
       process.env[key] = value;
-      nextLines.push(`${key}=${formatEnvValue(value)}`);
+      const stored =
+        globalSecretCipher && SENSITIVE_ENV_KEYS.has(key) && value && !isEncryptedSecretValue(value)
+          ? globalSecretCipher.encrypt(value)
+          : value;
+      nextLines.push(`${key}=${formatEnvValue(stored)}`);
     } else if (seenUpdated.has(key)) {
       // Drop duplicate older occurrences so dotenv reads the updated value
       continue;
@@ -160,7 +197,11 @@ export function updateEnvValues(rootDir: string, updates: Record<string, string>
 
   for (const [key, value] of remaining.entries()) {
     process.env[key] = value;
-    nextLines.push(`${key}=${formatEnvValue(value)}`);
+    const stored =
+      globalSecretCipher && SENSITIVE_ENV_KEYS.has(key) && value && !isEncryptedSecretValue(value)
+        ? globalSecretCipher.encrypt(value)
+        : value;
+    nextLines.push(`${key}=${formatEnvValue(stored)}`);
   }
 
   const content = `${nextLines.join('\n').replace(/\n+$/, '')}\n`;
@@ -186,9 +227,56 @@ function parseCsvList(raw: string | undefined): string[] {
 
 export function generatePairingKey(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const bytes = crypto.randomBytes(8);
+  const bytes = crypto.randomBytes(16);
   const pick = (i: number) => chars[bytes[i]! % chars.length]!;
-  return `${pick(0)}${pick(1)}${pick(2)}${pick(3)}-${pick(4)}${pick(5)}${pick(6)}${pick(7)}`;
+  return [
+    `${pick(0)}${pick(1)}${pick(2)}${pick(3)}`,
+    `${pick(4)}${pick(5)}${pick(6)}${pick(7)}`,
+    `${pick(8)}${pick(9)}${pick(10)}${pick(11)}`,
+    `${pick(12)}${pick(13)}${pick(14)}${pick(15)}`,
+  ].join('-');
+}
+
+export interface NodeIdentity {
+  nodeId: string;
+  fingerprint: string;
+}
+
+export function ensureNodeIdentity(rootDir: string): NodeIdentity {
+  const filePath = path.join(rootDir, 'data', 'node-identity.json');
+  try {
+    if (fs.existsSync(filePath)) {
+      const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as { nodeId?: string };
+      if (raw.nodeId && /^[a-f0-9]{32}$/i.test(raw.nodeId)) {
+        const nodeId = raw.nodeId.toLowerCase();
+        const fingerprint = crypto
+          .createHash('sha256')
+          .update(nodeId)
+          .digest('hex')
+          .slice(0, 12)
+          .toUpperCase()
+          .replace(/(.{4})(?=.)/g, '$1-');
+        return { nodeId, fingerprint };
+      }
+    }
+  } catch {
+    // Regenerate on corrupt file
+  }
+  const nodeId = crypto.randomBytes(16).toString('hex');
+  const fingerprint = crypto
+    .createHash('sha256')
+    .update(nodeId)
+    .digest('hex')
+    .slice(0, 12)
+    .toUpperCase()
+    .replace(/(.{4})(?=.)/g, '$1-');
+  try {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify({ nodeId, createdAt: new Date().toISOString() }, null, 2), 'utf-8');
+  } catch {
+    // ignore read-only dir error
+  }
+  return { nodeId, fingerprint };
 }
 
 export function ensureAgentPairingKey(rootDir: string, forceRegenerate = false): string {
@@ -230,6 +318,7 @@ export function loadGlobalConfig(rootDir: string): GlobalRuntimeConfig {
     agentHost: (process.env.AGENT_HOST || '0.0.0.0').trim() || '0.0.0.0',
     agentPort,
     agentPairingKey: (process.env.AGENT_PAIRING_KEY || '').trim(),
+    agentSecurityLock: process.env.AGENT_SECURITY_LOCK === 'true',
     pollIntervalMs: toFiniteNumber(process.env.STATUS_POLL_INTERVAL_MS, 5000, 3000),
     autoCheckUpdates: process.env.AUTO_CHECK_UPDATES !== 'false',
     updateRepo: (process.env.UPDATE_REPO || 'QWQOUOT485/game-server-manager').trim(),

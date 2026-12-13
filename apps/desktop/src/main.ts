@@ -1,20 +1,24 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, dialog, Notification } from 'electron';
+import { app, BrowserWindow, dialog, Notification, safeStorage } from 'electron';
 import { createDefaultAdapters, LanDiscoveryService } from '@gsm/adapters';
 import { AgentServer, parseRemoteServerId, RemoteNodeManager, type AgentRuntimeInfo } from '@gsm/agent-protocol';
 import {
   AppUpdater,
+  ENCRYPTED_SECRET_PREFIX,
   ensureAgentPairingKey,
+  ensureNodeIdentity,
   loadGlobalConfig,
   registerCrashGuard,
   Scheduler,
   ServerManager,
+  setGlobalSecretCipher,
   SmartOpsGuard,
   type DownloadedUpdateInfo,
   type GlobalRuntimeConfig,
   type InstallMode,
+  type SecretCipher,
   type UpdateCheckResult,
 } from '@gsm/core';
 import { DiscordBotService } from '@gsm/discord-bot';
@@ -109,8 +113,24 @@ function resolveInstallMode(): InstallMode {
 const currentAppVersion = resolveAppVersion();
 const currentInstallMode = resolveInstallMode();
 
+const nodeIdentity = ensureNodeIdentity(rootDir);
+
+function createElectronSecretCipher(): SecretCipher {
+  return {
+    encrypt(plain: string): string {
+      if (!plain || !app.isReady() || !safeStorage.isEncryptionAvailable()) return plain;
+      return `${ENCRYPTED_SECRET_PREFIX}${safeStorage.encryptString(plain).toString('base64')}`;
+    },
+    decrypt(stored: string): string {
+      if (!stored.startsWith(ENCRYPTED_SECRET_PREFIX) || !app.isReady() || !safeStorage.isEncryptionAvailable()) {
+        return stored;
+      }
+      return safeStorage.decryptString(Buffer.from(stored.slice(ENCRYPTED_SECRET_PREFIX.length), 'base64'));
+    },
+  };
+}
+
 let config: GlobalRuntimeConfig = loadGlobalConfig(rootDir);
-config.agentPairingKey = ensureAgentPairingKey(rootDir, false);
 registerCrashGuard({ logDir: config.crashLogsDir, exitOnFatal: false });
 
 const updater = new AppUpdater({
@@ -193,6 +213,7 @@ const lanDiscovery = new LanDiscoveryService({
     const status = getAgentStatus();
     return { running: status.running, port: status.port };
   },
+  getFingerprint: () => nodeIdentity.fingerprint,
   getLocalServers: () =>
     manager
       .getProfiles()
@@ -250,7 +271,16 @@ function createMainWindow(): void {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
     },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, navUrl) => {
+    if (!navUrl.startsWith('file://')) {
+      event.preventDefault();
+    }
   });
 
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -486,6 +516,8 @@ async function syncIntegrations(): Promise<void> {
           appVersion: currentAppVersion,
           rootDir,
           crashLogsDir: config.crashLogsDir,
+          fingerprint: nodeIdentity.fingerprint,
+          securityLock: config.agentSecurityLock,
           onClientsChange: () => {
             sendToRenderer('gsm:serviceStatus', getServiceStatusPayload());
             trayController.refresh();
@@ -569,6 +601,13 @@ app.on('before-quit', (event) => {
 });
 
 void app.whenReady().then(async () => {
+  const secretCipher = createElectronSecretCipher();
+  setGlobalSecretCipher(secretCipher);
+  config = loadGlobalConfig(rootDir);
+  config.agentPairingKey = ensureAgentPairingKey(rootDir, false);
+  updater.updateSettings(config.updateRepo, config.githubUpdateToken);
+  remoteNodes.setSecretCipher(secretCipher);
+
   manager.loadAllProfiles();
   manager.startMonitoring();
   scheduler.start();

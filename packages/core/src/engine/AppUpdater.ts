@@ -381,14 +381,28 @@ export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): stri
     '  if (Test-Path -LiteralPath $extractDir) {',
     '    Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue',
     '  }',
+    '  Add-Type -AssemblyName System.IO.Compression.FileSystem',
+    '  $extractClean = $extractDir.TrimEnd("\\")',
+    '  $extractPrefix = $extractClean + "\\"',
+    '  New-Item -ItemType Directory -Path $extractClean -Force | Out-Null',
+    '  $zipArchive = [System.IO.Compression.ZipFile]::OpenRead($zipFile)',
     '  try {',
-    '    Add-Type -AssemblyName System.IO.Compression.FileSystem',
-    '    [System.IO.Compression.ZipFile]::ExtractToDirectory($zipFile, $extractDir)',
-    '    Write-UpdLog "Extracted update zip via .NET ZipFile; running robocopy"',
-    '  } catch {',
-    '    Write-UpdLog ("ZipFile fallback to Expand-Archive: " + $_.Exception.Message)',
-    '    Expand-Archive -LiteralPath $zipFile -DestinationPath $extractDir -Force',
-    '    Write-UpdLog "Extracted update zip via Expand-Archive; running robocopy"',
+    '    foreach ($entry in $zipArchive.Entries) {',
+    '      $destPath = [System.IO.Path]::GetFullPath((Join-Path $extractClean $entry.FullName))',
+    '      if (-not $destPath.StartsWith($extractPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and -not $destPath.Equals($extractClean, [System.StringComparison]::OrdinalIgnoreCase)) {',
+    '        throw ("FATAL: Zip Slip detected for entry " + $entry.FullName)',
+    '      }',
+    '      if ([string]::IsNullOrEmpty($entry.Name)) {',
+    '        New-Item -ItemType Directory -Path $destPath -Force | Out-Null',
+    '      } else {',
+    '        $parentDir = Split-Path -Parent $destPath',
+    '        if ($parentDir -and -not (Test-Path -LiteralPath $parentDir)) { New-Item -ItemType Directory -Path $parentDir -Force | Out-Null }',
+    '        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $destPath, $true)',
+    '      }',
+    '    }',
+    '    Write-UpdLog "Extracted update zip safely via .NET ZipFile; running robocopy"',
+    '  } finally {',
+    '    $zipArchive.Dispose()',
     '  }',
     '',
     '  $extractClean = $extractDir.TrimEnd("\\")',
@@ -488,7 +502,11 @@ export class AppUpdater {
     includeSkipped?: boolean;
     fetchImpl?: FetchLike;
   }): Promise<UpdateCheckResult> {
-    if (!this.repo || !/^[^/\s]+\/[^/\s]+$/.test(this.repo)) {
+    if (
+      !this.repo ||
+      !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(this.repo) ||
+      this.repo.split('/').some((seg) => seg === '.' || seg === '..')
+    ) {
       throw new Error('更新倉庫格式不正確，請使用「擁有者/倉庫名」（例如 QWQOUOT485/game-server-manager）');
     }
 
@@ -579,7 +597,8 @@ export class AppUpdater {
     check: UpdateCheckResult,
     destDir: string,
     onProgress?: (evt: UpdateProgressEvent) => void,
-    fetchImpl: FetchLike = fetch
+    fetchImpl: FetchLike = fetch,
+    opts?: { requireSha256Sums?: boolean }
   ): Promise<DownloadedUpdateInfo> {
     if (!check.asset) {
       throw new Error('該 Release 找不到適合目前 Windows 版本的安裝檔資產');
@@ -681,8 +700,18 @@ export class AppUpdater {
 
     const actualSha256 = hash.digest('hex').toLowerCase();
     let verifiedWithSums = false;
+    const requireSha256Sums = opts?.requireSha256Sums !== false;
 
-    if (check.sha256Asset) {
+    if (!check.sha256Asset) {
+      if (requireSha256Sums) {
+        try {
+          fs.rmSync(filePath, { force: true });
+        } catch {
+          // ignore
+        }
+        throw new Error('Release 缺少 SHA256SUMS.txt 完整性校驗檔，已基於安全考量取消更新');
+      }
+    } else {
       onProgress?.({
         stage: 'verifying',
         percent: 100,

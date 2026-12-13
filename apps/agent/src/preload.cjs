@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('gsmAgent', {
   copyKey: () => ipcRenderer.invoke('agent:copyKey'),
   regenerateKey: () => ipcRenderer.invoke('agent:regenerateKey'),
   setOpenAtLogin: (enabled) => ipcRenderer.invoke('agent:setOpenAtLogin', enabled),
+  setSecurityLock: (enabled) => ipcRenderer.invoke('agent:setSecurityLock', enabled),
   startServer: (id) => ipcRenderer.invoke('agent:startServer', id),
   stopServer: (id) => ipcRenderer.invoke('agent:stopServer', id),
   restartServer: (id) => ipcRenderer.invoke('agent:restartServer', id),

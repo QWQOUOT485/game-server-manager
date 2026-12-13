@@ -76,15 +76,16 @@
         ? `RAM ${hi.memoryUsedMB}/${hi.memoryTotalMB} MB (${hi.memoryPercent}%)${hi.diskFreeGB != null ? ` · 磁碟剩餘 ${hi.diskFreeGB} GB` : ''}`
         : node.lastError || '等待主機回報資訊...';
 
-      const head = document.createElement('div');
-      head.className = 'lan-peer-head';
-      head.innerHTML = `
-        <div>
-          <div class="lan-peer-title"><span class="dot ${stClass}" style="margin-right:6px;"></span>${escapeHtml(node.name)}</div>
-          <div class="lan-peer-sub">${escapeHtml(node.host)}:${Number(node.port) || 0} · ${escapeHtml(stText)}${node.latencyMs != null ? ` · 延遲 ${Number(node.latencyMs)} ms` : ''}</div>
-          <div class="lan-peer-sub" style="margin-top:4px;">${escapeHtml(hostStats)}</div>
-        </div>
-      `;
+          const fpText = node.fingerprint ? ` · 指紋 ${escapeHtml(node.fingerprint)}` : '';
+          const head = document.createElement('div');
+          head.className = 'lan-peer-head';
+          head.innerHTML = `
+            <div>
+              <div class="lan-peer-title"><span class="dot ${stClass}" style="margin-right:6px;"></span>${escapeHtml(node.name)}</div>
+              <div class="lan-peer-sub">${escapeHtml(node.host)}:${Number(node.port) || 0} · ${escapeHtml(stText)}${node.latencyMs != null ? ` · 延遲 ${Number(node.latencyMs)} ms` : ''}${fpText}</div>
+              <div class="lan-peer-sub" style="margin-top:4px;">${escapeHtml(hostStats)}</div>
+            </div>
+          `;
 
       const actionWrap = document.createElement('div');
       actionWrap.className = 'btn-group';
@@ -231,9 +232,10 @@
           head.className = 'lan-peer-head';
           const roleLabel = peer.role === 'agent' ? '接收器節點' : '主控電腦';
           const info = document.createElement('div');
+          const peerFp = peer.fingerprint ? ` · 指紋 ${escapeHtml(peer.fingerprint)}` : '';
           info.innerHTML = `
-            <div class="lan-peer-title">💻 ${escapeHtml(peer.hostname)} <span class="muted" style="font-weight:400;font-size:11.5px;">(${escapeHtml(roleLabel)})</span></div>
-            <div class="lan-peer-sub">${escapeHtml(peer.ip)}:${Number(peer.agentPort) || 3456} · v${escapeHtml(peer.appVersion || '—')} · ${peer.peerLatencyMs != null ? `延遲 ${Number(peer.peerLatencyMs)} ms` : '等待量測延遲'}</div>
+            <div class="lan-peer-title">💻 ${escapeHtml(peer.hostname)} <span class="muted" style="font-weight:400;font-size:11.5px;">(${escapeHtml(roleLabel)} · 未驗證廣播)</span></div>
+            <div class="lan-peer-sub">${escapeHtml(peer.ip)}:${Number(peer.agentPort) || 3456} · v${escapeHtml(peer.appVersion || '—')} · ${peer.peerLatencyMs != null ? `延遲 ${Number(peer.peerLatencyMs)} ms` : '等待量測延遲'}${peerFp}</div>
           `;
           head.appendChild(info);
 

@@ -168,6 +168,7 @@
       const box = document.getElementById('upd-progress-box');
       if (box) box.classList.remove('hidden');
 
+      let stayLocked = false;
       try {
         const res = await window.gsm.downloadAndInstallUpdate();
         if (!res?.ok) {
@@ -179,15 +180,21 @@
           isDownloading = false;
           hideUpdateModal();
         } else {
-          G.showToast('更新檔準備完成，即將自動重啟 App！', 'success');
+          stayLocked = Boolean(res.installing);
+          if (stayLocked && btn) {
+            btn.textContent = '正在關閉並重啟...';
+          }
+          G.showToast('更新檔準備完成，正在關閉並自動重啟 App！', 'success');
         }
       } catch (err) {
         G.showToast(`更新失敗：${err.message}`, 'error');
       } finally {
-        isDownloading = false;
-        if (btn) btn.disabled = false;
-        if (skipBtn) skipBtn.disabled = false;
-        if (laterBtn) laterBtn.disabled = false;
+        if (!stayLocked) {
+          isDownloading = false;
+          if (btn) btn.disabled = false;
+          if (skipBtn) skipBtn.disabled = false;
+          if (laterBtn) laterBtn.disabled = false;
+        }
       }
     });
   }

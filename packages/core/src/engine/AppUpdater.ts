@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 export type InstallMode = 'portable' | 'unpacked' | 'dev';
@@ -53,6 +54,7 @@ export interface WindowsUpdateScriptOptions {
   downloadedFile: string;
   targetPath: string;
   relaunchExe: string;
+  runningExeDir?: string;
   workDir: string;
 }
 
@@ -172,25 +174,56 @@ export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): stri
   const targetPs = escapePsSingle(opts.targetPath.replace(/[\\/]+$/, ''));
   const downloadedPs = escapePsSingle(opts.downloadedFile);
   const relaunchPs = escapePsSingle(opts.relaunchExe);
+  const runningDirPs = escapePsSingle((opts.runningExeDir || '').replace(/[\\/]+$/, ''));
   const workDirPs = escapePsSingle(opts.workDir.replace(/[\\/]+$/, ''));
 
   const sharedHeader = [
     "$ErrorActionPreference = 'Stop'",
     `$targetPid = ${Math.floor(opts.pid)}`,
     `$relaunchExe = '${relaunchPs}'`,
+    `$runningExeDir = '${runningDirPs}'`,
     `$workDir = '${workDirPs}'`,
     "$logFile = Join-Path $env:TEMP 'gsm-last-update.log'",
-    'Set-Content -LiteralPath $logFile -Value ("=== Update started " + (Get-Date -Format "s") + " ===") -ErrorAction SilentlyContinue',
-    'function Write-UpdLog([string]$msg) { Add-Content -LiteralPath $logFile -Value ("[" + (Get-Date -Format "s") + "] " + $msg) -ErrorAction SilentlyContinue }',
+    'function Write-UpdLog([string]$msg) { Add-Content -LiteralPath $logFile -Value ("[" + (Get-Date -Format "s") + "] [PS] " + $msg) -ErrorAction SilentlyContinue }',
+    'Write-UpdLog "=== PowerShell updater started ==="',
     'function Invoke-Relaunch([string]$exe, [string]$wd) {',
-    '  Start-Sleep -Milliseconds 700',
+    '  Start-Sleep -Milliseconds 1200',
+    '  Unblock-File -LiteralPath $exe -ErrorAction SilentlyContinue',
     '  Write-UpdLog "Relaunching: $exe (cwd=$wd)"',
+    '  $launched = $false',
     '  try {',
-    '    $p = Start-Process -FilePath $exe -WorkingDirectory $wd -PassThru',
-    '    Write-UpdLog ("Relaunch started PID=" + $p.Id)',
+    '    $shell = New-Object -ComObject WScript.Shell',
+    '    $shell.CurrentDirectory = $wd',
+    '    [void]$shell.Run((' + "'\"' + $exe + '\"'" + '), 1, $false)',
+    '    $launched = $true',
+    '    Write-UpdLog "Relaunch invoked via WScript.Shell"',
     '  } catch {',
-    '    Write-UpdLog ("Start-Process fallback via cmd.exe: " + $_.Exception.Message)',
-    '    Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "start", "", "`"$exe`"") -WorkingDirectory $wd -WindowStyle Hidden',
+    '    Write-UpdLog ("WScript.Shell relaunch failed: " + $_.Exception.Message)',
+    '  }',
+    '  if (-not $launched) {',
+    '    try {',
+    '      $p = Start-Process -FilePath $exe -WorkingDirectory $wd -WindowStyle Normal -PassThru',
+    '      $launched = $true',
+    '      Write-UpdLog ("Relaunch started via Start-Process PID=" + $p.Id)',
+    '    } catch {',
+    '      Write-UpdLog ("Start-Process fallback via cmd.exe: " + $_.Exception.Message)',
+    '      Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "start", "", "`"$exe`"") -WorkingDirectory $wd -WindowStyle Hidden',
+    '    }',
+    '  }',
+    '  if ($exe.EndsWith(".exe", [System.StringComparison]::OrdinalIgnoreCase)) {',
+    '    Start-Sleep -Milliseconds 2500',
+    '    $alive = Get-Process -ErrorAction SilentlyContinue | Where-Object { ($_.Path -and $_.Path.Equals($exe, [System.StringComparison]::OrdinalIgnoreCase)) -or $_.ProcessName -eq "Game Server Manager" }',
+    '    if (-not $alive) {',
+    '      Write-UpdLog "Target process not detected after 2.5s; retrying relaunch via Start-Process"',
+    '      try {',
+    '        $p2 = Start-Process -FilePath $exe -WorkingDirectory $wd -WindowStyle Normal -PassThru',
+    '        Write-UpdLog ("Retry relaunch started PID=" + $p2.Id)',
+    '      } catch {',
+    '        Write-UpdLog ("Retry relaunch failed: " + $_.Exception.Message)',
+    '      }',
+    '    } else {',
+    '      Write-UpdLog "Relaunch verified alive"',
+    '    }',
     '  }',
     '}',
   ];
@@ -203,11 +236,12 @@ export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): stri
       '$bakExe = "$targetExe.bak"',
       '',
       'try {',
-      '  Write-UpdLog "Portable update target=$targetExe src=$downloadedExe pid=$targetPid"',
+      '  Write-UpdLog "Portable update target=$targetExe src=$downloadedExe pid=$targetPid runningDir=$runningExeDir"',
       '  for ($i = 0; $i -lt 90; $i++) {',
       '    $mainAlive = Get-Process -Id $targetPid -ErrorAction SilentlyContinue',
       '    $stubAlive = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $targetExe }',
-      '    if (-not $mainAlive -and -not $stubAlive) { break }',
+      '    $childAlive = if ($runningExeDir) { Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($runningExeDir, [System.StringComparison]::OrdinalIgnoreCase) } } else { $null }',
+      '    if (-not $mainAlive -and -not $stubAlive -and -not $childAlive) { break }',
       '    Start-Sleep -Milliseconds 500',
       '  }',
       '  Start-Sleep -Milliseconds 600',
@@ -253,6 +287,7 @@ export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): stri
       '  }',
       '',
       '  Remove-Item -LiteralPath $bakExe -Force -ErrorAction SilentlyContinue',
+      '  Unblock-File -LiteralPath $targetExe -ErrorAction SilentlyContinue',
       '  $launchDir = Split-Path -Parent $relaunchExe',
       '  Invoke-Relaunch $relaunchExe $launchDir',
       '  Start-Sleep -Milliseconds 500',
@@ -285,8 +320,15 @@ export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): stri
     '  if (Test-Path -LiteralPath $extractDir) {',
     '    Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue',
     '  }',
-    '  Expand-Archive -LiteralPath $zipFile -DestinationPath $extractDir -Force',
-    '  Write-UpdLog "Extracted update zip; running robocopy"',
+    '  try {',
+    '    Add-Type -AssemblyName System.IO.Compression.FileSystem',
+    '    [System.IO.Compression.ZipFile]::ExtractToDirectory($zipFile, $extractDir)',
+    '    Write-UpdLog "Extracted update zip via .NET ZipFile; running robocopy"',
+    '  } catch {',
+    '    Write-UpdLog ("ZipFile fallback to Expand-Archive: " + $_.Exception.Message)',
+    '    Expand-Archive -LiteralPath $zipFile -DestinationPath $extractDir -Force',
+    '    Write-UpdLog "Extracted update zip via Expand-Archive; running robocopy"',
+    '  }',
     '',
     '  $extractClean = $extractDir.TrimEnd("\\")',
     '  $targetClean = $targetDir.TrimEnd("\\")',
@@ -298,6 +340,7 @@ export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): stri
     '    throw ("robocopy failed with exit code " + $rc)',
     '  }',
     '',
+    '  Unblock-File -LiteralPath $relaunchExe -ErrorAction SilentlyContinue',
     '  Invoke-Relaunch $relaunchExe $targetClean',
     '  Start-Sleep -Milliseconds 500',
     '  Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue',
@@ -578,8 +621,28 @@ export class AppUpdater {
     delete cleanEnv.PORTABLE_EXECUTABLE_APP_FILENAME;
     delete cleanEnv.ELECTRON_RUN_AS_NODE;
 
+    const logFile = path.join(os.tmpdir(), 'gsm-last-update.log');
+    try {
+      fs.appendFileSync(
+        logFile,
+        `[${new Date().toISOString()}] [Node] Spawning updater helper mode=${opts.installMode} pid=${opts.pid} target=${opts.targetPath} relaunch=${opts.relaunchExe} script=${scriptPath}\r\n`,
+        'utf-8'
+      );
+    } catch {
+      // ignore log error
+    }
+
+    const systemPs = path.join(
+      process.env.SystemRoot || 'C:\\Windows',
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe'
+    );
+    const psExe = fs.existsSync(systemPs) ? systemPs : 'powershell.exe';
+
     const child = spawn(
-      'powershell.exe',
+      psExe,
       ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
       {
         cwd: opts.workDir,
@@ -589,6 +652,26 @@ export class AppUpdater {
         stdio: 'ignore',
       }
     );
+    child.on('error', (err) => {
+      try {
+        fs.appendFileSync(
+          logFile,
+          `[${new Date().toISOString()}] [Node] Helper spawn error: ${err.message}\r\n`,
+          'utf-8'
+        );
+      } catch {
+        // ignore log error
+      }
+    });
+    try {
+      fs.appendFileSync(
+        logFile,
+        `[${new Date().toISOString()}] [Node] Helper spawned exe=${psExe} pid=${child.pid ?? 'unknown'}\r\n`,
+        'utf-8'
+      );
+    } catch {
+      // ignore log error
+    }
     child.unref();
     return scriptPath;
   }

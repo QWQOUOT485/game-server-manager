@@ -206,11 +206,15 @@ describe('AppUpdater framework', () => {
       downloadedFile: "C:\\Temp\\Bob's Folder\\new.exe",
       targetPath: 'D:\\Apps\\GameServerManager-0.2.0-portable.exe',
       relaunchExe: 'D:\\Apps\\GameServerManager-0.2.0-portable.exe',
+      runningExeDir: 'C:\\Users\\test\\AppData\\Local\\Temp\\nsis-unpacked',
       workDir: 'C:\\Temp\\upd',
     });
     expect(portableScript).toContain('$targetPid = 12345');
     expect(portableScript).toContain("Bob''s Folder");
     expect(portableScript).toContain('gsm-last-update.log');
+    expect(portableScript).toContain('Unblock-File');
+    expect(portableScript).toContain('WScript.Shell');
+    expect(portableScript).toContain('nsis-unpacked');
     expect(portableScript).toContain('Start-Process -FilePath $exe');
 
     const unpackedScript = buildWindowsUpdateScript({
@@ -221,6 +225,7 @@ describe('AppUpdater framework', () => {
       relaunchExe: 'D:\\Apps\\win-unpacked\\Game Server Manager.exe',
       workDir: 'C:\\Temp\\upd2',
     });
+    expect(unpackedScript).toContain('ZipFile]::ExtractToDirectory');
     expect(unpackedScript).toContain('Expand-Archive');
     expect(unpackedScript).toContain('robocopy');
     expect(unpackedScript).toContain('/XD gsm-data profiles backups data logs crash-logs /XF .env');

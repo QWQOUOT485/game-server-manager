@@ -286,46 +286,102 @@ async function runAutoUpdateCheck(includeSkipped = false): Promise<UpdateCheckRe
 async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<void> {
   if (isQuitting) return;
   isQuitting = true;
-  if (updateStartupTimer) clearTimeout(updateStartupTimer);
-  if (updateIntervalTimer) clearInterval(updateIntervalTimer);
-  smartOpsGuard.stop();
-  scheduler.stop();
-  lanDiscovery.stop();
-  manager.stopMonitoring();
 
-  if (manager.hasRunningManagedServers()) {
-    await manager.shutdownAllManaged(10);
+  const logFile = path.join(app.getPath('temp'), 'gsm-last-update.log');
+  const writeNodeLog = (msg: string) => {
+    try {
+      fs.appendFileSync(logFile, `[${new Date().toISOString()}] [Node] ${msg}\r\n`, 'utf-8');
+    } catch {
+      // ignore log error
+    }
+  };
+
+  try {
+    const exePath = process.env.PORTABLE_EXECUTABLE_FILE || app.getPath('exe');
+    const runningExeDir = path.dirname(app.getPath('exe'));
+    const targetPath =
+      downloaded.installMode === 'portable' ? exePath : path.dirname(exePath);
+    const mode = downloaded.installMode === 'unpacked' ? 'unpacked' : 'portable';
+    const hasRunning = manager.hasRunningManagedServers();
+
+    try {
+      fs.writeFileSync(
+        logFile,
+        `=== Update started ${new Date().toISOString()} ===\r\n`,
+        'utf-8'
+      );
+    } catch {
+      // ignore
+    }
+    writeNodeLog(
+      `quitAndInstallUpdate ver=${downloaded.version} mode=${mode} exePath=${exePath} runningExeDir=${runningExeDir} targetPath=${targetPath} hasRunningServers=${hasRunning}`
+    );
+
+    if (updateStartupTimer) clearTimeout(updateStartupTimer);
+    if (updateIntervalTimer) clearInterval(updateIntervalTimer);
+    smartOpsGuard.stop();
+    scheduler.stop();
+    lanDiscovery.stop();
+    manager.stopMonitoring();
+
+    const withTimeout = (p: Promise<unknown>, ms = 3000) =>
+      Promise.race([p, new Promise<void>((resolve) => setTimeout(resolve, ms))]).catch(() => undefined);
+
+    if (hasRunning) {
+      sendToRenderer('gsm:updateProgress', {
+        stage: 'installing',
+        percent: 100,
+        transferredBytes: downloaded.sizeBytes,
+        totalBytes: downloaded.sizeBytes,
+        message: '正在安全存檔並倒數關閉執行中的伺服器...',
+      });
+      await withTimeout(manager.shutdownAllManaged(5), 45_000);
+      writeNodeLog('Managed server shutdown phase completed');
+    }
+
+    await Promise.all([
+      discordBot ? withTimeout(discordBot.stop()) : Promise.resolve(),
+      statusWeb ? withTimeout(statusWeb.stop()) : Promise.resolve(),
+    ]);
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.destroy();
+      mainWindow = null;
+    }
+    trayController.destroy();
+
+    try {
+      app.releaseSingleInstanceLock();
+      writeNodeLog('Released single instance lock');
+    } catch (err) {
+      writeNodeLog(`releaseSingleInstanceLock error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    updater.spawnWindowsUpdateHelper({
+      pid: process.pid,
+      installMode: mode,
+      downloadedFile: downloaded.filePath,
+      targetPath,
+      relaunchExe: exePath,
+      runningExeDir,
+      workDir: path.dirname(downloaded.filePath),
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    writeNodeLog('Calling app.exit(0)');
+    app.exit(0);
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    writeNodeLog(`FATAL quitAndInstallUpdate: ${errMsg}`);
+    sendToRenderer('gsm:updateProgress', {
+      stage: 'installing',
+      percent: 100,
+      transferredBytes: downloaded.sizeBytes,
+      totalBytes: downloaded.sizeBytes,
+      message: `更新啟動失敗：${errMsg}`,
+    });
+    isQuitting = false;
   }
-
-  const withTimeout = (p: Promise<unknown>, ms = 3000) =>
-    Promise.race([p, new Promise<void>((resolve) => setTimeout(resolve, ms))]).catch(() => undefined);
-
-  await Promise.all([
-    discordBot ? withTimeout(discordBot.stop()) : Promise.resolve(),
-    statusWeb ? withTimeout(statusWeb.stop()) : Promise.resolve(),
-  ]);
-
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.destroy();
-    mainWindow = null;
-  }
-  trayController.destroy();
-
-  const exePath = process.env.PORTABLE_EXECUTABLE_FILE || app.getPath('exe');
-  const targetPath =
-    downloaded.installMode === 'portable' ? exePath : path.dirname(exePath);
-  const mode = downloaded.installMode === 'unpacked' ? 'unpacked' : 'portable';
-
-  updater.spawnWindowsUpdateHelper({
-    pid: process.pid,
-    installMode: mode,
-    downloadedFile: downloaded.filePath,
-    targetPath,
-    relaunchExe: exePath,
-    workDir: path.dirname(downloaded.filePath),
-  });
-
-  app.exit(0);
 }
 
 async function syncIntegrations(): Promise<void> {

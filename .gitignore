@@ -1,26 +1,32 @@
 # Dependencies
 node_modules/
 
-# Environment & Secrets
+# Environment & Secrets (NEVER commit real tokens/passwords)
 .env
 .env.local
 .env.*.local
 
-# Build & Dist
+# Local user profiles (only *.example.json templates are tracked)
+profiles/*.json
+!profiles/*.example.json
+
+# Build & Dist outputs
 dist/
 out/
 release/
 build/
+*.tsbuildinfo
 
-# Logs & Runtime State
+# Runtime Data, Logs & Backups
+data/
 logs/
 crash-logs/
+backups/
 *.log
 shutdown-state.json
 
-# Voice models & Backups
-vosk-model-cn/
-backups/
+# Optional plugin assets
+vosk-model-*/
 
 # OS / Editor
 .DS_Store

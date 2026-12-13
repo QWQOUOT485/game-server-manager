@@ -1,0 +1,45 @@
+{
+  "id": "custom-game",
+  "name": "自訂遊戲伺服器範例",
+  "adapter": "generic",
+  "enabled": false,
+  "publicVisible": true,
+  "launch": {
+    "workingDir": "C:\\path\\to\\server",
+    "executable": "C:\\path\\to\\server\\Server.exe",
+    "args": [],
+    "startupTimeoutSec": 120,
+    "shutdownTimeoutSec": 60
+  },
+  "network": {
+    "host": "127.0.0.1",
+    "port": 7777,
+    "protocol": "udp"
+  },
+  "adapterOptions": {
+    "stopCommand": "exit",
+    "saveCommand": "save",
+    "readyPattern": ""
+  },
+  "backup": {
+    "enabled": false,
+    "sourceDirs": ["saves"],
+    "outputDir": "C:\\backups\\custom-game",
+    "maxKeep": 5,
+    "backupBeforeShutdown": false,
+    "cronSchedule": ""
+  },
+  "discord": {
+    "statusChannelId": "",
+    "announceChannelId": "",
+    "channelNames": {
+      "online": "🟢開-server",
+      "starting": "🟠啟動中-server",
+      "closing": "🟡關閉中-server",
+      "offline": "🔴關-server"
+    },
+    "notifyOnStart": false,
+    "notifyOnShutdown": false,
+    "notifyOnCrash": true
+  }
+}

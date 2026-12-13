@@ -1,0 +1,12 @@
+{
+  "name": "@gsm/headless",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@gsm/core": "0.1.0",
+    "@gsm/adapters": "0.1.0",
+    "@gsm/discord-bot": "0.1.0",
+    "@gsm/status-web": "0.1.0"
+  }
+}

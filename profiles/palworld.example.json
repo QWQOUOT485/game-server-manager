@@ -1,0 +1,50 @@
+{
+  "id": "palworld-main",
+  "name": "Palworld 幻獸帕魯私服",
+  "adapter": "palworld",
+  "enabled": false,
+  "publicVisible": true,
+  "launch": {
+    "workingDir": "D:\\SteamLibrary\\steamapps\\common\\PalServer",
+    "executable": "D:\\SteamLibrary\\steamapps\\common\\PalServer\\PalServer.exe",
+    "args": [],
+    "startupTimeoutSec": 120,
+    "shutdownTimeoutSec": 90
+  },
+  "network": {
+    "host": "127.0.0.1",
+    "port": 8211,
+    "protocol": "udp"
+  },
+  "adapterOptions": {
+    "restApi": {
+      "host": "127.0.0.1",
+      "port": 8212,
+      "user": "admin",
+      "passwordSecretRef": "SECRET_PALWORLD_REST_PASSWORD"
+    },
+    "defaultShutdownCountdownSec": 30,
+    "defaultShutdownMessage": "伺服器即將關閉，請注意保存進度"
+  },
+  "backup": {
+    "enabled": true,
+    "sourceDirs": ["Pal\\Saved\\SaveGames"],
+    "outputDir": "D:\\backups\\palworld-main",
+    "maxKeep": 10,
+    "backupBeforeShutdown": false,
+    "cronSchedule": ""
+  },
+  "discord": {
+    "statusChannelId": "",
+    "announceChannelId": "",
+    "channelNames": {
+      "online": "🟢開-palworld",
+      "starting": "🟠啟動中-palworld",
+      "closing": "🟡關閉中-palworld",
+      "offline": "🔴關-palworld"
+    },
+    "notifyOnStart": true,
+    "notifyOnShutdown": true,
+    "notifyOnCrash": true
+  }
+}

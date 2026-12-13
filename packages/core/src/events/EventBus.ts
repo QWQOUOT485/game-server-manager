@@ -1,0 +1,60 @@
+import { EventEmitter } from 'node:events';
+import type { BackupRecord, ServerLifecycleState, ServerSnapshot } from '../types/server.js';
+
+export type LogLevel = 'info' | 'warn' | 'error' | 'system';
+
+export interface ConsoleLogEvent {
+  profileId: string;
+  timestamp: string;
+  level: LogLevel;
+  line: string;
+}
+
+export interface StateChangedEvent {
+  profileId: string;
+  previousState: ServerLifecycleState;
+  currentState: ServerLifecycleState;
+  snapshot: ServerSnapshot;
+}
+
+export interface ServerCrashedEvent {
+  profileId: string;
+  exitCode: number | null;
+  signal: NodeJS.Signals | null;
+  crashLogPath?: string;
+  occurredAt: string;
+}
+
+export interface GsmEventMap {
+  'server:stateChanged': StateChangedEvent;
+  'server:snapshotUpdated': ServerSnapshot;
+  'server:consoleLog': ConsoleLogEvent;
+  'server:crashed': ServerCrashedEvent;
+  'backup:completed': BackupRecord;
+  'backup:failed': { profileId: string; error: string; occurredAt: string };
+}
+
+/**
+ * 強型別核心事件匯流排：串接 Core <-> Desktop IPC <-> Discord Bot <-> Status Web
+ * 未來任何外掛（如語音控制、WebHook 等）皆可透過訂閱此匯流排零侵入接入。
+ */
+export class TypedEventBus {
+  private readonly emitter = new EventEmitter();
+
+  constructor() {
+    this.emitter.setMaxListeners(50);
+  }
+
+  on<K extends keyof GsmEventMap>(event: K, listener: (payload: GsmEventMap[K]) => void): () => void {
+    this.emitter.on(event, listener);
+    return () => this.emitter.off(event, listener);
+  }
+
+  once<K extends keyof GsmEventMap>(event: K, listener: (payload: GsmEventMap[K]) => void): void {
+    this.emitter.once(event, listener);
+  }
+
+  emit<K extends keyof GsmEventMap>(event: K, payload: GsmEventMap[K]): boolean {
+    return this.emitter.emit(event, payload);
+  }
+}

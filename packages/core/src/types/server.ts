@@ -46,6 +46,7 @@ export interface ServerSnapshot {
   playerCount: number;
   maxPlayers?: number;
   latencyMs?: number;
+  port?: number;
   metrics?: ServerMetrics;
   closing?: ClosingInfo;
   checkedAt: string; // ISO-8601 timestamp

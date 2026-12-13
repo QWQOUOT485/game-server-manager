@@ -58,19 +58,40 @@ function stripMcFormatting(text: string): string {
   return text.replace(/§[0-9a-fk-or]/gi, '').trim();
 }
 
+function normalizeProbeHost(host: string): string {
+  let cleaned = String(host ?? '').trim();
+  // Strip accidental ":port" suffix on IPv4/hostnames (leave IPv6 literals intact)
+  if (cleaned.includes(':') && cleaned.indexOf(':') === cleaned.lastIndexOf(':')) {
+    const colonIdx = cleaned.indexOf(':');
+    const portPart = cleaned.slice(colonIdx + 1);
+    if (/^\d{1,5}$/.test(portPart)) {
+      cleaned = cleaned.slice(0, colonIdx).trim();
+    }
+  }
+  const lower = cleaned.toLowerCase();
+  if (!cleaned || lower === 'localhost' || cleaned === '0.0.0.0' || cleaned === '*' || cleaned === '::') {
+    return '127.0.0.1';
+  }
+  return cleaned;
+}
+
 /**
  * 原生 Minecraft Server List Ping (TCP)，免外部依賴。
  * 適用於 Minecraft 1.7 ~ 1.21.x（含 Vanilla / Fabric / Forge / Paper / Cobblemon）。
+ * 若 TCP 連線已建立但 SLP JSON 逾時或異常（如 enable-status=false 或模組服高負載），
+ * 自動退回 TCP 連線延遲 (RTT) 作為備援。
  */
 export function pingMinecraftServer(
   host: string,
   port: number,
-  timeoutMs = 3000
+  timeoutMs = 4500
 ): Promise<ProbeResult> {
   return new Promise((resolve) => {
+    const targetHost = normalizeProbeHost(host);
     const startTime = Date.now();
-    const socket = net.createConnection({ host, port });
+    const socket = net.createConnection({ host: targetHost, port });
     let settled = false;
+    let tcpConnectedAt: number | null = null;
     let recvBuffer: Buffer = Buffer.alloc(0);
 
     const finish = (result: ProbeResult) => {
@@ -80,12 +101,29 @@ export function pingMinecraftServer(
       resolve(result);
     };
 
+    const finishFallbackOrUnreachable = (reason?: string) => {
+      if (tcpConnectedAt !== null) {
+        finish({
+          reachable: true,
+          latencyMs: Math.max(1, tcpConnectedAt - startTime),
+          resolvedPort: port,
+        });
+        return;
+      }
+      finish(reason ? { reachable: false, error: reason } : { reachable: false });
+    };
+
     socket.setTimeout(timeoutMs);
-    socket.on('timeout', () => finish({ reachable: false }));
-    socket.on('error', () => finish({ reachable: false }));
+    socket.on('timeout', () => finishFallbackOrUnreachable('timeout'));
+    socket.on('error', (err: NodeJS.ErrnoException) =>
+      finishFallbackOrUnreachable(err?.code || err?.message || 'error')
+    );
+    socket.on('end', () => finishFallbackOrUnreachable('closed'));
+    socket.on('close', () => finishFallbackOrUnreachable('closed'));
 
     socket.on('connect', () => {
-      const hostBuf = Buffer.from(host, 'utf-8');
+      tcpConnectedAt = Date.now();
+      const hostBuf = Buffer.from(targetHost, 'utf-8');
       const portBuf = Buffer.alloc(2);
       portBuf.writeUInt16BE(port, 0);
 
@@ -114,7 +152,7 @@ export function pingMinecraftServer(
         let cursor = packetLen.bytesRead;
         const packetId = decodeVarInt(recvBuffer, cursor);
         if (!packetId || packetId.value !== 0x00) {
-          finish({ reachable: false });
+          finishFallbackOrUnreachable();
           return;
         }
         cursor += packetId.bytesRead;
@@ -149,9 +187,10 @@ export function pingMinecraftServer(
           playerCount: parsed.players?.online ?? players.length,
           maxPlayers: parsed.players?.max,
           latencyMs: Math.max(1, Date.now() - startTime),
+          resolvedPort: port,
         });
       } catch {
-        finish({ reachable: false });
+        finishFallbackOrUnreachable();
       }
     });
   });

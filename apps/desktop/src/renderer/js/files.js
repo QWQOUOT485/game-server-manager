@@ -109,17 +109,31 @@
     });
     try {
       const res = await window.gsm.writeServerProperties(id, updates);
+      if (res.syncedNetworkPort != null) {
+        const target = G.state.profiles.find((p) => p.id === id);
+        if (target?.network) {
+          target.network.port = res.syncedNetworkPort;
+        }
+        const pfIdInput = document.getElementById('pf-id');
+        const pfPortInput = document.getElementById('pf-port');
+        if (pfPortInput && (!pfIdInput || pfIdInput.value.trim() === id)) {
+          pfPortInput.value = res.syncedNetworkPort;
+        }
+        G.renderHeaderAndMetrics?.();
+      }
       if (res.changedKeys.length === 0) {
         G.showToast('server.properties 沒有變更', 'info');
         return;
       }
+      const syncNote =
+        res.syncedNetworkPort != null ? `，並已自動同步探測連接埠為 ${res.syncedNetworkPort}` : '';
       if (res.requiresRestartKeys.length > 0) {
         G.showToast(
-          `已更新 ${res.changedKeys.length} 項設定（其中 ${res.requiresRestartKeys.length} 項需重啟伺服器生效）`,
+          `已更新 ${res.changedKeys.length} 項設定（其中 ${res.requiresRestartKeys.length} 項需重啟伺服器生效）${syncNote}`,
           'success'
         );
       } else {
-        G.showToast(`已更新 ${res.changedKeys.length} 項設定`, 'success');
+        G.showToast(`已更新 ${res.changedKeys.length} 項設定${syncNote}`, 'success');
       }
     } catch (err) {
       G.showToast(`儲存失敗：${err.message}`, 'error');

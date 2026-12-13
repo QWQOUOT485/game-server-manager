@@ -73,6 +73,12 @@ contextBridge.exposeInMainWorld('gsm', {
   downloadAndInstallUpdate: () => ipcRenderer.invoke('gsm:downloadAndInstallUpdate'),
   skipUpdateVersion: (version) => ipcRenderer.invoke('gsm:skipUpdateVersion', version),
 
+  // LAN Cross-PC Discovery
+  getLanDiscovery: () => ipcRenderer.invoke('gsm:getLanDiscovery'),
+  scanLanSubnet: (ports) => ipcRenderer.invoke('gsm:scanLanSubnet', ports),
+  probeLanHost: (host, port) => ipcRenderer.invoke('gsm:probeLanHost', host, port),
+  importLanServer: (target) => ipcRenderer.invoke('gsm:importLanServer', target),
+
   // Live event subscriptions
   onSnapshotUpdated: (cb) => subscribe('gsm:snapshotUpdated', cb),
   onConsoleLog: (cb) => subscribe('gsm:consoleLog', cb),
@@ -83,4 +89,5 @@ contextBridge.exposeInMainWorld('gsm', {
   onServiceStatus: (cb) => subscribe('gsm:serviceStatus', cb),
   onUpdateAvailable: (cb) => subscribe('gsm:updateAvailable', cb),
   onUpdateProgress: (cb) => subscribe('gsm:updateProgress', cb),
+  onLanUpdated: (cb) => subscribe('gsm:lanUpdated', cb),
 });

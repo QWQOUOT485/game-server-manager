@@ -99,6 +99,7 @@
         <button class="tab" data-tab="schedules">排程自動化</button>
         <button class="tab" data-tab="files">設定與模組</button>
         <button class="tab" data-tab="telemetry">監控與統計</button>
+        <button class="tab" data-tab="lan">區網雷達</button>
         <button class="tab" data-tab="settings">伺服器設定</button>
         <button class="tab" data-tab="integrations">全域整合設定</button>
       </nav>
@@ -443,6 +444,82 @@
                 </tr>
               </thead>
               <tbody id="stats-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab: 區網雷達（跨電腦伺服器偵測） -->
+      <section class="tab-panel" id="tab-lan">
+        <div class="panel-card lan-panel">
+          <div class="panel-head">
+            <div>
+              <h2>區網雷達（跨電腦伺服器偵測）</h2>
+              <p class="muted" id="lan-local-info">正在讀取本機網卡與探索狀態...</p>
+            </div>
+            <div class="lan-status-pills">
+              <span class="tag-pill" id="lan-beacon-badge">節點廣播：—</span>
+              <span class="tag-pill" id="lan-mclan-badge">MC 區網監聽：—</span>
+            </div>
+          </div>
+
+          <div class="lan-toolbar">
+            <div class="lan-tool-group">
+              <input
+                type="text"
+                id="lan-scan-ports"
+                class="input-sm"
+                value="25565"
+                placeholder="掃描埠號（例：25565,25566）"
+                style="width: 170px;"
+              />
+              <button type="button" id="btn-lan-scan" class="btn btn-primary">掃描同網段伺服器</button>
+            </div>
+            <div class="lan-tool-group">
+              <input
+                type="text"
+                id="lan-probe-host"
+                class="input-sm"
+                placeholder="手動輸入 IP 或主機名（例：192.168.0.50）"
+                style="width: 240px;"
+              />
+              <input
+                type="number"
+                id="lan-probe-port"
+                class="input-sm"
+                value="25565"
+                min="1"
+                max="65535"
+                style="width: 88px;"
+              />
+              <button type="button" id="btn-lan-probe" class="btn btn-secondary">手動探測</button>
+            </div>
+          </div>
+
+          <div class="lan-meta-row">
+            <span class="muted" id="lan-last-scan">尚未執行網段主動掃描</span>
+          </div>
+
+          <div class="section-divider">同網路跨電腦 GSM 節點（自動發現）</div>
+          <div id="lan-peers-grid" class="lan-peers-grid">
+            <div class="muted">目前尚未偵測到其他執行 Game Server Manager 的區網電腦。請確認兩台電腦皆連上同一個 Wi-Fi／區網並已更新至最新版本。</div>
+          </div>
+
+          <div class="section-divider" style="margin-top: 8px;">偵測到的同網段遊戲伺服器</div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>來源</th>
+                  <th>名稱 / MOTD</th>
+                  <th>連線位址</th>
+                  <th>版本</th>
+                  <th>在線人數</th>
+                  <th>跨電腦延遲</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="lan-servers-tbody"></tbody>
             </table>
           </div>
         </div>
@@ -1028,6 +1105,7 @@
   <script src="./js/schedules.js" charset="UTF-8"></script>
   <script src="./js/files.js" charset="UTF-8"></script>
   <script src="./js/telemetry.js" charset="UTF-8"></script>
+  <script src="./js/lan.js" charset="UTF-8"></script>
   <script src="./js/updater.js" charset="UTF-8"></script>
   <script src="./js/settings.js" charset="UTF-8"></script>
   <script src="./js/app.js" charset="UTF-8"></script>

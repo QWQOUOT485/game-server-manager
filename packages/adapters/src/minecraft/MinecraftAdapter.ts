@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   sleep,
   type CommandChannel,
@@ -23,9 +25,42 @@ interface MinecraftAdapterOptions {
 }
 
 const DEFAULT_READY_REGEX = /Done \([^)]+\)! For help, type "help"/i;
+const LISTENING_REGEX = /Starting Minecraft server on [^:\s]*:(\d{1,5})\b/i;
 const JOIN_REGEX = /:\s+([A-Za-z0-9_]{2,20})\s+joined the game\b/;
 const LEAVE_REGEX = /:\s+([A-Za-z0-9_]{2,20})\s+left the game\b/;
 const SAVED_REGEX = /\bSaved the (game|world)\b/i;
+
+function readMinecraftNetworkFromProperties(workingDir?: string): { port?: number; ip?: string } {
+  if (!workingDir) return {};
+  const filePath = path.join(workingDir, 'server.properties');
+  if (!fs.existsSync(filePath)) return {};
+  try {
+    const content = fs.readFileSync(filePath, 'utf-8');
+    let port: number | undefined;
+    let ip: string | undefined;
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#') || line.startsWith('!')) continue;
+      const eqIdx = line.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = line.slice(0, eqIdx).trim();
+      const val = line.slice(eqIdx + 1).trim();
+      if (key === 'server-port') {
+        const parsed = Number.parseInt(val, 10);
+        if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535) {
+          port = parsed;
+        }
+      } else if (key === 'server-ip') {
+        if (val && val !== '0.0.0.0' && val !== '*' && val !== '::') {
+          ip = val;
+        }
+      }
+    }
+    return { port, ip };
+  } catch {
+    return {};
+  }
+}
 
 export class MinecraftAdapter implements GameAdapter {
   readonly kind = 'minecraft' as const;
@@ -58,6 +93,13 @@ export class MinecraftAdapter implements GameAdapter {
     if (readyRegex.test(line)) {
       return { type: 'ready' };
     }
+    const listenMatch = line.match(LISTENING_REGEX);
+    if (listenMatch?.[1]) {
+      const port = Number.parseInt(listenMatch[1], 10);
+      if (Number.isInteger(port) && port >= 1 && port <= 65535) {
+        return { type: 'listening', port };
+      }
+    }
     if (SAVED_REGEX.test(line)) {
       return { type: 'saved' };
     }
@@ -80,7 +122,54 @@ export class MinecraftAdapter implements GameAdapter {
   }
 
   async probeStatus(profile: ServerProfile): Promise<ProbeResult> {
-    return pingMinecraftServer(profile.network.host || '127.0.0.1', profile.network.port || 25565, 3000);
+    const configuredHost = (profile.network.host || '127.0.0.1').trim() || '127.0.0.1';
+    const configuredPort = profile.network.port || 25565;
+
+    const candidates: Array<{ host: string; port: number }> = [];
+    const seen = new Set<string>();
+    const addCandidate = (host: string, port: number) => {
+      const h = (host || '127.0.0.1').trim() || '127.0.0.1';
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return;
+      const key = `${h.toLowerCase()}:${port}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      candidates.push({ host: h, port });
+    };
+
+    addCandidate(configuredHost, configuredPort);
+
+    const workingDir = profile.launch?.workingDir;
+    const propsNet = readMinecraftNetworkFromProperties(workingDir);
+    if (propsNet.ip) {
+      addCandidate(propsNet.ip, propsNet.port || configuredPort);
+    }
+    if (propsNet.port && (propsNet.port !== configuredPort || propsNet.ip)) {
+      addCandidate(propsNet.ip || configuredHost, propsNet.port);
+      addCandidate('127.0.0.1', propsNet.port);
+    }
+    // If workingDir exists locally, always try loopback as a final fallback (avoids NAT loopback failures)
+    if (workingDir && fs.existsSync(workingDir)) {
+      addCandidate('127.0.0.1', configuredPort);
+      if (propsNet.port) {
+        addCandidate('127.0.0.1', propsNet.port);
+      }
+    }
+
+    let lastError: string | undefined;
+    for (const cand of candidates) {
+      const res = await pingMinecraftServer(cand.host, cand.port, 4500);
+      if (res.reachable) {
+        return {
+          ...res,
+          resolvedPort: res.resolvedPort ?? cand.port,
+        };
+      }
+      if (res.error) {
+        lastError = res.error;
+      }
+    }
+
+    return lastError ? { reachable: false, error: lastError } : { reachable: false };
   }
 
   async sendCommand(profile: ServerProfile, channel: CommandChannel, command: string): Promise<void> {

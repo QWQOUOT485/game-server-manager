@@ -15,10 +15,13 @@ export interface ProbeResult {
   playerCount?: number;
   maxPlayers?: number;
   latencyMs?: number;
+  resolvedPort?: number;
+  error?: string;
 }
 
 export type ConsoleSignal =
   | { type: 'ready' }
+  | { type: 'listening'; port: number }
   | { type: 'saved' }
   | { type: 'player_join'; playerName: string }
   | { type: 'player_leave'; playerName: string }

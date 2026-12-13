@@ -17,6 +17,7 @@ export * from './minecraft/MinecraftAdapter.js';
 export * from './palworld/PalworldAdapter.js';
 export * from './generic/GenericAdapter.js';
 export * from './steam/SteamGameAdapters.js';
+export * from './lan/LanDiscoveryService.js';
 
 export function createDefaultAdapters(): GameAdapter[] {
   return [

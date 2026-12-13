@@ -34,6 +34,8 @@ interface ManagedServerRuntime {
   runner: ProcessRunner;
   state: ServerLifecycleState;
   snapshot: ServerSnapshot;
+  detectedPort?: number;
+  lastProbeError?: string;
   closing?: ClosingInfo;
   trackedPlayers: Map<string, PlayerInfo>;
   startupTimer?: NodeJS.Timeout;
@@ -87,6 +89,7 @@ export class ServerManager {
           ...existing.snapshot,
           name: profile.name,
           adapter: profile.adapter,
+          port: existing.detectedPort ?? profile.network.port,
         };
       } else {
         this.servers.set(profile.id, this.createRuntime(profile));
@@ -115,11 +118,16 @@ export class ServerManager {
     const saved = saveProfile(this.config.profilesDir, profile);
     const existing = this.servers.get(saved.id);
     if (existing) {
+      const portChanged = existing.profile.network.port !== saved.network.port;
       existing.profile = saved;
+      if (portChanged) {
+        existing.detectedPort = undefined;
+      }
       existing.snapshot = {
         ...existing.snapshot,
         name: saved.name,
         adapter: saved.adapter,
+        port: existing.detectedPort ?? saved.network.port,
       };
       this.events.emit('server:snapshotUpdated', existing.snapshot);
     } else {
@@ -205,9 +213,17 @@ export class ServerManager {
       throw new Error(`偵測到伺服器「${rt.profile.name}」已在 Port ${rt.profile.network.port} 運行中（外部啟動），不重複啟動`);
     }
 
+    if (!rt.profile.launch.executable || !rt.profile.launch.workingDir) {
+      throw new Error(
+        '此設定檔未設定本機執行檔路徑（跨電腦遠端監控模式），請在伺服器主機端啟動或開啟對方遠端管理頁。'
+      );
+    }
+
     const spec = adapter.buildLaunchSpec(rt.profile);
     rt.trackedPlayers.clear();
     rt.closing = undefined;
+    rt.detectedPort = undefined;
+    rt.lastProbeError = undefined;
 
     this.pushSystemLog(rt, `正在啟動「${rt.profile.name}」(${spec.command})`);
 
@@ -494,7 +510,9 @@ export class ServerManager {
     if (this.isPolling) return;
     this.isPolling = true;
     try {
-      const runtimes = Array.from(this.servers.values()).filter((rt) => rt.profile.enabled);
+      const runtimes = Array.from(this.servers.values()).filter(
+        (rt) => rt.profile.enabled || rt.runner.isRunning
+      );
       await Promise.allSettled(runtimes.map((rt) => this.pollSingleServer(rt)));
     } finally {
       this.isPolling = false;
@@ -506,7 +524,25 @@ export class ServerManager {
     if (!adapter) return;
 
     const channel = this.makeCommandChannel(rt);
-    const probe = await adapter.probeStatus(rt.profile, channel);
+    const effectiveProfile =
+      rt.detectedPort && rt.detectedPort !== rt.profile.network.port
+        ? { ...rt.profile, network: { ...rt.profile.network, port: rt.detectedPort } }
+        : rt.profile;
+    const probe = await adapter.probeStatus(effectiveProfile, channel);
+
+    if (probe.reachable) {
+      rt.lastProbeError = undefined;
+    }
+
+    if (probe.reachable && probe.resolvedPort && probe.resolvedPort !== rt.profile.network.port) {
+      if (rt.detectedPort !== probe.resolvedPort) {
+        rt.detectedPort = probe.resolvedPort;
+        this.pushSystemLog(
+          rt,
+          `已自動改用實際連接埠 ${probe.resolvedPort}（原設定為 ${rt.profile.network.port}）`
+        );
+      }
+    }
 
     const pid = rt.runner.pid;
     const metrics = pid ? await probeProcessMetrics(pid, rt.runner.uptimeSec) : undefined;
@@ -546,6 +582,18 @@ export class ServerManager {
       }
     }
 
+    if (nextState === 'online' && !probe.reachable) {
+      const errDetail = probe.error || 'unreachable';
+      if (rt.lastProbeError !== errDetail) {
+        rt.lastProbeError = errDetail;
+        this.pushSystemLog(
+          rt,
+          `伺服器狀態探測失敗 (${effectiveProfile.network.host}:${effectiveProfile.network.port} -> ${errDetail})，將持續重試`,
+          'warn'
+        );
+      }
+    }
+
     this.updateSnapshot(rt, {
       managedByApp: rt.runner.isRunning,
       pid,
@@ -555,6 +603,10 @@ export class ServerManager {
       playerCount: nextState === 'offline' ? 0 : playerCount,
       maxPlayers: probe.maxPlayers ?? rt.snapshot.maxPlayers,
       latencyMs: probe.reachable ? probe.latencyMs : undefined,
+      port:
+        nextState === 'offline'
+          ? rt.profile.network.port
+          : (probe.resolvedPort ?? rt.detectedPort ?? rt.profile.network.port),
       metrics,
       closing: rt.closing,
     });
@@ -571,10 +623,20 @@ export class ServerManager {
     switch (signal.type) {
       case 'ready':
         if (rt.state === 'starting') {
-          this.clearTimers(rt);
-          this.pushSystemLog(rt, `伺服器「${rt.profile.name}」啟動完成！`);
-          this.transitionState(rt, 'online');
-          void this.pollSingleServer(rt);
+          void this.handleServerReady(rt);
+        }
+        break;
+      case 'listening':
+        if (rt.detectedPort !== signal.port) {
+          rt.detectedPort = signal.port;
+          this.updateSnapshot(rt, { port: signal.port });
+          this.events.emit('server:snapshotUpdated', rt.snapshot);
+          if (signal.port !== rt.profile.network.port) {
+            this.pushSystemLog(
+              rt,
+              `偵測到伺服器實際監聽連接埠 ${signal.port}（原設定為 ${rt.profile.network.port}），已自動改用 ${signal.port} 探測延遲`
+            );
+          }
         }
         break;
       case 'saved':
@@ -616,6 +678,8 @@ export class ServerManager {
     this.clearTimers(rt);
     rt.trackedPlayers.clear();
     rt.closing = undefined;
+    rt.detectedPort = undefined;
+    rt.lastProbeError = undefined;
 
     this.updateSnapshot(rt, {
       managedByApp: false,
@@ -623,6 +687,7 @@ export class ServerManager {
       players: [],
       playerCount: 0,
       latencyMs: undefined,
+      port: rt.profile.network.port,
       metrics: undefined,
       closing: undefined,
     });
@@ -657,6 +722,46 @@ export class ServerManager {
     }
   }
 
+  private async handleServerReady(rt: ManagedServerRuntime): Promise<void> {
+    if (rt.state !== 'starting') return;
+    this.clearTimers(rt);
+    this.pushSystemLog(rt, `伺服器「${rt.profile.name}」啟動完成！`);
+
+    const adapter = this.adapters.get(rt.profile.adapter);
+    if (adapter) {
+      const channel = this.makeCommandChannel(rt);
+      const effectiveProfile =
+        rt.detectedPort && rt.detectedPort !== rt.profile.network.port
+          ? { ...rt.profile, network: { ...rt.profile.network, port: rt.detectedPort } }
+          : rt.profile;
+      try {
+        const probe = await adapter.probeStatus(effectiveProfile, channel);
+        const pid = rt.runner.pid;
+        const metrics = pid ? await probeProcessMetrics(pid, rt.runner.uptimeSec) : undefined;
+        if (rt.state !== 'starting') return;
+        const trackedList = Array.from(rt.trackedPlayers.values());
+        const players = probe.players && probe.players.length > 0 ? probe.players : trackedList;
+        this.updateSnapshot(rt, {
+          managedByApp: rt.runner.isRunning,
+          pid,
+          version: probe.version ?? rt.snapshot.version,
+          motd: probe.motd ?? rt.snapshot.motd,
+          players,
+          playerCount: probe.playerCount ?? players.length,
+          maxPlayers: probe.maxPlayers ?? rt.snapshot.maxPlayers,
+          latencyMs: probe.reachable ? probe.latencyMs : undefined,
+          port: probe.resolvedPort ?? rt.detectedPort ?? rt.profile.network.port,
+          metrics,
+        });
+      } catch {
+        // Ignore probe errors during transition to online; regular polling will retry.
+      }
+    }
+
+    if (rt.state !== 'starting') return;
+    this.transitionState(rt, 'online');
+  }
+
   private createRuntime(profile: ServerProfile): ManagedServerRuntime {
     return {
       profile,
@@ -672,6 +777,7 @@ export class ServerManager {
         managedByApp: false,
         players: [],
         playerCount: 0,
+        port: profile.network.port,
         checkedAt: new Date().toISOString(),
       },
     };

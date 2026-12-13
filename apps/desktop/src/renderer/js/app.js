@@ -16,6 +16,8 @@
       void G.refreshFilesTab?.();
     } else if (tabName === 'telemetry') {
       void G.refreshTelemetryTab?.();
+    } else if (tabName === 'lan') {
+      void G.refreshLanTab?.();
     } else if (tabName === 'integrations') {
       void G.loadDiscordBotAppearance?.(true);
     }
@@ -184,15 +186,23 @@
     G.wireSchedulesEvents();
     G.wireFilesEvents?.();
     G.wireTelemetryEvents?.();
+    G.wireLanEvents?.();
     G.wireUpdaterEvents?.();
     G.wireSettingsEvents();
     void G.initUpdaterUi?.();
 
+    let lastTelemetryRefreshMs = 0;
     window.gsm.onSnapshotUpdated((snap) => {
       G.state.snapshots.set(snap.profileId, snap);
       G.renderSidebar();
       if (snap.profileId === G.state.activeProfileId) {
         G.renderHeaderAndMetrics();
+        const telemetryPanel = document.getElementById('tab-telemetry');
+        const now = Date.now();
+        if (telemetryPanel?.classList.contains('active') && now - lastTelemetryRefreshMs >= 2500) {
+          lastTelemetryRefreshMs = now;
+          void G.refreshTelemetryTab?.();
+        }
       }
     });
 
@@ -218,6 +228,10 @@
     window.gsm.onServiceStatus((svc) => {
       G.state.services = svc;
       G.renderSidebar();
+    });
+
+    window.gsm.onLanUpdated?.((snap) => {
+      G.renderLanSnapshot?.(snap);
     });
 
     const initial = await window.gsm.getInitialState();

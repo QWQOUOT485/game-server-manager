@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, dialog, ipcMain, shell } from 'electron';
-import { readMinecraftPlayerLists } from '@gsm/adapters';
+import { readMinecraftPlayerLists, type LanDiscoveryService } from '@gsm/adapters';
 import {
   AppUpdater,
   deleteMod,
@@ -66,6 +66,7 @@ export interface IpcDeps {
   manager: ServerManager;
   scheduler: Scheduler;
   updater: AppUpdater;
+  lanDiscovery: LanDiscoveryService;
   currentVersion: string;
   installMode: InstallMode;
   getLastUpdateCheck: () => UpdateCheckResult | null;
@@ -376,7 +377,27 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     (_evt, profileId: string, updates: Record<string, string>) => {
       const profile = manager.getProfile(profileId);
       if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
-      return writeServerProperties(profile.launch.workingDir, updates);
+      const result = writeServerProperties(profile.launch.workingDir, updates);
+      let syncedNetworkPort: number | undefined;
+      if (profile.adapter === 'minecraft' && result.changedKeys.includes('server-port')) {
+        const parsedPort = Number.parseInt(String(updates['server-port'] ?? '').trim(), 10);
+        if (
+          Number.isInteger(parsedPort) &&
+          parsedPort >= 1 &&
+          parsedPort <= 65535 &&
+          parsedPort !== profile.network.port
+        ) {
+          manager.upsertProfile({
+            ...profile,
+            network: { ...profile.network, port: parsedPort },
+          });
+          syncedNetworkPort = parsedPort;
+        }
+      }
+      return {
+        ...result,
+        ...(syncedNetworkPort !== undefined ? { syncedNetworkPort } : {}),
+      };
     }
   );
 
@@ -559,4 +580,65 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     deps.updater.skipVersion(version);
     return true;
   });
+
+  // ---- LAN Cross-PC Discovery ----
+  ipcMain.handle('gsm:getLanDiscovery', () => deps.lanDiscovery.getSnapshot());
+
+  ipcMain.handle('gsm:scanLanSubnet', (_evt, ports?: number[]) =>
+    deps.lanDiscovery.scanSubnet(ports)
+  );
+
+  ipcMain.handle('gsm:probeLanHost', (_evt, host: string, port?: number) =>
+    deps.lanDiscovery.probeRemoteHost(host, port)
+  );
+
+  ipcMain.handle(
+    'gsm:importLanServer',
+    (
+      _evt,
+      target: { host: string; port: number; name?: string; adapter?: AdapterKind }
+    ) => {
+      const host = String(target.host || '').trim();
+      const port = Number.parseInt(String(target.port || 25565), 10);
+      if (!host) throw new Error('無效的遠端主機位址');
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error('無效的連接埠');
+      }
+      const slugHost = host.replace(/[^a-zA-Z0-9]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+      const id = `lan-${slugHost || 'remote'}-${port}`;
+      const adapter: AdapterKind = target.adapter || 'minecraft';
+      const displayName = String(target.name || `${host}:${port}`).trim();
+      const saved = manager.upsertProfile({
+        id,
+        name: displayName,
+        adapter,
+        enabled: true,
+        publicVisible: false,
+        launch: {
+          workingDir: '',
+          executable: '',
+          args: [],
+          startupTimeoutSec: 180,
+          shutdownTimeoutSec: 120,
+        },
+        network: {
+          host,
+          port,
+          protocol: 'tcp',
+        },
+        adapterOptions: {},
+        backup: {
+          enabled: false,
+          sourceDirs: [],
+          outputDir: '',
+          maxKeep: 5,
+          backupBeforeShutdown: false,
+        },
+      });
+      scheduler.reloadProfiles();
+      deps.refreshTray();
+      void manager.pollAllServers();
+      return saved;
+    }
+  );
 }

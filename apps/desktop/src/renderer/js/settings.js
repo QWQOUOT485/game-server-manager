@@ -133,9 +133,11 @@
       G.showToast('請輸入伺服器顯示名稱', 'error');
       return null;
     }
+    const hostValue = document.getElementById('pf-host').value.trim() || '127.0.0.1';
+    const isRemoteHost = !['127.0.0.1', 'localhost', '0.0.0.0', '::1'].includes(hostValue.toLowerCase());
     const workingDir = document.getElementById('pf-workdir').value.trim();
     const executable = document.getElementById('pf-exe').value.trim();
-    if (!workingDir || !executable) {
+    if (!isRemoteHost && (!workingDir || !executable)) {
       G.showToast('請填寫伺服器工作目錄與執行檔路徑', 'error');
       return null;
     }

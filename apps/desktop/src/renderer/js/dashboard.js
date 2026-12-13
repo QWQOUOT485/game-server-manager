@@ -94,7 +94,8 @@
       managedTag.classList.add('hidden');
     }
 
-    subtitleEl.textContent = `${profile.adapter.toUpperCase()} · ${profile.network.host}:${profile.network.port} (${profile.network.protocol.toUpperCase()}) · ${profile.launch.workingDir || '未設定路徑'}`;
+    const activePort = snap?.port || profile.network.port;
+    subtitleEl.textContent = `${profile.adapter.toUpperCase()} · ${profile.network.host}:${activePort} (${profile.network.protocol.toUpperCase()}) · ${profile.launch.workingDir || '未設定路徑'}`;
 
     btnStart.disabled = st !== 'offline';
     btnSave.disabled = st === 'offline';
@@ -133,8 +134,8 @@
     document.getElementById('metric-version').textContent = snap?.version || profile.adapter.toUpperCase();
     document.getElementById('metric-latency').textContent =
       snap?.latencyMs != null
-        ? `延遲 ${snap.latencyMs} ms · Port ${profile.network.port}`
-        : `Port ${profile.network.port}`;
+        ? `延遲 ${snap.latencyMs} ms · Port ${activePort}`
+        : `Port ${activePort}`;
   }
 
   function createLogRow(evt) {

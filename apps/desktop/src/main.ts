@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, Notification } from 'electron';
-import { createDefaultAdapters } from '@gsm/adapters';
+import { createDefaultAdapters, LanDiscoveryService } from '@gsm/adapters';
 import {
   AppUpdater,
   loadGlobalConfig,
@@ -127,6 +127,35 @@ for (const adapter of createDefaultAdapters()) {
 }
 const scheduler = new Scheduler(manager);
 const smartOpsGuard = new SmartOpsGuard(manager);
+const lanDiscovery = new LanDiscoveryService({
+  getAppVersion: () => currentAppVersion,
+  getStatusWebInfo: () => {
+    const status = getWebStatus();
+    return { running: status.running, port: status.port };
+  },
+  getLocalServers: () =>
+    manager
+      .getProfiles()
+      .filter((p) => p.publicVisible)
+      .map((p) => {
+        const snap = manager.getSnapshot(p.id);
+        return {
+          profileId: p.id,
+          name: p.name,
+          adapter: p.adapter,
+          state: snap?.state ?? 'offline',
+          port: snap?.port ?? p.network.port,
+          version: snap?.version,
+          motd: snap?.motd,
+          playerCount: snap?.playerCount ?? 0,
+          maxPlayers: snap?.maxPlayers,
+          latencyMs: snap?.latencyMs,
+          cpuPercent: snap?.metrics?.cpuPercent,
+          memoryMB: snap?.metrics?.memoryMB,
+        };
+      }),
+  onUpdate: (snap) => sendToRenderer('gsm:lanUpdated', snap),
+});
 
 let statusWeb: StatusWebServer | null = null;
 let discordBot: DiscordBotService | null = null;
@@ -228,6 +257,7 @@ async function handleSafeQuit(): Promise<void> {
   if (updateIntervalTimer) clearInterval(updateIntervalTimer);
   smartOpsGuard.stop();
   scheduler.stop();
+  lanDiscovery.stop();
   manager.stopMonitoring();
   if (discordBot) await discordBot.stop();
   if (statusWeb) await statusWeb.stop();
@@ -260,6 +290,7 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
   if (updateIntervalTimer) clearInterval(updateIntervalTimer);
   smartOpsGuard.stop();
   scheduler.stop();
+  lanDiscovery.stop();
   manager.stopMonitoring();
 
   if (manager.hasRunningManagedServers()) {
@@ -348,6 +379,7 @@ void app.whenReady().then(async () => {
   manager.startMonitoring();
   scheduler.start();
   smartOpsGuard.start();
+  lanDiscovery.start();
 
   manager.events.on('server:snapshotUpdated', (snap) => sendToRenderer('gsm:snapshotUpdated', snap));
   manager.events.on('server:stateChanged', (evt) => {
@@ -375,6 +407,7 @@ void app.whenReady().then(async () => {
     manager,
     scheduler,
     updater,
+    lanDiscovery,
     currentVersion: currentAppVersion,
     installMode: currentInstallMode,
     getLastUpdateCheck: () => latestUpdateCheck,

@@ -1794,3 +1794,137 @@ body[data-theme="cyber"] .orb-2 {
 body[data-theme="cyber"] .orb-3 {
   background: radial-gradient(circle, rgba(0, 245, 160, 0.32) 0%, rgba(6, 182, 212, 0.14) 42%, transparent 74%);
 }
+
+/* LAN Radar Cross-PC Discovery */
+.lan-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lan-status-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lan-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.lan-tool-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lan-meta-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+}
+
+.lan-peers-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
+
+.lan-peer-card {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lan-peer-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.lan-peer-title {
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.lan-peer-sub {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.lan-peer-servers {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.lan-peer-server-row {
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.lan-peer-server-meta {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.lan-source-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.lan-source-badge.src-gsm-peer {
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.4);
+  background: rgba(52, 211, 153, 0.12);
+}
+
+.lan-source-badge.src-mc-lan {
+  color: #60a5fa;
+  border-color: rgba(96, 165, 250, 0.4);
+  background: rgba(96, 165, 250, 0.12);
+}
+
+.lan-source-badge.src-subnet-scan {
+  color: #facc15;
+  border-color: rgba(250, 204, 21, 0.4);
+  background: rgba(250, 204, 21, 0.12);
+}
+
+.lan-latency-good {
+  color: #34d399;
+  font-weight: 600;
+}
+.lan-latency-mid {
+  color: #facc15;
+  font-weight: 600;
+}
+.lan-latency-bad {
+  color: #f87171;
+  font-weight: 600;
+}

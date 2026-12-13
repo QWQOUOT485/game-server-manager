@@ -52,7 +52,7 @@ const AUTH_LOCK_MS = 60_000;
 const MAX_AUTH_RECORDS = 1024;
 const MAX_SSE_CLIENTS = 16;
 const HMAC_MAX_SKEW_MS = 120_000;
-const NONCE_TTL_MS = 180_000;
+const NONCE_TTL_MS = 260_000;
 const MAX_SEEN_NONCES = 1024;
 const PING_RATE_WINDOW_MS = 10_000;
 const PING_RATE_MAX = 30;
@@ -293,7 +293,7 @@ export class AgentServer {
         hostInfo: collectHostInfo(
           this.role,
           this.appVersion,
-          process.cwd(),
+          this.rootDir,
           this.fingerprint,
           this.securityLock
         ),
@@ -348,6 +348,10 @@ export class AgentServer {
       this.manager.events.on('server:crashed', (evt) => this.broadcastEvent('crash', evt)),
       this.manager.events.on('server:alert', (alert) => this.broadcastEvent('alert', alert))
     );
+  }
+
+  public notifyProfilesChanged(): void {
+    this.broadcastProfilesChanged();
   }
 
   private broadcastProfilesChanged(): void {
@@ -557,7 +561,7 @@ export class AgentServer {
         hostInfo: collectHostInfo(
           this.role,
           this.appVersion,
-          process.cwd(),
+          this.rootDir,
           this.fingerprint,
           this.securityLock
         ),
@@ -599,7 +603,7 @@ export class AgentServer {
         hostInfo: collectHostInfo(
           this.role,
           this.appVersion,
-          process.cwd(),
+          this.rootDir,
           this.fingerprint,
           this.securityLock
         ),
@@ -620,10 +624,32 @@ export class AgentServer {
         const existing = incoming.id ? this.manager.getProfile(String(incoming.id)) : undefined;
         const incomingDir = String(incoming.launch?.workingDir || '').trim();
         const incomingExe = String(incoming.launch?.executable || '').trim();
+        const incomingArgs = incoming.launch?.args !== undefined ? incoming.launch.args : existing?.launch?.args;
+        const incomingSteamCmd =
+          incoming.steamUpdate?.steamCmdPath !== undefined
+            ? String(incoming.steamUpdate.steamCmdPath || '').trim()
+            : String(existing?.steamUpdate?.steamCmdPath || '').trim();
+        const incomingSteamInstall =
+          incoming.steamUpdate?.installDir !== undefined
+            ? String(incoming.steamUpdate.installDir || '').trim()
+            : String(existing?.steamUpdate?.installDir || '').trim();
+        const incomingBackupSources =
+          incoming.backup?.sourceDirs !== undefined
+            ? incoming.backup.sourceDirs
+            : existing?.backup?.sourceDirs;
+        const incomingBackupDir =
+          incoming.backup?.outputDir !== undefined
+            ? String(incoming.backup.outputDir || '').trim()
+            : String(existing?.backup?.outputDir || '').trim();
         if (
           !existing ||
           incomingDir !== String(existing.launch?.workingDir || '').trim() ||
-          incomingExe !== String(existing.launch?.executable || '').trim()
+          incomingExe !== String(existing.launch?.executable || '').trim() ||
+          JSON.stringify(incomingArgs ?? []) !== JSON.stringify(existing.launch?.args ?? []) ||
+          incomingSteamCmd !== String(existing.steamUpdate?.steamCmdPath || '').trim() ||
+          incomingSteamInstall !== String(existing.steamUpdate?.installDir || '').trim() ||
+          JSON.stringify(incomingBackupSources ?? []) !== JSON.stringify(existing.backup?.sourceDirs ?? []) ||
+          incomingBackupDir !== String(existing.backup?.outputDir || '').trim()
         ) {
           sendJson(res, 403, {
             ok: false,
@@ -746,7 +772,13 @@ export class AgentServer {
     }
 
     if (method === 'DELETE' && sub.startsWith('backups/')) {
-      const fileName = decodeURIComponent(sub.slice('backups/'.length));
+      let fileName = '';
+      try {
+        fileName = decodeURIComponent(sub.slice('backups/'.length));
+      } catch {
+        sendJson(res, 400, { ok: false, error: '無效的 URL 編碼' });
+        return;
+      }
       const deleted = this.manager.deleteBackup(profileId, fileName);
       sendJson(res, 200, { ok: deleted });
       return;

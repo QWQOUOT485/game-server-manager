@@ -7,6 +7,10 @@
   let currentErrorSummary = '';
   let logSearchTimer = null;
   let logReadSeq = 0;
+  let propsLoadSeq = 0;
+  let modsLoadSeq = 0;
+  let logsListSeq = 0;
+  let loadedModsProfileId = null;
 
   function formatBytes(bytes) {
     if (!Number.isFinite(bytes)) return '0 B';
@@ -34,21 +38,27 @@
   }
 
   async function refreshProperties() {
+    const seq = ++propsLoadSeq;
     const id = G.state.activeProfileId;
     const grid = document.getElementById('props-grid');
     const status = document.getElementById('props-file-status');
+    const saveBtn = document.getElementById('btn-props-save');
     if (!grid || !status) return;
     if (!id) {
       cachedProps = [];
+      if (saveBtn) saveBtn.disabled = true;
       status.textContent = G.t('common.selectServer');
       grid.innerHTML = `<div class="muted">${G.escapeHtml(G.t('common.selectServer'))}</div>`;
       return;
     }
 
+    if (saveBtn) saveBtn.disabled = true;
     try {
       const res = await window.gsm.readServerProperties(id);
+      if (seq !== propsLoadSeq || id !== G.state.activeProfileId) return;
       if (!res.exists) {
         cachedProps = [];
+        if (saveBtn) saveBtn.disabled = true;
         status.textContent = res.filePath
           ? G.t('files.propsNotFound', { path: res.filePath })
           : G.t('files.noWorkdir');
@@ -57,6 +67,7 @@
       }
 
       cachedProps = res.entries || [];
+      if (saveBtn) saveBtn.disabled = cachedProps.length === 0;
       status.textContent = G.t('files.propsStatus', { path: res.filePath, count: cachedProps.length });
       grid.innerHTML = '';
 
@@ -117,17 +128,20 @@
         grid.appendChild(card);
       }
     } catch (err) {
+      if (seq !== propsLoadSeq || id !== G.state.activeProfileId) return;
+      if (saveBtn) saveBtn.disabled = true;
       status.textContent = G.t('common.readFailed', { err: G.translateError(err) });
     }
   }
 
   async function saveProperties() {
     const id = G.state.activeProfileId;
-    if (!id) return;
+    if (!id || cachedProps.length === 0) return;
     const updates = {};
     document.querySelectorAll('#props-grid [data-prop-key]').forEach((el) => {
       updates[el.dataset.propKey] = el.value;
     });
+    if (Object.keys(updates).length === 0) return;
     try {
       const res = await window.gsm.writeServerProperties(id, updates);
       if (res.syncedNetworkPort != null) {
@@ -209,13 +223,15 @@
       const actions = document.createElement('div');
       actions.className = 'btn-group';
 
+      const targetModProfileId = loadedModsProfileId || G.state.activeProfileId;
       const toggleBtn = document.createElement('button');
       toggleBtn.type = 'button';
       toggleBtn.className = mod.enabled ? 'btn btn-secondary' : 'btn btn-info';
       toggleBtn.textContent = G.t(mod.enabled ? 'common.disable' : 'common.enable');
       toggleBtn.addEventListener('click', async () => {
+        if (!targetModProfileId) return;
         try {
-          await window.gsm.toggleMod(G.state.activeProfileId, mod.fileName, !mod.enabled);
+          await window.gsm.toggleMod(targetModProfileId, mod.fileName, !mod.enabled);
           G.showToast(
             G.t('files.modToggled', {
               name: mod.displayName,
@@ -223,7 +239,9 @@
             }),
             'success'
           );
-          await refreshMods();
+          if (targetModProfileId === G.state.activeProfileId) {
+            await refreshMods();
+          }
         } catch (err) {
           G.showToast(G.t('files.modToggleFail', { err: G.translateError(err) }), 'error');
         }
@@ -234,11 +252,14 @@
       delBtn.className = 'btn btn-danger';
       delBtn.textContent = G.t('common.delete');
       delBtn.addEventListener('click', async () => {
+        if (!targetModProfileId) return;
         if (!confirm(G.t('files.modConfirmDelete', { name: mod.fileName }))) return;
         try {
-          await window.gsm.deleteMod(G.state.activeProfileId, mod.fileName);
+          await window.gsm.deleteMod(targetModProfileId, mod.fileName);
           G.showToast(G.t('files.modDeleted', { name: mod.fileName }), 'success');
-          await refreshMods();
+          if (targetModProfileId === G.state.activeProfileId) {
+            await refreshMods();
+          }
         } catch (err) {
           G.showToast(G.t('common.deleteFailed', { err: G.translateError(err) }), 'error');
         }
@@ -251,6 +272,7 @@
   }
 
   async function refreshMods() {
+    const seq = ++modsLoadSeq;
     const id = G.state.activeProfileId;
     const isRemote = G.isRemoteServerId(id);
     const pickBtn = document.getElementById('btn-mods-pick');
@@ -268,15 +290,19 @@
       dropzone.classList.toggle('disabled', isRemote);
     }
     if (!id) {
+      loadedModsProfileId = null;
       cachedMods = [];
       renderModsList();
       return;
     }
     try {
       const res = await window.gsm.listMods(id);
+      if (seq !== modsLoadSeq || id !== G.state.activeProfileId) return;
+      loadedModsProfileId = id;
       cachedMods = res.mods || [];
       renderModsList();
     } catch (err) {
+      if (seq !== modsLoadSeq || id !== G.state.activeProfileId) return;
       G.showToast(G.t('files.modsLoadFail', { err: G.translateError(err) }), 'error');
     }
   }
@@ -301,7 +327,7 @@
       const errorsOnly = document.getElementById('logs-errors-only')?.checked === true;
       const search = document.getElementById('logs-search')?.value || '';
       const res = await window.gsm.readLogFile(id, filePath, { errorsOnly, search, maxLines: 1000 });
-      if (seq !== logReadSeq) return;
+      if (seq !== logReadSeq || id !== G.state.activeProfileId) return;
       currentErrorSummary = res.errorSummary || '';
       viewer.textContent = res.content || G.t('files.logsNoMatch');
       const errCount = currentErrorSummary ? currentErrorSummary.split('\n').length : 0;
@@ -311,12 +337,14 @@
         errors: errCount,
       });
     } catch (err) {
+      if (id !== G.state.activeProfileId) return;
       meta.textContent = G.t('files.logsReadFail', { err: G.translateError(err) });
       viewer.textContent = '';
     }
   }
 
   async function refreshLogsList() {
+    const seq = ++logsListSeq;
     const id = G.state.activeProfileId;
     const select = document.getElementById('logs-file-select');
     if (!select) return;
@@ -330,7 +358,9 @@
       return;
     }
     try {
-      cachedLogs = await window.gsm.listLogFiles(id);
+      const files = await window.gsm.listLogFiles(id);
+      if (seq !== logsListSeq || id !== G.state.activeProfileId) return;
+      cachedLogs = files;
       const prev = select.value;
       select.innerHTML = '';
       const sourceLabels = {
@@ -349,6 +379,7 @@
       }
       await readSelectedLog();
     } catch (err) {
+      if (seq !== logsListSeq || id !== G.state.activeProfileId) return;
       G.showToast(G.t('files.logsListFail', { err: G.translateError(err) }), 'error');
     }
   }
@@ -389,14 +420,18 @@
         G.showToast(G.t('files.modInstallFail', { err: G.translateError(err) }), 'error');
       }
     });
-    document.getElementById('btn-mods-open')?.addEventListener('click', () => {
+    document.getElementById('btn-mods-open')?.addEventListener('click', async () => {
       const p = G.getActiveProfile();
       if (!p || G.isRemoteServerId(p.id)) {
         G.showToast(G.t('files.modRemoteNoOpen'), 'info');
         return;
       }
       if (p?.launch?.workingDir) {
-        void window.gsm.openFolder({ kind: 'mods', profileId: p.id });
+        try {
+          await window.gsm.openFolder({ kind: 'mods', profileId: p.id });
+        } catch (err) {
+          G.showToast(G.translateError(err), 'error');
+        }
       }
     });
 

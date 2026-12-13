@@ -72,18 +72,28 @@ export class ChannelRenameQueue {
       this.buckets.set(channelId, bucket);
     }
 
-    if (bucket.desiredName !== newName) {
+    const nameChanged = bucket.desiredName !== newName;
+    if (nameChanged) {
       bucket.halted = false;
       bucket.failures = 0;
-    }
-    bucket.desiredName = newName;
-    if (bucket.timer) {
-      clearTimeout(bucket.timer);
-      bucket.timer = null;
+      bucket.desiredName = newName;
+      if (bucket.timer) {
+        clearTimeout(bucket.timer);
+        bucket.timer = null;
+      }
     }
 
     if (bucket.halted || bucket.desiredName === bucket.lastAppliedName) {
       return;
+    }
+
+    if (!nameChanged && (bucket.timer !== null || bucket.inFlight)) {
+      return;
+    }
+
+    if (bucket.timer) {
+      clearTimeout(bucket.timer);
+      bucket.timer = null;
     }
 
     this.scheduleFlush(channelId, bucket, this.debounceMs);

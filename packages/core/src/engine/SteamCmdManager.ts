@@ -94,19 +94,46 @@ export function detectSteamCmd(rootDir: string, configuredPath?: string): SteamC
   };
 }
 
+const BRANCH_PATTERN = /^[A-Za-z0-9._-]+$/;
+
+function assertSafeBatchToken(token: string, label: string): void {
+  if (/[\r\n\0"%&|<>^!]/.test(token)) {
+    throw new Error(`${label} 包含不安全的字元`);
+  }
+}
+
+export function buildWindowsBatchCommandLine(exe: string, args: string[]): string {
+  for (const part of [exe, ...args]) {
+    if (/[\r\n\0"]/.test(part)) {
+      throw new Error('SteamCMD 路徑或參數包含無效字元');
+    }
+  }
+  const quoteArg = (v: string) => (/[\s&|<>^()!%]/.test(v) || v === '' ? `"${v}"` : v);
+  const inner = [`"${exe}"`, ...args.map(quoteArg)].join(' ');
+  return `"${inner}"`;
+}
+
 export function buildSteamCmdArgs(cfg: SteamUpdateConfig, targetDir: string): string[] {
   const appId = String(cfg.appId || '').trim();
   if (!/^\d+$/.test(appId)) {
     throw new Error('Steam AppID 必須為純數字（例如 Palworld 為 2394010、Valheim 為 896660）');
+  }
+  if (/[\r\n\0"]/.test(targetDir)) {
+    throw new Error('SteamCMD 安裝目錄路徑包含不允許的字元');
   }
 
   const cleanTarget = path.resolve(targetDir).replace(/([\\/])+$/, (m, _c, offset, str) => {
     // Keep drive root backslash like "C:\"
     return offset <= 2 && /^[a-zA-Z]:[\\/]$/.test(str) ? m : '';
   });
+  assertSafeBatchToken(cleanTarget, 'SteamCMD 安裝目錄');
   const args = ['+force_install_dir', cleanTarget, '+login', 'anonymous', '+app_update', appId];
   if (cfg.branch?.trim()) {
-    args.push('-beta', cfg.branch.trim());
+    const branch = cfg.branch.trim();
+    if (!BRANCH_PATTERN.test(branch)) {
+      throw new Error('Steam 分支名稱僅允許英數字、底線 (_)、連字號 (-) 與點 (.)');
+    }
+    args.push('-beta', branch);
   }
   if (cfg.validate) {
     args.push('validate');
@@ -123,18 +150,24 @@ export async function runSteamCmdProcess(
   return new Promise((resolve, reject) => {
     const isWinBatch = process.platform === 'win32' && /\.(bat|cmd)$/i.test(executablePath);
     const safeEnv = buildSafeChildEnv();
-    const child = isWinBatch
-      ? spawn('cmd.exe', ['/d', '/s', '/c', `"${executablePath}"`, ...args], {
-          env: safeEnv,
-          windowsHide: true,
-          windowsVerbatimArguments: true,
-          stdio: ['ignore', 'pipe', 'pipe'],
-        })
-      : spawn(executablePath, args, {
-          env: safeEnv,
-          windowsHide: true,
-          stdio: ['ignore', 'pipe', 'pipe'],
-        });
+    let child;
+    try {
+      child = isWinBatch
+        ? spawn('cmd.exe', ['/d', '/s', '/c', buildWindowsBatchCommandLine(executablePath, args)], {
+            env: safeEnv,
+            windowsHide: true,
+            windowsVerbatimArguments: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          })
+        : spawn(executablePath, args, {
+            env: safeEnv,
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+    } catch (err) {
+      reject(err);
+      return;
+    }
 
     const lines: string[] = [];
     const pushLine = (raw: string) => {

@@ -218,22 +218,27 @@ async function bundleAndPackageApp({
 }
 
 async function main() {
-  // Backup existing local gsm-data directories so packaging never wipes user data
+  // Backup existing local gsm-data and root-level user data entries so packaging never wipes user data
   const backupRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gsm-pkg-data-bak-'));
+  const userDataEntries = ['gsm-data', '.env', 'profiles', 'data', 'backups', 'logs', 'crash-logs'];
   const dataTargets = [
-    { key: 'legacy-master', dir: path.join(releaseDir, 'win-unpacked', 'gsm-data') },
-    { key: 'master', dir: path.join(releaseDir, 'master', 'win-unpacked', 'gsm-data') },
-    { key: 'agent', dir: path.join(releaseDir, 'agent', 'win-unpacked', 'gsm-data') },
+    { key: 'legacy-master', root: path.join(releaseDir, 'win-unpacked') },
+    { key: 'master', root: path.join(releaseDir, 'master', 'win-unpacked') },
+    { key: 'agent', root: path.join(releaseDir, 'agent', 'win-unpacked') },
   ];
   const saved = [];
 
   let succeeded = false;
   try {
     for (const t of dataTargets) {
-      if (fs.existsSync(t.dir)) {
-        const bakDir = path.join(backupRoot, t.key);
-        fs.cpSync(t.dir, bakDir, { recursive: true });
-        saved.push({ ...t, bakDir });
+      for (const entry of userDataEntries) {
+        const srcPath = path.join(t.root, entry);
+        if (fs.existsSync(srcPath)) {
+          const bakPath = path.join(backupRoot, t.key, entry);
+          fs.mkdirSync(path.dirname(bakPath), { recursive: true });
+          fs.cpSync(srcPath, bakPath, { recursive: true });
+          saved.push({ key: t.key, entry, bakPath });
+        }
       }
     }
 
@@ -257,18 +262,20 @@ async function main() {
       includeDiscord: false,
     });
 
-    // Restore backed-up gsm-data AFTER packaging (prioritize new master dir over legacy-master)
+    // Restore backed-up user data AFTER packaging (prioritize new master dir over legacy-master)
     const restoreOrder = [...saved].sort((a, b) => {
       const rank = (k) => (k === 'master' ? 0 : k === 'agent' ? 1 : 2);
       return rank(a.key) - rank(b.key);
     });
     for (const item of restoreOrder) {
-      const targetDir =
+      const targetBase =
         item.key === 'agent'
-          ? path.join(releaseDir, 'agent', 'win-unpacked', 'gsm-data')
-          : path.join(releaseDir, 'master', 'win-unpacked', 'gsm-data');
-      if (!fs.existsSync(targetDir)) {
-        fs.cpSync(item.bakDir, targetDir, { recursive: true });
+          ? path.join(releaseDir, 'agent', 'win-unpacked')
+          : path.join(releaseDir, 'master', 'win-unpacked');
+      const targetPath = path.join(targetBase, item.entry);
+      if (!fs.existsSync(targetPath)) {
+        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+        fs.cpSync(item.bakPath, targetPath, { recursive: true });
       }
     }
 

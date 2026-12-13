@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  normalizeHostInput,
   sleep,
   type CommandChannel,
   type ConsoleSignal,
@@ -25,7 +26,7 @@ interface MinecraftAdapterOptions {
 }
 
 const DEFAULT_READY_REGEX = /Done \([^)]+\)! For help, type "help"/i;
-const LISTENING_REGEX = /Starting Minecraft server on [^:\s]*:(\d{1,5})\b/i;
+const LISTENING_REGEX = /Starting Minecraft server on \S*:(\d{1,5})\b/i;
 const JOIN_REGEX = /:\s+([A-Za-z0-9_]{2,20})\s+joined the game\b/;
 const LEAVE_REGEX = /:\s+([A-Za-z0-9_]{2,20})\s+left the game\b/;
 const SAVED_REGEX = /\bSaved the (game|world)\b/i;
@@ -258,10 +259,13 @@ export class MinecraftAdapter implements GameAdapter {
       if (!password) {
         throw new Error(`已啟用 RCON 但未在 .env 找到密碼 (${opts.rcon.passwordSecretRef || '未設定'})`);
       }
-      const rawHost = (profile.network.host || '127.0.0.1').trim();
-      const rconHost =
-        rawHost === '0.0.0.0' || rawHost === '*' || rawHost === '::' ? '127.0.0.1' : rawHost;
-      await sendRconCommand(rconHost, opts.rcon.port || 25575, password, cleanCmd);
+      let rawHost = normalizeHostInput(profile.network.host || '127.0.0.1', true) || '127.0.0.1';
+      if (rawHost.startsWith('[') && rawHost.includes(']')) {
+        rawHost = rawHost.slice(1, rawHost.indexOf(']'));
+      } else if (rawHost.includes(':') && rawHost.indexOf(':') === rawHost.lastIndexOf(':')) {
+        rawHost = rawHost.slice(0, rawHost.indexOf(':'));
+      }
+      await sendRconCommand(rawHost || '127.0.0.1', opts.rcon.port || 25575, password, cleanCmd);
       return;
     }
 

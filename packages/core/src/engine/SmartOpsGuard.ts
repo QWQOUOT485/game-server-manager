@@ -160,7 +160,14 @@ export class SmartOpsGuard {
       if (!this.started) return;
       const freshProfile = this.manager.getProfile(profile.id);
       const freshSnap = this.manager.getSnapshot(profile.id);
-      if (!freshProfile || !freshProfile.enabled || freshSnap?.state !== 'offline') return;
+      if (
+        !freshProfile ||
+        !freshProfile.enabled ||
+        !freshProfile.smartOps?.autoRestartOnCrash ||
+        freshSnap?.state !== 'offline'
+      ) {
+        return;
+      }
       void this.manager.startServer(profile.id).catch((err) => {
         this.emitAlert(
           freshProfile,
@@ -214,7 +221,8 @@ export class SmartOpsGuard {
               isRestart: false,
             })
             .catch(() => {
-              // ignore if already stopping
+              this.idleTriggered.delete(profile.id);
+              this.idleSince.set(profile.id, this.nowFn());
             });
         }
       } else {
@@ -259,7 +267,8 @@ export class SmartOpsGuard {
     if (ops.alertDiskMinFreeGB > 0) {
       const cooldownUntil = this.alertCooldowns.get(`${profile.id}:disk`) ?? 0;
       if (now >= cooldownUntil) {
-        const checkDir = profile.backup.outputDir || profile.launch.workingDir;
+        const checkDir =
+          this.manager.backups.resolveOutputDir(profile) || profile.launch.workingDir;
         if (this.diskFreeGbFn) {
           const freeGb = this.diskFreeGbFn(checkDir);
           if (freeGb !== null && freeGb <= ops.alertDiskMinFreeGB) {

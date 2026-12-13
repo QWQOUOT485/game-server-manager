@@ -103,6 +103,7 @@ export const SENSITIVE_ENV_KEYS: ReadonlySet<string> = new Set([
   'AGENT_PAIRING_KEY',
   'GITHUB_UPDATE_TOKEN',
   'SECRET_MC_RCON_PASSWORD',
+  'SECRET_COBBLEMON_RCON_PASSWORD',
   'SECRET_PALWORLD_REST_PASSWORD',
 ]);
 
@@ -119,14 +120,19 @@ export function loadEnvFile(rootDir: string): Record<string, string> {
     const result = dotenv.config({ path: envPath, override: true });
     if (result.parsed) {
       for (const [k, v] of Object.entries(result.parsed)) {
-        if (globalSecretCipher && isEncryptedSecretValue(v)) {
-          try {
-            const plain = globalSecretCipher.decrypt(v);
-            parsed[k] = plain;
-            process.env[k] = plain;
-            continue;
-          } catch {
-            // Fall through to raw value if decryption fails (e.g. copied from another PC)
+        if (isEncryptedSecretValue(v)) {
+          if (globalSecretCipher) {
+            try {
+              const plain = globalSecretCipher.decrypt(v);
+              parsed[k] = plain;
+              process.env[k] = plain;
+              continue;
+            } catch {
+              console.warn(`[ConfigLoader] Failed to decrypt secret key "${k}" (clearing ciphertext from active env).`);
+              parsed[k] = '';
+              process.env[k] = '';
+              continue;
+            }
           }
         }
         parsed[k] = v;
@@ -149,6 +155,9 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 }
 
 function toFiniteNumber(raw: unknown, fallback: number, min?: number, max?: number): number {
+  if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) {
+    return fallback;
+  }
   const n = typeof raw === 'number' ? raw : Number(raw);
   let val = Number.isFinite(n) ? n : fallback;
   if (min !== undefined && val < min) val = min;
@@ -214,10 +223,18 @@ export function updateEnvValues(rootDir: string, updates: Record<string, string>
 }
 
 function formatEnvValue(value: string): string {
-  if (/[\s#"'`]/.test(value)) {
-    return JSON.stringify(value);
+  if (!value) return '';
+  if (!/[\s#"'`\\]/.test(value)) {
+    return value;
   }
-  return value;
+  // Prefer single or backtick quotes so dotenv@16 preserves backslashes and double quotes literally
+  if (!/[\r\n']/.test(value)) {
+    return `'${value}'`;
+  }
+  if (!/[\r\n`]/.test(value)) {
+    return `\`${value}\``;
+  }
+  return `"${value.replace(/\r?\n/g, '\\n').replace(/"/g, '')}"`;
 }
 
 function parseCsvList(raw: string | undefined): string[] {

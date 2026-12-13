@@ -5,6 +5,8 @@ import { createDefaultAdapters } from '@gsm/adapters';
 import { AgentServer } from '@gsm/agent-protocol';
 import {
   ensureAgentPairingKey,
+  ensureNodeIdentity,
+  isEncryptedSecretValue,
   loadGlobalConfig,
   registerCrashGuard,
   Scheduler,
@@ -16,18 +18,57 @@ import { DiscordBotService } from '@gsm/discord-bot';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = process.env.GSM_ROOT_DIR || path.resolve(__dirname, '../../..');
 
-let appVersion = '0.5.3';
-try {
-  const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf-8')) as {
-    version?: string;
-  };
-  if (pkg.version) appVersion = pkg.version;
-} catch {
-  // ignore
+let appVersion = '0.0.0';
+for (const pkgPath of [
+  path.resolve(__dirname, '../../..', 'package.json'),
+  path.join(rootDir, 'package.json'),
+]) {
+  try {
+    if (!fs.existsSync(pkgPath)) continue;
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as { version?: string };
+    if (pkg.version) {
+      appVersion = pkg.version;
+      break;
+    }
+  } catch {
+    // try next fallback path
+  }
 }
 
+const nodeIdentity = ensureNodeIdentity(rootDir);
 const config = loadGlobalConfig(rootDir);
-config.agentPairingKey = ensureAgentPairingKey(rootDir, false);
+
+const encryptedKeys: string[] = [];
+if (isEncryptedSecretValue(config.agentPairingKey)) {
+  encryptedKeys.push('AGENT_PAIRING_KEY');
+  config.agentPairingKey = '';
+  process.env.AGENT_PAIRING_KEY = '';
+}
+if (isEncryptedSecretValue(config.discordToken)) {
+  encryptedKeys.push('DISCORD_TOKEN');
+  config.discordToken = '';
+  config.enableDiscordBot = false;
+  process.env.DISCORD_TOKEN = '';
+}
+if (isEncryptedSecretValue(config.githubUpdateToken)) {
+  encryptedKeys.push('GITHUB_UPDATE_TOKEN');
+  config.githubUpdateToken = '';
+  process.env.GITHUB_UPDATE_TOKEN = '';
+}
+for (const [k, v] of Object.entries(process.env)) {
+  if (k.startsWith('SECRET_') && v && isEncryptedSecretValue(v)) {
+    encryptedKeys.push(k);
+    process.env[k] = '';
+  }
+}
+if (encryptedKeys.length > 0) {
+  console.error(
+    `[Headless] Encrypted DPAPI values detected (${encryptedKeys.join(', ')}). Headless CLI cannot decrypt Electron safeStorage ciphertext; please supply plaintext values via environment variables or .env.`
+  );
+}
+if (!config.agentPairingKey && !encryptedKeys.includes('AGENT_PAIRING_KEY')) {
+  config.agentPairingKey = ensureAgentPairingKey(rootDir, false);
+}
 registerCrashGuard({ logDir: config.crashLogsDir, exitOnFatal: true });
 
 const manager = new ServerManager(config);
@@ -54,6 +95,8 @@ if (config.enableAgentServer) {
     appVersion,
     rootDir,
     crashLogsDir: config.crashLogsDir,
+    fingerprint: nodeIdentity.fingerprint,
+    securityLock: config.agentSecurityLock,
     onProfilesChanged: () => scheduler.reloadProfiles(),
   });
   try {

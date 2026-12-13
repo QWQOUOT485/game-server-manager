@@ -70,7 +70,10 @@
     try {
       const res = await window.gsm.checkForUpdates();
       if (!res?.ok || !res.result) {
-        G.showToast(G.t('upd.checkFailed', { err: res?.error || G.t('common.unknown') }), 'error');
+        G.showToast(
+          G.t('upd.checkFailed', { err: res?.error ? G.translateError(res.error) : G.t('common.unknown') }),
+          'error'
+        );
         return;
       }
 
@@ -156,9 +159,13 @@
     document.getElementById('btn-upd-later')?.addEventListener('click', hideUpdateModal);
     document.querySelector('#modal-update .modal-backdrop')?.addEventListener('click', hideUpdateModal);
 
-    document.getElementById('btn-upd-open-gh')?.addEventListener('click', () => {
+    document.getElementById('btn-upd-open-gh')?.addEventListener('click', async () => {
       if (currentCheck?.releaseUrl) {
-        void window.gsm.openExternalUrl(currentCheck.releaseUrl);
+        try {
+          await window.gsm.openExternalUrl(currentCheck.releaseUrl);
+        } catch (err) {
+          G.showToast(G.translateError(err), 'error');
+        }
       }
     });
 
@@ -191,7 +198,10 @@
       try {
         const res = await window.gsm.downloadAndInstallUpdate();
         if (!res?.ok) {
-          G.showToast(G.t('upd.failed', { err: res?.error || G.t('common.unknown') }), 'error');
+          G.showToast(
+            G.t('upd.failed', { err: res?.error ? G.translateError(res.error) : G.t('common.unknown') }),
+            'error'
+          );
           return;
         }
         if (res.devMode) {
@@ -218,5 +228,13 @@
     });
   }
 
-  Object.assign(G, { initUpdaterUi, wireUpdaterEvents, triggerManualUpdateCheck });
+  function refreshUpdaterI18n() {
+    updateSidebarBadge(currentCheck);
+    const modal = document.getElementById('modal-update');
+    if (modal && !modal.classList.contains('hidden') && currentCheck) {
+      showUpdateModal(currentCheck, !document.getElementById('upd-running-warn')?.classList.contains('hidden'));
+    }
+  }
+
+  Object.assign(G, { initUpdaterUi, wireUpdaterEvents, triggerManualUpdateCheck, refreshUpdaterI18n });
 })();

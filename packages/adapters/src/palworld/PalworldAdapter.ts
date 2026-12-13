@@ -1,14 +1,17 @@
-import type {
-  CommandChannel,
-  ConsoleSignal,
-  GameAdapter,
-  LaunchSpec,
-  PlayerInfo,
-  ProbeResult,
-  ServerProfile,
-  ShutdownRequest,
+import {
+  formatHostForUrl,
+  normalizeHostInput,
+  sleep,
+  type CommandChannel,
+  type ConsoleSignal,
+  type GameAdapter,
+  type LaunchSpec,
+  type PlayerInfo,
+  type ProbeResult,
+  type ServerProfile,
+  type ShutdownRequest,
 } from '@gsm/core';
-import { probeUdpPortLocal } from '../common/networkProbe.js';
+import { isLocalHost, probeUdpPortLocal } from '../common/networkProbe.js';
 
 interface PalworldRestOptions {
   host?: string;
@@ -42,12 +45,13 @@ export class PalworldAdapter implements GameAdapter {
   async probeStatus(profile: ServerProfile, channel: CommandChannel): Promise<ProbeResult> {
     const start = Date.now();
     const rest = this.getRestConfig(profile, channel);
-    const hostLower = (profile.network.host || '127.0.0.1').trim().toLowerCase();
-    const isLocalHost = ['127.0.0.1', 'localhost', '0.0.0.0', '::1', '::'].includes(hostLower);
+    const local = isLocalHost(profile.network.host);
 
-    if (isLocalHost) {
+    let udpReachable = false;
+    if (local) {
       const udpProbe = await probeUdpPortLocal(profile.network.port || 8211);
-      if (!udpProbe.reachable) {
+      udpReachable = udpProbe.reachable;
+      if (!udpReachable && !rest) {
         return { reachable: false };
       }
       if (!rest) {
@@ -78,7 +82,7 @@ export class PalworldAdapter implements GameAdapter {
         latencyMs: Math.max(1, Date.now() - start),
       };
     } catch (err) {
-      if (isLocalHost) {
+      if (local && udpReachable) {
         return { reachable: true, latencyMs: Math.max(1, Date.now() - start) };
       }
       return { reachable: false, error: err instanceof Error ? err.message : 'rest_error' };
@@ -133,10 +137,14 @@ export class PalworldAdapter implements GameAdapter {
     request: ShutdownRequest
   ): Promise<void> {
     const rest = this.requireRestConfig(profile, channel);
+    const waitSec = Math.max(1, request.countdownSec);
     await this.palFetch(rest, '/shutdown', 'POST', {
-      waittime: Math.max(1, request.countdownSec),
+      waittime: waitSec,
       message: request.message,
     });
+    if (request.countdownSec > 0) {
+      await sleep(waitSec * 1000);
+    }
   }
 
   private getRestConfig(
@@ -147,12 +155,13 @@ export class PalworldAdapter implements GameAdapter {
     if (!opts) return null;
     const password = opts.passwordSecretRef ? channel.getSecret(opts.passwordSecretRef) : '';
     if (!password) return null;
-    const host = opts.host || '127.0.0.1';
+    const rawHost = opts.host || profile.network.host || '127.0.0.1';
+    const host = normalizeHostInput(rawHost, true) || '127.0.0.1';
     const port = opts.port || 8212;
     const user = opts.user || 'admin';
     const token = Buffer.from(`${user}:${password}`).toString('base64');
     return {
-      baseUrl: `http://${host}:${port}/v1/api`,
+      baseUrl: `http://${formatHostForUrl(host)}:${port}/v1/api`,
       authHeader: `Basic ${token}`,
     };
   }

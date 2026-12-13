@@ -9,7 +9,7 @@ import {
   type ServerProfile,
   type ShutdownRequest,
 } from '@gsm/core';
-import { probeTcpPort, probeUdpPortLocal } from '../common/networkProbe.js';
+import { isLocalHost, probeTcpPort, probeUdpPortLocal } from '../common/networkProbe.js';
 
 interface SteamAdapterSpec {
   kind: AdapterKind;
@@ -59,6 +59,9 @@ export class ConfigurableSteamAdapter implements GameAdapter {
   async probeStatus(profile: ServerProfile): Promise<ProbeResult> {
     const protocol = profile.network.protocol || this.spec.defaultProtocol;
     if (protocol === 'udp') {
+      if (!isLocalHost(profile.network.host)) {
+        return { reachable: false, error: 'remote_udp_probe_unsupported' };
+      }
       return probeUdpPortLocal(profile.network.port);
     }
     return probeTcpPort(profile.network.host || '127.0.0.1', profile.network.port);
@@ -74,8 +77,14 @@ export class ConfigurableSteamAdapter implements GameAdapter {
 
   async broadcast(_profile: ServerProfile, channel: CommandChannel, message: string): Promise<void> {
     const prefix = this.spec.broadcastPrefix ?? 'say ';
-    const cleanMsg = message.replace(/[\r\n]+/g, ' ').trim();
-    channel.writeStdin(`${prefix}${cleanMsg}`);
+    let cleanMsg = message.replace(/[\r\n]+/g, ' ').trim();
+    if (!cleanMsg) return;
+    if (prefix === '' && cleanMsg.startsWith('/')) {
+      cleanMsg = `[公告] ${cleanMsg}`;
+    }
+    if (!channel.writeStdin(`${prefix}${cleanMsg}`)) {
+      throw new Error('伺服器未由本程式託管，無法送出廣播訊息');
+    }
   }
 
   async saveWorld(_profile: ServerProfile, channel: CommandChannel): Promise<void> {
@@ -122,17 +131,65 @@ export class TerrariaAdapter extends ConfigurableSteamAdapter {
 }
 
 export class ValheimAdapter extends ConfigurableSteamAdapter {
+  private readonly pendingSteamIds = new Map<string, string[]>();
+  private readonly peerToCharacter = new Map<string, Map<string, string>>();
+
   constructor() {
     super({
       kind: 'valheim',
       defaultProtocol: 'udp',
       readyPatterns: [/Game server connected/i, /DungeonDB Start/i],
       joinPatterns: [/Got character ZDOID from (.+?) :/i],
-      leavePatterns: [/Closing socket (\d+)/i, /Disconnected (.+?) :/i],
+      leavePatterns: [/Disconnected (.+?) :/i],
       saveCommand: 'save',
       stopCommand: 'exit',
       broadcastPrefix: 'say ',
     });
+  }
+
+  override parseConsoleLine(profile: ServerProfile, line: string): ConsoleSignal {
+    const connMatch = /Got connection SteamID (\d+)/i.exec(line);
+    if (connMatch?.[1]) {
+      const queue = this.pendingSteamIds.get(profile.id) ?? [];
+      queue.push(connMatch[1]);
+      if (queue.length > 50) queue.shift();
+      this.pendingSteamIds.set(profile.id, queue);
+      return { type: 'none' };
+    }
+
+    const closeMatch = /Closing socket (\d+)/i.exec(line);
+    if (closeMatch?.[1]) {
+      const steamId = closeMatch[1];
+      const peerMap = this.peerToCharacter.get(profile.id);
+      const charName = peerMap?.get(steamId);
+      if (peerMap) {
+        peerMap.delete(steamId);
+      }
+      const q = this.pendingSteamIds.get(profile.id);
+      if (q) {
+        const idx = q.indexOf(steamId);
+        if (idx >= 0) q.splice(idx, 1);
+      }
+      return charName ? { type: 'player_leave', playerName: charName } : { type: 'none' };
+    }
+
+    const sig = super.parseConsoleLine(profile, line);
+    if (sig.type === 'ready') {
+      this.pendingSteamIds.delete(profile.id);
+      this.peerToCharacter.delete(profile.id);
+    } else if (sig.type === 'player_join') {
+      const queue = this.pendingSteamIds.get(profile.id);
+      const steamId = queue?.shift();
+      if (steamId) {
+        let peerMap = this.peerToCharacter.get(profile.id);
+        if (!peerMap) {
+          peerMap = new Map();
+          this.peerToCharacter.set(profile.id, peerMap);
+        }
+        peerMap.set(steamId, sig.playerName);
+      }
+    }
+    return sig;
   }
 }
 

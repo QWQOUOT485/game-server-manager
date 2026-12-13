@@ -72,7 +72,9 @@
 
     document.getElementById('pf-workdir').value = p.launch?.workingDir || '';
     document.getElementById('pf-exe').value = p.launch?.executable || '';
-    document.getElementById('pf-args').value = (p.launch?.args || []).join(' ');
+    document.getElementById('pf-args').value = G.formatLaunchArgs
+      ? G.formatLaunchArgs(p.launch?.args || [])
+      : (p.launch?.args || []).join(' ');
 
     document.getElementById('pf-host').value = p.network?.host || '127.0.0.1';
     document.getElementById('pf-port').value = p.network?.port || 25565;
@@ -88,15 +90,16 @@
     document.getElementById('pf-backup-enabled').checked = p.backup?.enabled === true;
     document.getElementById('pf-backup-prestop').checked = p.backup?.backupBeforeShutdown === true;
 
+    const shortId = G.isRemoteServerId(p.id) ? p.id.split('::')[2] || p.id : p.id;
     document.getElementById('pf-dc-status-ch').value = p.discord?.statusChannelId || '';
     document.getElementById('pf-dc-announce-ch').value = p.discord?.announceChannelId || '';
-    document.getElementById('pf-dc-name-online').value = p.discord?.channelNames?.online || `🟢online-${p.id}`;
+    document.getElementById('pf-dc-name-online').value = p.discord?.channelNames?.online || `🟢online-${shortId}`;
     document.getElementById('pf-dc-name-starting').value =
-      p.discord?.channelNames?.starting || `🟠starting-${p.id}`;
+      p.discord?.channelNames?.starting || `🟠starting-${shortId}`;
     document.getElementById('pf-dc-name-closing').value =
-      p.discord?.channelNames?.closing || `🟡closing-${p.id}`;
+      p.discord?.channelNames?.closing || `🟡closing-${shortId}`;
     document.getElementById('pf-dc-name-offline').value =
-      p.discord?.channelNames?.offline || `🔴offline-${p.id}`;
+      p.discord?.channelNames?.offline || `🔴offline-${shortId}`;
 
     const setVal = (elId, val) => {
       const el = document.getElementById(elId);
@@ -151,10 +154,12 @@
     const existing = G.getAllProfiles().find((p) => p.id === id);
     const argsText = document.getElementById('pf-args').value.trim();
     const args = argsText
-      ? argsText
-          .split(/\r?\n|\s+/)
-          .map((s) => s.trim())
-          .filter(Boolean)
+      ? G.parseLaunchArgs
+        ? G.parseLaunchArgs(argsText)
+        : argsText
+            .split(/\r?\n|\s+/)
+            .map((s) => s.trim())
+            .filter(Boolean)
       : [];
 
     const payload = {
@@ -163,6 +168,7 @@
       adapter: document.getElementById('pf-adapter').value,
       enabled: document.getElementById('pf-enabled').checked,
       publicVisible: document.getElementById('pf-public').checked,
+      ...(existing?.publicInfo ? { publicInfo: existing.publicInfo } : {}),
       launch: {
         workingDir,
         executable,
@@ -212,6 +218,7 @@
         appId: document.getElementById('pf-steam-appid')?.value.trim() || '',
         branch: document.getElementById('pf-steam-branch')?.value.trim() || '',
         steamCmdPath: document.getElementById('pf-steam-cmdpath')?.value.trim() || '',
+        ...(existing?.steamUpdate?.installDir ? { installDir: existing.steamUpdate.installDir } : {}),
         backupBeforeUpdate: document.getElementById('pf-steam-prebackup')?.checked !== false,
         validate: existing?.steamUpdate?.validate === true,
       },
@@ -316,7 +323,41 @@
     bannerDataUri: undefined,
     currentAvatarUrl: null,
     currentBannerUrl: null,
+    loadedProfileId: null,
+    loadedError: null,
+    avatarStatusKey: 'dc.avatarKeep',
+    bannerStatusKey: 'dc.bannerKeep',
+    pendingAvatarName: null,
+    pendingBannerName: null,
   };
+
+  function refreshDiscordAppearanceI18n() {
+    const statusEl = document.getElementById('dc-preview-status');
+    const avatarLabel = document.getElementById('dc-avatar-file-label');
+    const bannerLabel = document.getElementById('dc-banner-file-label');
+    if (statusEl) {
+      if (botAppearanceDraft.loadedProfileId) {
+        statusEl.textContent = `App ID: ${botAppearanceDraft.loadedProfileId}`;
+      } else if (botAppearanceDraft.loadedError) {
+        statusEl.textContent = G.translateError(botAppearanceDraft.loadedError);
+      }
+    }
+    if (avatarLabel) {
+      avatarLabel.textContent = botAppearanceDraft.pendingAvatarName
+        ? G.t('dc.pendingFile', { name: botAppearanceDraft.pendingAvatarName })
+        : G.t(botAppearanceDraft.avatarStatusKey || 'dc.avatarKeep');
+    }
+    if (bannerLabel) {
+      if (botAppearanceDraft.bannerDataUri === null) {
+        bannerLabel.textContent = G.t('dc.bannerClearPending');
+      } else if (botAppearanceDraft.pendingBannerName) {
+        bannerLabel.textContent = G.t('dc.pendingFile', { name: botAppearanceDraft.pendingBannerName });
+      } else {
+        bannerLabel.textContent = G.t(botAppearanceDraft.bannerStatusKey || 'dc.bannerKeep');
+      }
+    }
+    renderBotAppearancePreview();
+  }
 
   function collectEmbedThemeFromInputs() {
     const theme = {};
@@ -399,11 +440,16 @@
     const token = document.getElementById('gl-dc-token')?.value.trim() || '';
     const res = await window.gsm.getDiscordBotProfile(token || undefined);
     if (!res?.ok || !res.profile) {
+      botAppearanceDraft.loadedProfileId = null;
+      botAppearanceDraft.loadedError = res?.error || null;
       if (statusEl) {
-        statusEl.textContent = res?.error || G.t('dc.notLoaded');
+        statusEl.textContent = res?.error ? G.translateError(res.error) : G.t('dc.notLoaded');
       }
       if (!silent) {
-        G.showToast(G.t('dc.loadFail', { err: res?.error || G.t('common.unknown') }), 'error');
+        G.showToast(
+          G.t('dc.loadFail', { err: res?.error ? G.translateError(res.error) : G.t('common.unknown') }),
+          'error'
+        );
       }
       return;
     }
@@ -413,19 +459,19 @@
     botAppearanceDraft.bannerDataUri = undefined;
     botAppearanceDraft.currentAvatarUrl = p.avatarUrl || null;
     botAppearanceDraft.currentBannerUrl = p.bannerUrl || null;
+    botAppearanceDraft.loadedProfileId = p.id || '—';
+    botAppearanceDraft.loadedError = null;
+    botAppearanceDraft.pendingAvatarName = null;
+    botAppearanceDraft.pendingBannerName = null;
+    botAppearanceDraft.avatarStatusKey = p.avatarHash ? 'dc.avatarOnline' : 'dc.avatarUnset';
+    botAppearanceDraft.bannerStatusKey = p.bannerHash ? 'dc.bannerOnline' : 'dc.bannerUnset';
 
     const usernameInput = document.getElementById('dc-app-username');
     const bioInput = document.getElementById('dc-app-bio');
     if (usernameInput) usernameInput.value = p.username || '';
     if (bioInput) bioInput.value = p.description || '';
 
-    const avatarLabel = document.getElementById('dc-avatar-file-label');
-    const bannerLabel = document.getElementById('dc-banner-file-label');
-    if (avatarLabel) avatarLabel.textContent = G.t(p.avatarHash ? 'dc.avatarOnline' : 'dc.avatarUnset');
-    if (bannerLabel) bannerLabel.textContent = G.t(p.bannerHash ? 'dc.bannerOnline' : 'dc.bannerUnset');
-    if (statusEl) statusEl.textContent = `App ID: ${p.id || '—'}`;
-
-    renderBotAppearancePreview();
+    refreshDiscordAppearanceI18n();
     if (!silent) {
       G.showToast(G.t('dc.loaded', { name: p.username }), 'success');
     }
@@ -493,9 +539,13 @@
       }
     });
 
-    document.getElementById('btn-open-root-dir').addEventListener('click', () => {
+    document.getElementById('btn-open-root-dir').addEventListener('click', async () => {
       if (G.state.rootDir) {
-        void window.gsm.openFolder({ kind: 'root' });
+        try {
+          await window.gsm.openFolder({ kind: 'root' });
+        } catch (err) {
+          G.showToast(G.translateError(err), 'error');
+        }
       }
     });
 
@@ -536,9 +586,8 @@
         return;
       }
       botAppearanceDraft.avatarDataUri = picked.dataUri;
-      const label = document.getElementById('dc-avatar-file-label');
-      if (label) label.textContent = G.t('dc.pendingFile', { name: picked.fileName });
-      renderBotAppearancePreview();
+      botAppearanceDraft.pendingAvatarName = picked.fileName;
+      refreshDiscordAppearanceI18n();
     });
 
     document.getElementById('btn-dc-pick-banner')?.addEventListener('click', async () => {
@@ -548,16 +597,14 @@
         return;
       }
       botAppearanceDraft.bannerDataUri = picked.dataUri;
-      const label = document.getElementById('dc-banner-file-label');
-      if (label) label.textContent = G.t('dc.pendingFile', { name: picked.fileName });
-      renderBotAppearancePreview();
+      botAppearanceDraft.pendingBannerName = picked.fileName;
+      refreshDiscordAppearanceI18n();
     });
 
     document.getElementById('btn-dc-clear-banner')?.addEventListener('click', () => {
       botAppearanceDraft.bannerDataUri = null;
-      const label = document.getElementById('dc-banner-file-label');
-      if (label) label.textContent = G.t('dc.bannerClearPending');
-      renderBotAppearancePreview();
+      botAppearanceDraft.pendingBannerName = null;
+      refreshDiscordAppearanceI18n();
     });
 
     document.getElementById('btn-dc-apply-profile')?.addEventListener('click', async () => {
@@ -579,20 +626,24 @@
       try {
         const res = await window.gsm.updateDiscordBotProfile(payload, token || undefined);
         if (!res?.ok || !res.profile) {
-          G.showToast(G.t('dc.applyFail', { err: res?.error || G.t('common.unknown') }), 'error');
+          G.showToast(
+            G.t('dc.applyFail', { err: res?.error ? G.translateError(res.error) : G.t('common.unknown') }),
+            'error'
+          );
           return;
         }
         botAppearanceDraft.avatarDataUri = undefined;
         botAppearanceDraft.bannerDataUri = undefined;
         botAppearanceDraft.currentAvatarUrl = res.profile.avatarUrl || null;
         botAppearanceDraft.currentBannerUrl = res.profile.bannerUrl || null;
+        botAppearanceDraft.loadedProfileId = res.profile.id || botAppearanceDraft.loadedProfileId;
+        botAppearanceDraft.loadedError = null;
+        botAppearanceDraft.pendingAvatarName = null;
+        botAppearanceDraft.pendingBannerName = null;
+        botAppearanceDraft.avatarStatusKey = res.profile.avatarHash ? 'dc.avatarUpdated' : 'dc.avatarUnset';
+        botAppearanceDraft.bannerStatusKey = res.profile.bannerHash ? 'dc.bannerUpdated' : 'dc.bannerUnset';
 
-        const avatarLabel = document.getElementById('dc-avatar-file-label');
-        const bannerLabel = document.getElementById('dc-banner-file-label');
-        if (avatarLabel) avatarLabel.textContent = G.t(res.profile.avatarHash ? 'dc.avatarUpdated' : 'dc.avatarUnset');
-        if (bannerLabel) bannerLabel.textContent = G.t(res.profile.bannerHash ? 'dc.bannerUpdated' : 'dc.bannerUnset');
-
-        renderBotAppearancePreview();
+        refreshDiscordAppearanceI18n();
         G.showToast(G.t('dc.applied'), 'success');
       } finally {
         if (btn) btn.disabled = false;
@@ -622,7 +673,8 @@
     document.getElementById('btn-steam-detect')?.addEventListener('click', async () => {
       const customPath = document.getElementById('pf-steam-cmdpath')?.value.trim() || '';
       try {
-        const res = await window.gsm.detectSteamCmd(customPath || undefined, G.state.activeProfileId || undefined);
+        const targetId = G.state.isNewDraft ? undefined : G.state.activeProfileId || undefined;
+        const res = await window.gsm.detectSteamCmd(customPath || undefined, targetId);
         const hintEl = document.getElementById('steam-status-hint');
         if (res.found) {
           if (hintEl) hintEl.textContent = G.t('pf.steamFound', { path: res.executablePath });
@@ -676,6 +728,7 @@
     saveProfileFromForm,
     loadGlobalForm,
     loadDiscordBotAppearance,
+    refreshDiscordAppearanceI18n,
     wireSettingsEvents,
   });
 })();

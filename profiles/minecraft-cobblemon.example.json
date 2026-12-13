@@ -2,11 +2,11 @@
   "id": "cobblemon-602",
   "name": "Cobblemon 6.0.2fix 科技服",
   "adapter": "minecraft",
-  "enabled": true,
+  "enabled": false,
   "publicVisible": true,
   "launch": {
-    "workingDir": "D:\\pokemone\\sever",
-    "executable": "D:\\pokemone\\sever\\jre\\bin\\java.exe",
+    "workingDir": "C:\\GameServers\\minecraft-cobblemon",
+    "executable": "C:\\GameServers\\minecraft-cobblemon\\jre\\bin\\java.exe",
     "args": [
       "-Xms4G",
       "-Xmx10G",
@@ -43,7 +43,7 @@
   "backup": {
     "enabled": true,
     "sourceDirs": ["world"],
-    "outputDir": "D:\\pokemone\\backups\\cobblemon-602",
+    "outputDir": "",
     "maxKeep": 10,
     "backupBeforeShutdown": false,
     "cronSchedule": ""

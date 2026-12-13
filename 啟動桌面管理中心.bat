@@ -18,8 +18,14 @@ if not exist "node_modules\electron\dist\electron.exe" (
     )
   )
 )
-if not exist "apps\desktop\dist\main.js" (
-  echo [Info] Building desktop app...
+set "NEED_BUILD=0"
+if not exist "packages\core\dist\index.js" set "NEED_BUILD=1"
+if not exist "packages\adapters\dist\index.js" set "NEED_BUILD=1"
+if not exist "packages\agent-protocol\dist\index.js" set "NEED_BUILD=1"
+if not exist "packages\discord-bot\dist\index.js" set "NEED_BUILD=1"
+if not exist "apps\desktop\dist\main.js" set "NEED_BUILD=1"
+if "%NEED_BUILD%"=="1" (
+  echo [Info] Building workspace and desktop app...
   call npm run build
   if errorlevel 1 (
     echo [Error] Build failed.
@@ -27,4 +33,5 @@ if not exist "apps\desktop\dist\main.js" (
     exit /b 1
   )
 )
+set "ELECTRON_RUN_AS_NODE="
 start "" "%~dp0node_modules\electron\dist\electron.exe" "%~dp0apps\desktop"

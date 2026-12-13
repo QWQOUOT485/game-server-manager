@@ -97,4 +97,53 @@ window.GSM_APP = {
     if (m > 0) return `${m}m ${s}s`;
     return `${s}s`;
   },
+
+  formatLaunchArgs(args) {
+    if (!Array.isArray(args)) return '';
+    return args
+      .map((raw) => {
+        const s = String(raw ?? '');
+        if (!s || /[\s"'\\]/.test(s)) {
+          return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+        }
+        return s;
+      })
+      .join(' ');
+  },
+
+  parseLaunchArgs(text) {
+    const out = [];
+    let cur = '';
+    let inToken = false;
+    let quote = '';
+    const src = String(text ?? '');
+    for (let i = 0; i < src.length; i += 1) {
+      const ch = src[i];
+      if (quote) {
+        if (ch === '\\' && quote === '"' && (src[i + 1] === '"' || src[i + 1] === '\\')) {
+          cur += src[i + 1];
+          i += 1;
+        } else if (ch === quote) {
+          quote = '';
+        } else {
+          cur += ch;
+        }
+        inToken = true;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+        inToken = true;
+      } else if (/\s/.test(ch)) {
+        if (inToken) {
+          out.push(cur);
+          cur = '';
+          inToken = false;
+        }
+      } else {
+        cur += ch;
+        inToken = true;
+      }
+    }
+    if (inToken) out.push(cur);
+    return out;
+  },
 };

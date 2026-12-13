@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import dgram from 'node:dgram';
 import os from 'node:os';
-import type { AdapterKind, ServerLifecycleState } from '@gsm/core';
+import { formatHostForUrl, type AdapterKind, type ServerLifecycleState } from '@gsm/core';
 import { probeTcpPort } from '../common/networkProbe.js';
 import { pingMinecraftServer } from '../minecraft/mcPing.js';
 
@@ -220,6 +220,7 @@ export class LanDiscoveryService {
   private lastScanAt: string | null = null;
 
   private readonly peers = new Map<string, LanPeerNode & { lastSeenMs: number }>();
+  private readonly manualPeers = new Map<string, LanPeerNode>();
   private readonly mcLanServers = new Map<string, LanDiscoveredServer & { lastSeenMs: number }>();
   private readonly scannedServers = new Map<string, LanDiscoveredServer>();
   private readonly manualServers = new Map<string, LanDiscoveredServer>();
@@ -233,8 +234,10 @@ export class LanDiscoveryService {
   }
 
   start(): void {
-    this.startBeaconSocket();
-    if (!this.opts.disableMulticast) {
+    if (!this.beaconSocket) {
+      this.startBeaconSocket();
+    }
+    if (!this.opts.disableMulticast && !this.mcLanSocket) {
       this.startMcLanSocket();
     }
 
@@ -290,9 +293,19 @@ export class LanDiscoveryService {
 
   getSnapshot(): LanDiscoverySnapshot {
     const localIfaces = getLocalIpv4Interfaces();
-    const peersList: LanPeerNode[] = Array.from(this.peers.values())
-      .map(({ lastSeenMs: _ignored, ...rest }) => rest)
-      .sort((a, b) => a.hostname.localeCompare(b.hostname));
+    const peerByEndpoint = new Map<string, LanPeerNode>();
+    for (const { lastSeenMs: _ignored, ...rest } of this.peers.values()) {
+      peerByEndpoint.set(`${rest.ip}:${rest.agentPort}`, rest);
+    }
+    for (const mp of this.manualPeers.values()) {
+      const ep = `${mp.ip}:${mp.agentPort}`;
+      if (!peerByEndpoint.has(ep)) {
+        peerByEndpoint.set(ep, mp);
+      }
+    }
+    const peersList: LanPeerNode[] = Array.from(peerByEndpoint.values()).sort((a, b) =>
+      a.hostname.localeCompare(b.hostname)
+    );
 
     const merged = new Map<string, LanDiscoveredServer>();
     for (const s of this.scannedServers.values()) {
@@ -489,7 +502,7 @@ export class LanDiscoveryService {
     const nowIso = new Date().toISOString();
 
     const [mcRes, agentRes] = await Promise.all([
-      pingMinecraftServer(targetHost, targetPort, 3000),
+      pingMinecraftServer(targetHost, targetPort, 3000, { allowTcpFallback: false }),
       this.fetchRemoteAgentPing(targetHost, agentPort),
     ]);
 
@@ -516,7 +529,7 @@ export class LanDiscoveryService {
 
     if (agentRes.ok) {
       const nodeId = `manual-${targetHost}:${agentPort}`;
-      const peer: LanPeerNode & { lastSeenMs: number } = {
+      const peer: LanPeerNode = {
         nodeId,
         hostname: agentRes.hostname || targetHost,
         ip: targetHost,
@@ -524,12 +537,12 @@ export class LanDiscoveryService {
         appVersion: agentRes.appVersion || '',
         agentRunning: true,
         agentPort,
+        ...(agentRes.fingerprint ? { fingerprint: agentRes.fingerprint } : {}),
         peerLatencyMs: agentRes.latencyMs,
         servers: [],
         lastSeenAt: nowIso,
-        lastSeenMs: Date.now(),
       };
-      this.peers.set(nodeId, peer);
+      this.manualPeers.set(nodeId, peer);
     }
 
     if (discovered.length > 0 || agentRes.ok) {
@@ -763,24 +776,32 @@ export class LanDiscoveryService {
     hostname?: string;
     role?: 'master' | 'agent';
     appVersion?: string;
+    fingerprint?: string;
   }> {
     const start = Date.now();
     try {
-      const res = await fetch(`http://${host}:${port}/api/v1/agent/ping`, {
+      const res = await fetch(`http://${formatHostForUrl(host)}:${port}/api/v1/agent/ping`, {
         signal: AbortSignal.timeout(1500),
       });
       if (!res.ok) return { ok: false };
       const data = (await res.json()) as {
+        ok?: boolean;
+        protocol?: string;
         hostname?: string;
         role?: 'master' | 'agent';
         appVersion?: string;
+        fingerprint?: string;
       };
+      if (data?.ok !== true || data?.protocol !== 'gsm-agent-v1') {
+        return { ok: false };
+      }
       return {
         ok: true,
         latencyMs: Math.max(1, Date.now() - start),
         hostname: data.hostname,
         role: data.role === 'master' ? 'master' : 'agent',
         appVersion: data.appVersion,
+        ...(data.fingerprint ? { fingerprint: String(data.fingerprint).slice(0, 32) } : {}),
       };
     } catch {
       return { ok: false };

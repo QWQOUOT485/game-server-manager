@@ -1,7 +1,9 @@
 (() => {
   const G = window.GSM_APP;
 
-  function renderPlayerListStack(elementId, entries, removeAction, removeLabel) {
+  let playersLoadSeq = 0;
+
+  function renderPlayerListStack(elementId, entries, removeAction, removeLabel, targetProfileId) {
     const container = document.getElementById(elementId);
     container.innerHTML = '';
     if (!entries || entries.length === 0) {
@@ -23,23 +25,28 @@
       btn.disabled = !item.name;
       btn.onclick = () => {
         if (!item.name) return;
-        void executePlayerAction(removeAction, item.name);
+        void executePlayerAction(removeAction, item.name, targetProfileId);
       };
       row.append(nameSpan, btn);
       container.appendChild(row);
     }
   }
 
-  async function executePlayerAction(action, playerName) {
-    if (!G.state.activeProfileId || !playerName) return false;
+  async function executePlayerAction(action, playerName, targetProfileId = G.state.activeProfileId) {
+    if (!targetProfileId || !playerName) return false;
     try {
-      const res = await window.gsm.runPlayerAction(G.state.activeProfileId, action, playerName);
+      const res = await window.gsm.runPlayerAction(targetProfileId, action, playerName);
       if (res && res.ok === false) {
-        G.showToast(res.error || G.t('players.actionFail', { action }), 'error');
+        G.showToast(
+          res.error ? G.translateError(res.error) : G.t('players.actionFail', { action }),
+          'error'
+        );
         return false;
       }
       G.showToast(G.t('players.actionOk', { name: playerName, action }), 'success');
-      await refreshPlayersTab();
+      if (targetProfileId === G.state.activeProfileId) {
+        await refreshPlayersTab();
+      }
       return true;
     } catch (err) {
       G.showToast(G.translateError(err), 'error');
@@ -48,6 +55,7 @@
   }
 
   async function refreshPlayersTab() {
+    const seq = ++playersLoadSeq;
     const profile = G.getActiveProfile();
     const onlineContainer = document.getElementById('players-online-list');
     const mcListsContainer = document.getElementById('mc-player-lists');
@@ -59,12 +67,14 @@
       return;
     }
 
+    const activeId = profile.id;
     const snap = G.getActiveSnapshot();
     const isOnline = snap?.state === 'online' || snap?.state === 'closing';
     hint.textContent = G.t(isOnline ? 'players.hintOnline' : 'players.hintOffline');
 
     try {
-      const data = await window.gsm.getPlayerLists(profile.id);
+      const data = await window.gsm.getPlayerLists(activeId);
+      if (seq !== playersLoadSeq || activeId !== G.state.activeProfileId) return;
       const online = data.onlinePlayers || [];
 
       if (online.length === 0) {
@@ -92,7 +102,7 @@
               btn.type = 'button';
               btn.className = b.cls;
               btn.textContent = b.label;
-              btn.onclick = () => void executePlayerAction(b.action, pl.name);
+              btn.onclick = () => void executePlayerAction(b.action, pl.name, activeId);
               actions.appendChild(btn);
             }
           }
@@ -103,13 +113,14 @@
 
       if (profile.adapter === 'minecraft') {
         mcListsContainer.classList.remove('hidden');
-        renderPlayerListStack('list-whitelist', data.whitelist || [], 'whitelist_remove', G.t('players.remove'));
-        renderPlayerListStack('list-ops', data.ops || [], 'deop', G.t('players.deop'));
-        renderPlayerListStack('list-banned', data.banned || [], 'pardon', G.t('players.pardon'));
+        renderPlayerListStack('list-whitelist', data.whitelist || [], 'whitelist_remove', G.t('players.remove'), activeId);
+        renderPlayerListStack('list-ops', data.ops || [], 'deop', G.t('players.deop'), activeId);
+        renderPlayerListStack('list-banned', data.banned || [], 'pardon', G.t('players.pardon'), activeId);
       } else {
         mcListsContainer.classList.add('hidden');
       }
     } catch (err) {
+      if (seq !== playersLoadSeq || activeId !== G.state.activeProfileId) return;
       G.showToast(G.t('players.loadFail', { err: G.translateError(err) }), 'error');
     }
   }

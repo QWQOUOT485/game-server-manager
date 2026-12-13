@@ -68,4 +68,38 @@ describe('TelemetryStore & /stats embed', () => {
     expect(singlePlayerEmbed.title).toContain('Red 的遊玩統計');
     expect(singlePlayerEmbed.fields?.some((f) => f.value.includes('6m'))).toBe(true);
   });
+
+  it('ignores prototype-pollution keys on load and marks store dirty on player updates', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsm-telemetry-proto-'));
+    tempDirs.push(dir);
+    const storeFile = path.join(dir, 'telemetry.json');
+    fs.writeFileSync(
+      storeFile,
+      '{"version":1,"metrics":{},"players":{"__proto__":{"polluted":true},"srv-1":{"constructor":{"name":"bad","totalPlaySeconds":99,"sessions":1,"firstSeen":"2026-01-01T00:00:00.000Z","lastSeen":"2026-01-01T00:00:00.000Z","hourlyActivity":[]},"alice":{"name":"Alice","totalPlaySeconds":10,"sessions":1,"firstSeen":"2026-01-01T00:00:00.000Z","lastSeen":"2026-01-01T00:00:00.000Z","hourlyActivity":[]}}}}',
+      'utf-8'
+    );
+
+    const store = new TelemetryStore(storeFile);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    const initialStats = store.getPlayerStats('srv-1');
+    expect(initialStats.map((s) => s.name)).toEqual(['Alice']);
+
+    const ts = Date.now();
+    store.recordSnapshot(
+      {
+        profileId: 'srv-1',
+        name: 'S1',
+        adapter: 'generic',
+        state: 'online',
+        managedByApp: true,
+        players: [{ name: 'Bob' }],
+        playerCount: 1,
+        checkedAt: new Date(ts).toISOString(),
+      },
+      ts
+    );
+    store.flush();
+    const reloaded = new TelemetryStore(storeFile);
+    expect(reloaded.getPlayerStats('srv-1').map((s) => s.name)).toEqual(expect.arrayContaining(['Alice', 'Bob']));
+  });
 });

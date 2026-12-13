@@ -5,7 +5,9 @@
   let state = null;
   let toastTimer = null;
   let currentUpdateCheck = null;
+  let lastUpdateHasRunningServers = false;
   let isUpdating = false;
+  let editingProfile = null;
 
   function getModeLabel(mode) {
     if (mode === 'unpacked') return t('updModeUnpacked');
@@ -51,6 +53,7 @@
   function showUpdateModal(check, hasRunningServers = false) {
     if (!check) return;
     currentUpdateCheck = check;
+    lastUpdateHasRunningServers = Boolean(hasRunningServers);
     const modal = document.getElementById('modal-update');
     if (!modal) return;
 
@@ -135,8 +138,57 @@
     return snap?.probeError ? t('stErr', { err: snap.probeError }) : t('stMeasuring');
   }
 
+  function formatLaunchArgs(args) {
+    if (!Array.isArray(args)) return '';
+    return args
+      .map((raw) => {
+        const s = String(raw ?? '');
+        if (!s || /[\s"'\\]/.test(s)) {
+          return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+        }
+        return s;
+      })
+      .join(' ');
+  }
+
+  function parseLaunchArgs(text) {
+    const out = [];
+    let cur = '';
+    let inToken = false;
+    let quote = '';
+    const src = String(text ?? '');
+    for (let i = 0; i < src.length; i += 1) {
+      const ch = src[i];
+      if (quote) {
+        if (ch === '\\' && quote === '"' && (src[i + 1] === '"' || src[i + 1] === '\\')) {
+          cur += src[i + 1];
+          i += 1;
+        } else if (ch === quote) {
+          quote = '';
+        } else {
+          cur += ch;
+        }
+        inToken = true;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+        inToken = true;
+      } else if (/\s/.test(ch)) {
+        if (inToken) {
+          out.push(cur);
+          cur = '';
+          inToken = false;
+        }
+      } else {
+        cur += ch;
+        inToken = true;
+      }
+    }
+    if (inToken) out.push(cur);
+    return out;
+  }
+
   function defaultProtocolForAdapter(adapter) {
-    return ['palworld', 'valheim', 'satisfactory'].includes(adapter) ? 'udp' : 'tcp';
+    return ['palworld', 'valheim', 'satisfactory', '7dtd', 'factorio'].includes(adapter) ? 'udp' : 'tcp';
   }
 
   function defaultArgsForAdapter(adapter) {
@@ -144,6 +196,7 @@
   }
 
   function openEditor(profile = null) {
+    editingProfile = profile;
     const card = document.getElementById('editor-card');
     const isEdit = Boolean(profile);
     document.getElementById('editor-title').textContent = isEdit
@@ -158,7 +211,7 @@
     document.getElementById('f-port').value = profile?.network?.port || (adapter === 'palworld' ? 8211 : 25565);
     document.getElementById('f-workdir').value = profile?.launch?.workingDir || '';
     document.getElementById('f-exe').value = profile?.launch?.executable || '';
-    document.getElementById('f-args').value = (profile?.launch?.args || defaultArgsForAdapter(adapter)).join(' ');
+    document.getElementById('f-args').value = formatLaunchArgs(profile?.launch?.args || defaultArgsForAdapter(adapter));
     document.getElementById('btn-delete-srv').classList.toggle('hidden', !isEdit);
     card.classList.remove('hidden');
   }
@@ -247,6 +300,16 @@
       I18N.setLocale(next, true);
       if (state) render(state);
       if (currentUpdateCheck) updateBanner(currentUpdateCheck);
+      const editorCard = document.getElementById('editor-card');
+      if (editorCard && !editorCard.classList.contains('hidden')) {
+        document.getElementById('editor-title').textContent = editingProfile
+          ? t('editorEdit', { name: editingProfile.name })
+          : t('editorAdd');
+      }
+      const updateModal = document.getElementById('modal-update');
+      if (updateModal && !updateModal.classList.contains('hidden') && currentUpdateCheck) {
+        showUpdateModal(currentUpdateCheck, lastUpdateHasRunningServers);
+      }
     });
     document.getElementById('btn-copy-key').addEventListener('click', async () => {
       await window.gsmAgent.copyKey();
@@ -262,8 +325,14 @@
       showToast(val ? t('toastAutostartOn') : t('toastAutostartOff'));
     });
     document.getElementById('chk-security-lock')?.addEventListener('change', async (e) => {
-      const val = await window.gsmAgent.setSecurityLock(e.target.checked);
-      showToast(val ? t('toastLockOn') : t('toastLockOff'));
+      const nextVal = Boolean(e.target.checked);
+      try {
+        const val = await window.gsmAgent.setSecurityLock(nextVal);
+        showToast(val ? t('toastLockOn') : t('toastLockOff'));
+      } catch (err) {
+        e.target.checked = !nextVal;
+        showToast(t('failed', { err: err instanceof Error ? err.message : String(err) }));
+      }
     });
     document.getElementById('btn-add-server').addEventListener('click', () => openEditor(null));
     document.getElementById('btn-close-editor').addEventListener('click', () => {
@@ -288,7 +357,7 @@
       const id = document.getElementById('f-id').value.trim();
       const adapter = document.getElementById('f-adapter').value;
       const existing = (state?.profiles || []).find((p) => p.id === id);
-      const args = document.getElementById('f-args').value.trim().split(/\s+/).filter(Boolean);
+      const args = parseLaunchArgs(document.getElementById('f-args').value);
       const protocol =
         existing?.adapter === adapter && existing?.network?.protocol
           ? existing.network.protocol
@@ -428,7 +497,10 @@
   wire();
   I18N?.applyI18n();
   void window.gsmAgent.getState().then((s) => {
-    if (!localStorage.getItem('gsm_agent_locale') && (s?.locale === 'en' || s?.locale === 'zh-TW')) {
+    const savedLocale = localStorage.getItem('gsm_agent_locale');
+    if ((savedLocale === 'en' || savedLocale === 'zh-TW') && s?.locale && savedLocale !== s.locale) {
+      I18N?.setLocale(savedLocale, true);
+    } else if (!savedLocale && (s?.locale === 'en' || s?.locale === 'zh-TW')) {
       I18N?.setLocale(s.locale, false);
     }
     render(s);

@@ -191,7 +191,7 @@ export function buildStatusEmbed(
   if (snap.players.length > 0) {
     embed.addFields({
       name: bt(locale, 'fieldOnlinePlayers'),
-      value: formatPlayerTokens(snap.players.slice(0, 40), 960, locale),
+      value: formatPlayerTokens(snap.players, 960, locale),
       inline: false,
     });
   }
@@ -206,11 +206,17 @@ export function buildPlayersEmbed(
 ): EmbedBuilder {
   const palette = resolveEmbedPalette(theme);
   const totalOnline = snaps.reduce((sum, s) => sum + (s.playerCount || 0), 0);
+  const authorName = bt(locale, 'playersAuthor');
+  const titleText = bt(locale, 'playersTitle', { count: totalOnline });
   const embed = new EmbedBuilder()
     .setColor(palette.players)
-    .setAuthor({ name: bt(locale, 'playersAuthor') })
-    .setTitle(bt(locale, 'playersTitle', { count: totalOnline }))
+    .setAuthor({ name: authorName })
+    .setTitle(titleText)
     .setTimestamp();
+
+  // Discord enforces a 6,000-character total across all embed text fields
+  let totalChars = authorName.length + titleText.length;
+  const MAX_EMBED_CHARS = 5800;
 
   for (const s of snaps.slice(0, 10)) {
     const isLive = s.state === 'online' || s.state === 'closing';
@@ -218,14 +224,21 @@ export function buildPlayersEmbed(
     const countLabel = s.maxPlayers != null ? `${s.playerCount}/${s.maxPlayers}` : `${s.playerCount}`;
     const listText =
       s.players.length > 0
-        ? formatPlayerTokens(s.players.slice(0, 40), 960, locale)
+        ? formatPlayerTokens(s.players, 960, locale)
         : s.state === 'online'
           ? bt(locale, 'noPlayersOnline')
           : `(${BOT_STATE_LABEL[locale][s.state]})`;
 
+    const fieldName = truncate(`${STATE_EMOJI[s.state]} ${s.name} (${countLabel}${latencyTag})`, 256);
+    const fieldValue = truncate(listText, 1024);
+    if (totalChars + fieldName.length + fieldValue.length > MAX_EMBED_CHARS) {
+      break;
+    }
+    totalChars += fieldName.length + fieldValue.length;
+
     embed.addFields({
-      name: truncate(`${STATE_EMOJI[s.state]} ${s.name} (${countLabel}${latencyTag})`, 256),
-      value: truncate(listText, 1024),
+      name: fieldName,
+      value: fieldValue,
     });
   }
 

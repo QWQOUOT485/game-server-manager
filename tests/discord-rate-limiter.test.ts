@@ -55,6 +55,27 @@ describe('ChannelRenameQueue', () => {
     expect(applied.map((x) => x.newName)).toEqual(['🟢開-mc', '🟡關閉中-mc', '🟢開-mc']);
     queue.dispose();
   });
+
+  it('does not cancel pending timer when identical desiredName is re-enqueued', async () => {
+    vi.useFakeTimers();
+    let nowMs = 2_000_000;
+    const applied: string[] = [];
+    const queue = new ChannelRenameQueue(
+      async (_ch, name) => {
+        applied.push(name);
+      },
+      { debounceMs: 500, now: () => nowMs }
+    );
+
+    queue.enqueue('ch-2', '🟢開-srv');
+    nowMs += 400;
+    await vi.advanceTimersByTimeAsync(400);
+    queue.enqueue('ch-2', '🟢開-srv');
+    nowMs += 150;
+    await vi.advanceTimersByTimeAsync(150);
+    expect(applied).toEqual(['🟢開-srv']);
+    queue.dispose();
+  });
 });
 
 describe('DiscordBotService.syncProfileChannel', () => {

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { isPathInside } from '../utils/path.js';
+import { isPathInside, normalizePathForCompare } from '../utils/path.js';
 
 export interface ServerPropertySchema {
   key: string;
@@ -364,7 +364,7 @@ export function importMods(
       continue;
     }
     const dstPath = assertSafeModFileName(modsDir, baseName);
-    if (path.resolve(cleanSrc) === path.resolve(dstPath)) {
+    if (normalizePathForCompare(cleanSrc) === normalizePathForCompare(dstPath)) {
       skipped.push(baseName);
       continue;
     }
@@ -442,7 +442,8 @@ export function readLogFile(
   opts: { errorsOnly?: boolean; search?: string; maxLines?: number } = {}
 ): ReadLogResult {
   const resolved = path.resolve(filePath);
-  const allowed = allowedDirs.some((dir) => isPathInside(resolved, dir));
+  const validAllowedDirs = allowedDirs.filter((dir) => typeof dir === 'string' && dir.trim().length > 0);
+  const allowed = validAllowedDirs.some((dir) => isPathInside(resolved, dir));
   if (!allowed) {
     throw new Error('拒絕存取：日誌檔案不在允許的伺服器目錄中');
   }
@@ -452,6 +453,10 @@ export function readLogFile(
 
   let text: string;
   if (resolved.toLowerCase().endsWith('.gz')) {
+    const stat = fs.statSync(resolved);
+    if (stat.size > MAX_LOG_READ_BYTES) {
+      throw new Error('壓縮日誌檔案過大（超過 16 MB 上限），請直接開啟檔案檢視');
+    }
     const rawBuf = fs.readFileSync(resolved);
     if (rawBuf.byteLength > MAX_LOG_READ_BYTES) {
       throw new Error('壓縮日誌檔案過大（超過 16 MB 上限），請直接開啟檔案檢視');

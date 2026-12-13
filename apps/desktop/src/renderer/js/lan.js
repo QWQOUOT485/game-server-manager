@@ -74,7 +74,7 @@
       const hi = node.hostInfo;
       const hostStats = hi
         ? `RAM ${hi.memoryUsedMB}/${hi.memoryTotalMB} MB (${hi.memoryPercent}%)${hi.diskFreeGB != null ? G.t('lan.diskFree', { gb: hi.diskFreeGB }) : ''}`
-        : node.lastError || G.t('lan.waitingHost');
+        : (node.lastError ? G.translateError(node.lastError) : '') || G.t('lan.waitingHost');
 
       const fpText = node.fingerprint ? G.t('lan.fp', { fp: escapeHtml(node.fingerprint) }) : '';
       const head = document.createElement('div');
@@ -350,6 +350,11 @@
   }
 
   function wireLanEvents() {
+    document.getElementById('pair-node-host')?.addEventListener('input', () => {
+      const keyEl = document.getElementById('pair-node-key');
+      if (keyEl) delete keyEl.dataset.suggestedName;
+    });
+
     document.getElementById('btn-pair-node')?.addEventListener('click', async () => {
       const host = document.getElementById('pair-node-host')?.value.trim() || '';
       const port = Number.parseInt(document.getElementById('pair-node-port')?.value || '3456', 10) || 3456;

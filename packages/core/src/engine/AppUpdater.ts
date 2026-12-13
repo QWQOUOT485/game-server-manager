@@ -255,7 +255,7 @@ export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): stri
     '      Write-UpdLog ("Relaunch started via Start-Process PID=" + $p.Id)',
     '    } catch {',
     '      Write-UpdLog ("Start-Process fallback via cmd.exe: " + $_.Exception.Message)',
-    '      Start-Process -FilePath "cmd.exe" -ArgumentList ("/d /c start \"\" \"" + $exe + "\"") -WorkingDirectory $wd -WindowStyle Hidden',
+    '      Start-Process -FilePath "cmd.exe" -ArgumentList (\'/d /c start "" "\' + $exe + \'"\') -WorkingDirectory $wd -WindowStyle Hidden',
     '    }',
     '  }',
     '  if ($exe.EndsWith(".exe", [System.StringComparison]::OrdinalIgnoreCase)) {',
@@ -675,7 +675,7 @@ export class AppUpdater {
       if (streamError) throw streamError;
       await new Promise<void>((resolve, reject) => {
         writeStream.once('error', reject);
-        writeStream.once('finish', resolve);
+        writeStream.once('close', resolve);
         writeStream.end();
       });
     } catch (err) {

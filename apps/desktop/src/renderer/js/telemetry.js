@@ -2,6 +2,7 @@
   const G = window.GSM_APP;
 
   let currentRangeHours = 1;
+  let telemetryLoadSeq = 0;
 
   function formatPlaytimeLocal(totalSeconds) {
     const sec = Math.max(0, Math.floor(totalSeconds || 0));
@@ -81,6 +82,7 @@
   }
 
   async function refreshTelemetryTab() {
+    const seq = ++telemetryLoadSeq;
     const id = G.state.activeProfileId;
     if (!id) {
       ['chart-cpu', 'chart-ram', 'chart-latency', 'chart-players'].forEach((cid) => {
@@ -103,7 +105,9 @@
         window.gsm.getMetricsHistory(id, currentRangeHours),
         window.gsm.getPlayerStats(id),
       ]);
+      if (seq !== telemetryLoadSeq || id !== G.state.activeProfileId) return;
     } catch (err) {
+      if (seq !== telemetryLoadSeq || id !== G.state.activeProfileId) return;
       G.showToast(G.t('tel.loadFail', { err: G.translateError(err) }), 'error');
       return;
     }

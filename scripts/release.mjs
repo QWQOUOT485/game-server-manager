@@ -97,10 +97,16 @@ async function main() {
   }
 
   const tagName = `v${versionArg}`;
-  if (!dryRun && !allowDirty) {
-    const dirty = captureCmd('git', ['status', '-s'], rootDir);
-    if (dirty) {
-      throw new Error(`工作區尚有未提交變更，請先處理或加上 --allow-dirty：\n${dirty}`);
+  if (!dryRun) {
+    const currentBranch = captureCmd('git', ['rev-parse', '--abbrev-ref', 'HEAD'], rootDir);
+    if (currentBranch !== 'main') {
+      throw new Error(`請切換至 main 分支後再執行發布（目前分支：${currentBranch}）`);
+    }
+    if (!allowDirty) {
+      const dirty = captureCmd('git', ['status', '-s'], rootDir);
+      if (dirty) {
+        throw new Error(`工作區尚有未提交變更，請先處理或加上 --allow-dirty：\n${dirty}`);
+      }
     }
   }
 
@@ -150,6 +156,9 @@ async function main() {
     html.replace(/(id="app-version-label"[^>]*>)v[^<]+(<\/span>)/, `$1${tagName}$2`),
     'utf-8'
   );
+  if (fs.existsSync(path.join(rootDir, 'package-lock.json'))) {
+    runCmd('npm', ['install', '--package-lock-only', '--ignore-scripts']);
+  }
 
   console.log('[Release] 2/5 執行建置、型別檢查與全部測試...');
   runCmd('npm', ['run', 'build']);
@@ -158,14 +167,20 @@ async function main() {
 
   if (!skipPush) {
     console.log(`[Release] 3/5 提交並推送 ${tagName} 至 GitHub main...`);
-    runCmd('git', [
-      'add',
+    const stageFiles = [
       'package.json',
       'apps/desktop/package.json',
       'apps/agent/package.json',
       'apps/desktop/src/renderer/index.html',
-    ]);
-    runCmd('git', ['commit', '-m', `chore(release): bump version to ${tagName}`]);
+    ];
+    if (fs.existsSync(path.join(rootDir, 'package-lock.json'))) {
+      stageFiles.push('package-lock.json');
+    }
+    runCmd('git', ['add', ...stageFiles]);
+    const diffRes = spawnSync('git', ['diff', '--cached', '--quiet'], { cwd: rootDir });
+    if (diffRes.status !== 0) {
+      runCmd('git', ['commit', '-m', `chore(release): bump version to ${tagName}`]);
+    }
     runCmd('git', ['push', 'origin', 'main']);
   }
 
@@ -204,21 +219,25 @@ async function main() {
     fs.writeFileSync(sumsPath, sumsContent, 'utf-8');
     fs.writeFileSync(notesPath, notesBody, 'utf-8');
 
-    console.log(`[Release] 5/5 發布 GitHub Release ${tagName}...`);
-    runCmd('gh', [
-      'release',
-      'create',
-      tagName,
-      masterZip,
-      agentZip,
-      sumsPath,
-      '--target',
-      'main',
-      '--title',
-      `Game Server Manager ${tagName}`,
-      '--notes-file',
-      notesPath,
-    ]);
+    if (skipPush) {
+      console.log(`[Release] 5/5 已指定 --skip-push，略過建立 GitHub Release ${tagName}。`);
+    } else {
+      console.log(`[Release] 5/5 發布 GitHub Release ${tagName}...`);
+      runCmd('gh', [
+        'release',
+        'create',
+        tagName,
+        masterZip,
+        agentZip,
+        sumsPath,
+        '--target',
+        'main',
+        '--title',
+        `Game Server Manager ${tagName}`,
+        '--notes-file',
+        notesPath,
+      ]);
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

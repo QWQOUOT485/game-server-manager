@@ -32,6 +32,13 @@ export interface RemoteNodeCallbacks {
   onRemoteConsoleLog?: (evt: ConsoleLogEvent) => void;
   onRemoteBackupCompleted?: (rec: BackupRecord) => void;
   onRemoteAlert?: (alert: ServerAlertEvent) => void;
+  onRemoteCrash?: (evt: {
+    profileId: string;
+    exitCode: number | null;
+    signal: NodeJS.Signals | null;
+    crashLogPath?: string;
+    occurredAt: string;
+  }) => void;
 }
 
 interface NodeRuntime {
@@ -68,12 +75,22 @@ export class RemoteNodeManager {
 
   setSecretCipher(cipher: SecretCipher | null): void {
     this.secretCipher = cipher;
+    for (const rt of this.nodes.values()) {
+      this.stopSingle(rt);
+    }
     // Re-read encrypted keys cleanly once DPAPI is ready
     this.nodes.clear();
     this.loadFromDisk();
     if (this.nodes.size > 0) {
       this.saveToDisk();
     }
+    if (this.started) {
+      for (const rt of this.nodes.values()) {
+        rt.stopped = false;
+        this.connectNodeLoop(rt);
+      }
+    }
+    this.emitNodesChanged();
   }
 
   private buildAuthHeaders(pairingKey: string, method: string, pathWithQuery: string): Record<string, string> {
@@ -125,7 +142,7 @@ export class RemoteNodeManager {
         hostInfo: rt.hostInfo,
         fingerprint: rt.config.fingerprint || rt.hostInfo?.fingerprint,
         serverCount: snaps.length,
-        onlineServerCount: snaps.filter((s) => s.state === 'online').length,
+        onlineServerCount: rt.state === 'online' ? snaps.filter((s) => s.state === 'online').length : 0,
         lastConnectedAt: rt.lastConnectedAt,
         lastSeenAt: rt.lastSeenAt,
       };
@@ -135,10 +152,26 @@ export class RemoteNodeManager {
   getRemoteServers(): RemoteServerEntry[] {
     const out: RemoteServerEntry[] = [];
     for (const rt of this.nodes.values()) {
+      const nodeLive = rt.state === 'online';
       for (const [origId, profile] of rt.profiles.entries()) {
         const remoteId = buildRemoteServerId(rt.config.id, origId);
         const snap = rt.snapshots.get(origId);
         if (!snap) continue;
+        const effectiveSnap: ServerSnapshot = nodeLive
+          ? { ...snap, profileId: remoteId }
+          : {
+              ...snap,
+              profileId: remoteId,
+              state: 'offline',
+              managedByApp: false,
+              pid: undefined,
+              players: [],
+              playerCount: 0,
+              latencyMs: undefined,
+              probeError: undefined,
+              metrics: undefined,
+              closing: undefined,
+            };
         out.push({
           remoteId,
           nodeId: rt.config.id,
@@ -146,7 +179,7 @@ export class RemoteNodeManager {
           nodeHost: rt.config.host,
           nodePort: rt.config.port,
           profile: { ...profile, id: remoteId },
-          snapshot: { ...snap, profileId: remoteId },
+          snapshot: effectiveSnap,
         });
       }
     }
@@ -549,6 +582,9 @@ export class RemoteNodeManager {
   ): Promise<T> {
     const rt = this.nodes.get(nodeId);
     if (!rt) throw new Error(`找不到遠端機台: ${nodeId}`);
+    if (rt.state === 'auth_failed') {
+      throw new Error(rt.lastError || '配對金鑰驗證失敗，請重新配對');
+    }
     const start = Date.now();
     const res = await fetch(`http://${formatHostForUrl(rt.config.host)}:${rt.config.port}${urlPath}`, {
       method,
@@ -600,23 +636,24 @@ export class RemoteNodeManager {
           this.emitNodesChanged();
           return;
         }
-        if (infoRes.ok) {
-          const infoData = (await infoRes.json().catch(() => ({}))) as { hostInfo?: AgentHostInfo };
-          const remoteFp = infoData.hostInfo?.fingerprint;
-          if (infoData.hostInfo) {
-            rt.hostInfo = infoData.hostInfo;
-          }
-          if (remoteFp && rt.config.fingerprint && remoteFp !== rt.config.fingerprint) {
-            clearTimeout(connectTimer);
-            rt.state = 'auth_failed';
-            rt.lastError = '主機指紋變更（疑似 IP 異動或區網偽造），請核對後重新配對';
-            this.emitNodesChanged();
-            return;
-          }
-          if (remoteFp && !rt.config.fingerprint) {
-            rt.config.fingerprint = remoteFp;
-            this.saveToDisk();
-          }
+        if (!infoRes.ok) {
+          throw new Error(`HTTP ${infoRes.status}`);
+        }
+        const infoData = (await infoRes.json().catch(() => ({}))) as { hostInfo?: AgentHostInfo };
+        const remoteFp = infoData.hostInfo?.fingerprint;
+        if (infoData.hostInfo) {
+          rt.hostInfo = infoData.hostInfo;
+        }
+        if (rt.config.fingerprint && (!remoteFp || remoteFp !== rt.config.fingerprint)) {
+          clearTimeout(connectTimer);
+          rt.state = 'auth_failed';
+          rt.lastError = '主機指紋變更（疑似 IP 異動或區網偽造），請核對後重新配對';
+          this.emitNodesChanged();
+          return;
+        }
+        if (remoteFp && !rt.config.fingerprint) {
+          rt.config.fingerprint = remoteFp;
+          this.saveToDisk();
         }
 
         const res = await fetch(
@@ -811,6 +848,26 @@ export class RemoteNodeManager {
           ...alert,
           profileId: buildRemoteServerId(rt.config.id, alert.profileId),
           profileName: `[${rt.config.name}] ${alert.profileName}`,
+        });
+      }
+      return;
+    }
+
+    if (eventName === 'crash') {
+      const evt = payload as unknown as {
+        profileId?: string;
+        exitCode?: number | null;
+        signal?: NodeJS.Signals | null;
+        crashLogPath?: string;
+        occurredAt?: string;
+      };
+      if (evt.profileId) {
+        this.callbacks.onRemoteCrash?.({
+          profileId: buildRemoteServerId(rt.config.id, evt.profileId),
+          exitCode: evt.exitCode ?? null,
+          signal: evt.signal ?? null,
+          crashLogPath: evt.crashLogPath,
+          occurredAt: evt.occurredAt || new Date().toISOString(),
         });
       }
     }

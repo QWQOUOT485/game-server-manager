@@ -85,12 +85,31 @@ export class ProcessRunner {
       }
     }
 
-    const child = spawn(spec.command, spec.args, {
-      cwd: spec.cwd || undefined,
-      env: buildSafeChildEnv(spec.env),
-      windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    const isWinBatch = process.platform === 'win32' && /\.(bat|cmd)$/i.test(spec.command);
+    let child;
+    if (isWinBatch) {
+      for (const token of [spec.command, ...spec.args]) {
+        if (/[\r\n\0"]/.test(token)) {
+          throw new Error('批次檔啟動路徑或參數包含無效字元');
+        }
+      }
+      const quoteArg = (v: string) => (/[\s&|<>^()!%]/.test(v) || v === '' ? `"${v}"` : v);
+      const batchCmdLine = `"${[`"${spec.command}"`, ...spec.args.map(quoteArg)].join(' ')}"`;
+      child = spawn('cmd.exe', ['/d', '/s', '/c', batchCmdLine], {
+        cwd: spec.cwd || undefined,
+        env: buildSafeChildEnv(spec.env),
+        windowsHide: true,
+        windowsVerbatimArguments: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } else {
+      child = spawn(spec.command, spec.args, {
+        cwd: spec.cwd || undefined,
+        env: buildSafeChildEnv(spec.env),
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    }
 
     this.child = child;
     this.startedAt = Date.now();
@@ -140,11 +159,13 @@ export class ProcessRunner {
     child.on('error', (err) => {
       if (settled) return;
       settled = true;
-      this.child = null;
-      this.startedAt = null;
-      this.lastExit = { code: null, signal: null };
-      this.flushExitWaiters(null, null);
-      callbacks.onSpawnError(err);
+      if (this.child === child) {
+        this.child = null;
+        this.startedAt = null;
+        this.lastExit = { code: null, signal: null };
+        this.flushExitWaiters(null, null);
+        callbacks.onSpawnError(err);
+      }
     });
 
     // Listen on 'close' so stdout/stderr pipes finish draining final crash stack traces
@@ -157,11 +178,13 @@ export class ProcessRunner {
       if (stderrRemainder.trim()) emitFinalLine(stderrRemainder, true);
       stdoutRemainder = '';
       stderrRemainder = '';
-      this.child = null;
-      this.startedAt = null;
-      this.lastExit = { code, signal };
-      this.flushExitWaiters(code, signal);
-      callbacks.onExit(code, signal);
+      if (this.child === child) {
+        this.child = null;
+        this.startedAt = null;
+        this.lastExit = { code, signal };
+        this.flushExitWaiters(code, signal);
+        callbacks.onExit(code, signal);
+      }
     });
 
     return child.pid ?? 0;
@@ -180,7 +203,7 @@ export class ProcessRunner {
   }
 
   waitForExit(timeoutMs: number): Promise<{ exited: boolean; code: number | null; signal: NodeJS.Signals | null }> {
-    if (!this.isRunning) {
+    if (!this.isRunning && this.child === null) {
       return Promise.resolve({ exited: true, code: this.lastExit.code, signal: this.lastExit.signal });
     }
     return new Promise((resolve) => {

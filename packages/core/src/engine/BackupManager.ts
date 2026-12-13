@@ -131,8 +131,8 @@ export class BackupManager {
     try {
       fs.mkdirSync(absOutputDir, { recursive: true });
       if (options.beforeArchive) {
-        await options.beforeArchive();
         hookedBefore = true;
+        await options.beforeArchive();
       }
 
       await zipSources(resolvedSources, filePath);

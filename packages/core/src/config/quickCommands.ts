@@ -109,7 +109,8 @@ export function extractCommandPlaceholders(template: string): string[] {
   const ordered: string[] = [];
   for (const match of String(template || '').matchAll(PLACEHOLDER_REGEX)) {
     const name = match[1]?.trim();
-    if (name && !seen.has(name)) {
+    if (!name || name.includes(':')) continue;
+    if (!seen.has(name)) {
       seen.add(name);
       ordered.push(name);
     }

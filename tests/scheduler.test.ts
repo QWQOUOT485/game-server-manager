@@ -28,10 +28,13 @@ describe('Cron expression matching', () => {
     expect(validateCronExpression('* * *')).toBe(false);
 
     const mondayMorning = new Date(2026, 11, 14, 4, 0, 0); // 2026-12-14 04:00 (Monday)
+    const sundayMorning = new Date(2026, 11, 13, 4, 0, 0); // 2026-12-13 04:00 (Sunday)
     expect(matchesCron('0 4 * * *', mondayMorning)).toBe(true);
     expect(matchesCron('0 4 * * 1', mondayMorning)).toBe(true);
     expect(matchesCron('0 4 * * 2', mondayMorning)).toBe(false);
     expect(matchesCron('*/30 4 * * *', mondayMorning)).toBe(true);
+    expect(matchesCron('0 4 * * */2', sundayMorning)).toBe(true);
+    expect(matchesCron('0 4 * * */2', mondayMorning)).toBe(false);
   });
 });
 

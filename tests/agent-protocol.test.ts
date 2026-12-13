@@ -409,6 +409,42 @@ describe('agent-protocol (AgentServer + RemoteNodeManager)', () => {
       });
       expect(upRes.status).toBe(403);
 
+      // Existing profile securityLock blocks changing launch.args, steamUpdate paths, or backup paths (403)
+      const argsUpTs = String(Date.now());
+      const argsUpNonce = 'nonce-lock-args';
+      const argsUpRes = await fetch(`http://127.0.0.1:${port}/api/v1/profiles`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer HMAC-AAAA-BBBB-CCCC',
+          'X-GSM-Auth-Ts': argsUpTs,
+          'X-GSM-Auth-Nonce': argsUpNonce,
+          'X-GSM-Auth-Sig': signAgentRequest('HMAC-AAAA-BBBB-CCCC', 'POST', '/api/v1/profiles', argsUpTs, argsUpNonce),
+        },
+        body: JSON.stringify({
+          id: 'ok-srv',
+          name: 'Safe Rename',
+          adapter: 'minecraft',
+          launch: { workingDir: agentRoot, executable: process.execPath, args: ['-e', 'bad()'] },
+        }),
+      });
+      expect(argsUpRes.status).toBe(403);
+
+      // Malformed %ZZ in backup delete returns 400 instead of crashing
+      const badDelTs = String(Date.now());
+      const badDelNonce = 'nonce-bad-del';
+      const badDelPath = '/api/v1/servers/ok-srv/backups/%ZZ';
+      const badDelRes = await fetch(`http://127.0.0.1:${port}${badDelPath}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: 'Bearer HMAC-AAAA-BBBB-CCCC',
+          'X-GSM-Auth-Ts': badDelTs,
+          'X-GSM-Auth-Nonce': badDelNonce,
+          'X-GSM-Auth-Sig': signAgentRequest('HMAC-AAAA-BBBB-CCCC', 'DELETE', badDelPath, badDelTs, badDelNonce),
+        },
+      });
+      expect(badDelRes.status).toBe(400);
+
       // TOFU fingerprint mismatch puts RemoteNodeManager into auth_failed
       const nodesPath = path.join(masterRoot, 'nodes.json');
       fs.writeFileSync(

@@ -8,7 +8,7 @@ import {
   type ServerProfile,
   type ShutdownRequest,
 } from '@gsm/core';
-import { probeTcpPort, probeUdpPortLocal } from '../common/networkProbe.js';
+import { isLocalHost, probeTcpPort, probeUdpPortLocal } from '../common/networkProbe.js';
 
 interface GenericAdapterOptions {
   stopCommand?: string;
@@ -44,6 +44,9 @@ export class GenericAdapter implements GameAdapter {
 
   async probeStatus(profile: ServerProfile): Promise<ProbeResult> {
     if (profile.network.protocol === 'udp') {
+      if (!isLocalHost(profile.network.host)) {
+        return { reachable: false, error: 'remote_udp_probe_unsupported' };
+      }
       return probeUdpPortLocal(profile.network.port);
     }
     return probeTcpPort(profile.network.host || '127.0.0.1', profile.network.port);
@@ -60,7 +63,11 @@ export class GenericAdapter implements GameAdapter {
   async broadcast(profile: ServerProfile, channel: CommandChannel, message: string): Promise<void> {
     const opts = profile.adapterOptions as GenericAdapterOptions;
     const prefix = opts.broadcastCommandPrefix ?? 'say ';
-    channel.writeStdin(`${prefix}${message.replace(/[\r\n]+/g, ' ').trim()}`);
+    const cleanMsg = message.replace(/[\r\n]+/g, ' ').trim();
+    if (!cleanMsg) return;
+    if (!channel.writeStdin(`${prefix}${cleanMsg}`)) {
+      throw new Error('伺服器未由本程式託管，無法送出廣播訊息');
+    }
   }
 
   async saveWorld(profile: ServerProfile, channel: CommandChannel): Promise<void> {

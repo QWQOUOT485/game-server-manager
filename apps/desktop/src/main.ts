@@ -204,9 +204,25 @@ const remoteNodes = new RemoteNodeManager(path.join(rootDir, 'data', 'nodes.json
     sendToRenderer('gsm:serverAlert', alert);
     discordBot?.handleRemoteAlert(alert);
     if (Notification.isSupported()) {
+      const isEn = getActiveLocale() === 'en';
       new Notification({
-        title: `遠端機台告警：${alert.profileName}`,
+        title: isEn ? `Remote Node Alert: ${alert.profileName}` : `遠端機台告警：${alert.profileName}`,
         body: alert.message,
+      }).show();
+    }
+  },
+  onRemoteCrash: (evt) => {
+    sendToRenderer('gsm:serverCrashed', evt);
+    discordBot?.handleRemoteCrash(evt);
+    if (Notification.isSupported()) {
+      const isEn = getActiveLocale() === 'en';
+      const remoteName =
+        remoteNodes.getRemoteServers().find((r) => r.remoteId === evt.profileId)?.profile.name || evt.profileId;
+      new Notification({
+        title: isEn ? `Remote Server Crashed: ${remoteName}` : `遠端伺服器異常終止：${remoteName}`,
+        body: isEn
+          ? `Exit code: ${evt.exitCode ?? 'unknown'}`
+          : `結束碼：${evt.exitCode ?? '未知'}`,
       }).show();
     }
   },
@@ -418,12 +434,15 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
       Promise.race([p, new Promise<void>((resolve) => setTimeout(resolve, ms))]).catch(() => undefined);
 
     if (hasRunning) {
+      const isEn = getActiveLocale() === 'en';
       sendToRenderer('gsm:updateProgress', {
         stage: 'installing',
         percent: 100,
         transferredBytes: downloaded.sizeBytes,
         totalBytes: downloaded.sizeBytes,
-        message: '正在安全存檔並倒數關閉執行中的伺服器...',
+        message: isEn
+          ? 'Saving worlds and safely stopping running servers...'
+          : '正在安全存檔並倒數關閉執行中的伺服器...',
       });
       await withTimeout(manager.shutdownAllManaged(5), 45_000);
       writeNodeLog('Managed server shutdown phase completed');
@@ -434,7 +453,7 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
       percent: 100,
       transferredBytes: downloaded.sizeBytes,
       totalBytes: downloaded.sizeBytes,
-      message: '正在啟動背景更新程序...',
+      message: getActiveLocale() === 'en' ? 'Launching background updater...' : '正在啟動背景更新程序...',
     });
 
     const { launcher } = await updater.spawnAndVerifyWindowsUpdateHelper({
@@ -483,7 +502,10 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
       percent: 100,
       transferredBytes: downloaded.sizeBytes,
       totalBytes: downloaded.sizeBytes,
-      message: `更新啟動失敗：${errMsg}`,
+      message:
+        getActiveLocale() === 'en'
+          ? `Failed to launch updater: ${errMsg}`
+          : `更新啟動失敗：${errMsg}`,
     });
   }
 }
@@ -539,6 +561,10 @@ async function syncIntegrations(): Promise<void> {
           onProfilesChanged: () => {
             scheduler.reloadProfiles();
             trayController.refresh();
+            sendToRenderer('gsm:profilesUpdated', {
+              profiles: manager.getProfiles(),
+              snapshots: manager.getSnapshots(false),
+            });
           },
         });
         try {
@@ -570,6 +596,13 @@ async function syncIntegrations(): Promise<void> {
                 .filter((r) => !publicOnly || r.profile.publicVisible !== false)
                 .map((r) => r.snapshot),
             getSnapshot: (id) => remoteNodes.getRemoteServers().find((r) => r.remoteId === id)?.snapshot,
+            getPlayerStats: async (id, limit) => {
+              const parsed = parseRemoteServerId(id);
+              if (!parsed) return [];
+              const data = await remoteNodes.getTelemetry(parsed.nodeId, parsed.profileId, 24);
+              const stats = Array.isArray(data?.playerStats) ? data.playerStats : [];
+              return stats.slice(0, limit || 20);
+            },
             startServer: async (id) => {
               const parsed = parseRemoteServerId(id);
               if (!parsed) throw new Error(`無效的遠端伺服器 ID: ${id}`);
@@ -630,7 +663,8 @@ void app.whenReady().then(async () => {
   lanDiscovery.start();
 
   manager.events.on('server:snapshotUpdated', (snap) => sendToRenderer('gsm:snapshotUpdated', snap));
-  manager.events.on('server:stateChanged', () => {
+  manager.events.on('server:stateChanged', (evt) => {
+    sendToRenderer('gsm:stateChanged', evt);
     trayController.refresh();
   });
   manager.events.on('server:consoleLog', (evt) => sendToRenderer('gsm:consoleLog', evt));
@@ -642,8 +676,9 @@ void app.whenReady().then(async () => {
   manager.events.on('server:alert', (alert) => {
     sendToRenderer('gsm:serverAlert', alert);
     if (Notification.isSupported()) {
+      const isEn = getActiveLocale() === 'en';
       new Notification({
-        title: `伺服器告警：${alert.profileName}`,
+        title: isEn ? `Server Alert: ${alert.profileName}` : `伺服器告警：${alert.profileName}`,
         body: alert.message,
       }).show();
     }

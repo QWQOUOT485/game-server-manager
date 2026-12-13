@@ -103,4 +103,5 @@ contextBridge.exposeInMainWorld('gsm', {
   onUpdateProgress: (cb) => subscribe('gsm:updateProgress', cb),
   onLanUpdated: (cb) => subscribe('gsm:lanUpdated', cb),
   onNodesUpdated: (cb) => subscribe('gsm:nodesUpdated', cb),
+  onProfilesUpdated: (cb) => subscribe('gsm:profilesUpdated', cb),
 });

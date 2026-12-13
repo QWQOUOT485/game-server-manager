@@ -30,9 +30,10 @@ function parseCronField(token: string, min: number, max: number, isDow = false):
     let start: number;
     let end: number;
 
+    const stepMax = isDow ? 6 : max;
     if (rangeStr === '*') {
       start = min;
-      end = max;
+      end = stepMax;
     } else if (rangeStr.includes('-')) {
       const bounds = rangeStr.split('-');
       if (bounds.length !== 2 || !/^\d+$/.test(bounds[0]!) || !/^\d+$/.test(bounds[1]!)) {
@@ -45,7 +46,7 @@ function parseCronField(token: string, min: number, max: number, isDow = false):
       if (!/^\d+$/.test(rangeStr)) return null;
       start = Number(rangeStr);
       if (start < min || start > max) return null;
-      end = slashIdx >= 0 ? max : start;
+      end = slashIdx >= 0 ? stepMax : start;
     }
 
     for (let v = start; v <= end; v += step) {
@@ -187,13 +188,20 @@ export class Scheduler {
         }
       }
 
-      // 2. 定時自動備份 (Cron) — 非同步執行避免阻塞其他伺服器的排程檢查
+      const restartCron = sched?.restartCron?.trim();
+      const willRestartThisMinute =
+        state === 'online' && Boolean(restartCron) && matchesCron(restartCron!, current);
+
+      // 2. 定時自動備份 (Cron) — 若同一分鐘同時觸發重啟且已啟用「關服前自動備份」，避免重複衝突；否則鏈接在備份完成後重啟
       const backupCron = profile.backup?.cronSchedule?.trim();
-      if (profile.backup?.enabled && backupCron && matchesCron(backupCron, current)) {
+      let scheduledBackupPromise: Promise<void> | null = null;
+      const skipBackupForPreStop =
+        willRestartThisMinute && profile.backup?.enabled && profile.backup?.backupBeforeShutdown;
+      if (!skipBackupForPreStop && profile.backup?.enabled && backupCron && matchesCron(backupCron, current)) {
         const onlyWhenOnline = sched?.backupOnlyWhenOnline !== false;
         if (!onlyWhenOnline || state === 'online') {
           if (!this.manager.backups.isBackingUp(profile.id)) {
-            void this.manager
+            scheduledBackupPromise = this.manager
               .createBackup(profile.id, 'scheduled')
               .then(() => {
                 this.manager.events.emit('scheduler:taskExecuted', {
@@ -229,24 +237,24 @@ export class Scheduler {
       }
 
       // 4. 定時自動重啟 (Cron)
-      const restartCron = sched?.restartCron?.trim();
-      if (state === 'online' && restartCron && matchesCron(restartCron, current)) {
+      if (willRestartThisMinute) {
         try {
           const countdownSec = sched?.restartCountdownSec ?? 60;
           const message = sched?.restartMessage || '排程自動重啟，請盡快下線保存進度';
-          // 非同步執行重啟倒數，避免阻塞其他伺服器排程；成功後才發送 taskExecuted
-          void this.manager
-            .restartServer(profile.id, { countdownSec, message })
-            .then(() => {
-              this.manager.events.emit('scheduler:taskExecuted', {
-                profileId: profile.id,
-                task: 'restart',
-                occurredAt: current.toISOString(),
-              });
-            })
-            .catch((err) => {
-              this.emitFailure(profile.id, 'restart', err, current);
+          const runRestart = async () => {
+            if (scheduledBackupPromise) {
+              await scheduledBackupPromise;
+            }
+            await this.manager.restartServer(profile.id, { countdownSec, message });
+            this.manager.events.emit('scheduler:taskExecuted', {
+              profileId: profile.id,
+              task: 'restart',
+              occurredAt: current.toISOString(),
             });
+          };
+          void runRestart().catch((err) => {
+            this.emitFailure(profile.id, 'restart', err, current);
+          });
         } catch (err) {
           this.emitFailure(profile.id, 'restart', err, current);
         }

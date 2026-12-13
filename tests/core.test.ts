@@ -6,7 +6,9 @@ import {
   BackupManager,
   buildSafeChildEnv,
   ensureNodeIdentity,
+  extractCommandPlaceholders,
   generatePairingKey,
+  isPathInside,
   loadEnvFile,
   loadGlobalConfig,
   loadProfiles,
@@ -429,6 +431,69 @@ describe('ServerManager 4-state lifecycle', () => {
     expect(removed).toBe(true);
     expect(fs.existsSync(safeSrvDir)).toBe(false);
     expect(fs.existsSync(path.join(cfg.profilesDir, 'safe-srv.json'))).toBe(false);
+  });
+
+  it('handles EventBus.once unsubscription, env lossless round-trips, backup afterArchive cleanup, and path guards', async () => {
+    const dir = makeTempDir('gsm-fixes-');
+    const bus = new TypedEventBus();
+    let onceCount = 0;
+    bus.once('server:log', () => {
+      onceCount += 1;
+    });
+    const logPayload = { profileId: 'p1', stream: 'stdout' as const, line: 'x', timestamp: '2026-01-01T00:00:00Z' };
+    bus.emit('server:log', logPayload);
+    bus.emit('server:log', logPayload);
+    expect(onceCount).toBe(1);
+
+    expect(extractCommandPlaceholders('tellraw @a {"text":"{msg}"}')).toEqual(['msg']);
+    expect(isPathInside('', dir)).toBe(false);
+
+    // Lossless .env round-trip with backslashes, spaces, and quotes
+    updateEnvValues(dir, {
+      TEST_PATH: 'D:\\Game Server\\"Cobblemon" #1',
+      AGENT_PAIRING_KEY: 'enc:dpapi:BROKEN_CIPHERTEXT',
+    });
+    setGlobalSecretCipher({
+      encrypt: (v) => v,
+      decrypt: () => {
+        throw new Error('DPAPI failure');
+      },
+    });
+    try {
+      const env = loadEnvFile(dir);
+      expect(env.TEST_PATH).toBe('D:\\Game Server\\"Cobblemon" #1');
+      expect(env.AGENT_PAIRING_KEY).toBe('');
+      expect(process.env.AGENT_PAIRING_KEY).toBe('');
+    } finally {
+      setGlobalSecretCipher(null);
+    }
+
+    // BackupManager invokes afterArchive even when beforeArchive rejects
+    const srvDir = path.join(dir, 'srv');
+    const worldDir = path.join(srvDir, 'world');
+    const outDir = path.join(dir, 'backups');
+    fs.mkdirSync(worldDir, { recursive: true });
+    fs.writeFileSync(path.join(worldDir, 'level.dat'), 'dat');
+    const prof = validateProfile({
+      id: 'bak-hook',
+      name: 'Backup Hook',
+      adapter: 'generic',
+      launch: { workingDir: srvDir, executable: process.execPath, args: [] },
+      backup: { enabled: true, sourceDirs: ['world'], outputDir: outDir, maxKeep: 3 },
+    });
+    const bm = new BackupManager();
+    let afterCalled = false;
+    await expect(
+      bm.createBackup(prof, {
+        beforeArchive: async () => {
+          throw new Error('save-all flush failed');
+        },
+        afterArchive: async () => {
+          afterCalled = true;
+        },
+      })
+    ).rejects.toThrow('save-all flush failed');
+    expect(afterCalled).toBe(true);
   });
 });
 

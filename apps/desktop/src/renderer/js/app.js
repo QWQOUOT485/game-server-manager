@@ -30,16 +30,6 @@
     G.state.activeProfileId = profileId;
     G.state.isNewDraft = false;
 
-    try {
-      const history = await window.gsm.getConsoleHistory(profileId);
-      if (seq !== selectSeq) return;
-      G.state.logs.set(profileId, history || []);
-    } catch (err) {
-      if (seq !== selectSeq) return;
-      G.state.logs.set(profileId, []);
-      G.showToast(G.t('toast.consoleLoadFailed', { err: G.translateError(err) }), 'error');
-    }
-
     const active = G.getActiveProfile();
     G.renderSidebar();
     G.renderHeaderAndMetrics();
@@ -47,7 +37,23 @@
     G.renderQuickCommands();
     G.populateProfileForm(active);
     G.populateScheduleForm(active);
+
+    const historyPromise = window.gsm
+      .getConsoleHistory(profileId)
+      .then((history) => {
+        if (seq !== selectSeq) return;
+        G.state.logs.set(profileId, history || []);
+        G.renderConsole();
+      })
+      .catch((err) => {
+        if (seq !== selectSeq) return;
+        G.state.logs.set(profileId, []);
+        G.renderConsole();
+        G.showToast(G.t('toast.consoleLoadFailed', { err: G.translateError(err) }), 'error');
+      });
+
     await Promise.all([
+      historyPromise,
       G.refreshBackups(),
       G.refreshPlayersTab(),
       G.refreshFilesTab?.(),
@@ -73,6 +79,7 @@
     });
 
     document.getElementById('btn-new-profile').addEventListener('click', () => {
+      selectSeq += 1;
       G.state.isNewDraft = true;
       G.renderSidebar();
       G.renderHeaderAndMetrics();
@@ -286,6 +293,12 @@
           G.populateScheduleForm(null);
           G.renderConsole();
           G.renderQuickCommands();
+          void Promise.all([
+            G.refreshBackups?.(),
+            G.refreshPlayersTab?.(),
+            G.refreshFilesTab?.(),
+            G.refreshTelemetryTab?.(),
+          ]);
         }
         G.renderPairedNodes?.();
         void G.refreshLanTab?.();
@@ -299,16 +312,65 @@
       }
     });
 
+    window.gsm.onProfilesUpdated?.((payload) => {
+      G.state.profiles = payload?.profiles || [];
+      for (const snap of payload?.snapshots || []) {
+        if (snap?.profileId) G.state.snapshots.set(snap.profileId, snap);
+      }
+      const validLocalIds = new Set(G.state.profiles.map((p) => p.id));
+      for (const key of Array.from(G.state.snapshots.keys())) {
+        if (!G.isRemoteServerId(key) && !validLocalIds.has(key)) {
+          G.state.snapshots.delete(key);
+        }
+      }
+      if (
+        G.state.activeProfileId &&
+        !G.isRemoteServerId(G.state.activeProfileId) &&
+        !validLocalIds.has(G.state.activeProfileId)
+      ) {
+        const nextId = G.state.profiles[0]?.id || G.state.remoteServers[0]?.remoteId || null;
+        if (nextId) {
+          void selectProfile(nextId);
+          return;
+        }
+        G.state.activeProfileId = null;
+        G.renderSidebar();
+        G.renderHeaderAndMetrics();
+        G.populateProfileForm(null);
+        G.populateScheduleForm(null);
+        G.renderConsole();
+        G.renderQuickCommands();
+        void Promise.all([
+          G.refreshBackups?.(),
+          G.refreshPlayersTab?.(),
+          G.refreshFilesTab?.(),
+          G.refreshTelemetryTab?.(),
+        ]);
+        return;
+      }
+      G.renderSidebar();
+      G.renderHeaderAndMetrics();
+      if (!G.state.isNewDraft && G.state.activeProfileId && !G.isRemoteServerId(G.state.activeProfileId)) {
+        const active = G.getActiveProfile();
+        G.populateProfileForm(active);
+        G.populateScheduleForm(active);
+      }
+    });
+
     const initial = await window.gsm.getInitialState();
     G.state.rootDir = initial.rootDir || '';
     G.state.profiles = initial.profiles || [];
     G.state.nodes = initial.nodes || [];
     G.state.remoteServers = initial.remoteServers || [];
     G.state.services = initial.services || G.state.services;
-    if (!localStorage.getItem('gsm_locale') && (initial.locale === 'en' || initial.locale === 'zh-TW')) {
+    const savedLocale = localStorage.getItem('gsm_locale');
+    if (!savedLocale && (initial.locale === 'en' || initial.locale === 'zh-TW')) {
       G.setLocale?.(initial.locale, false);
     } else {
       G.applyI18n?.(document);
+      if (savedLocale && (savedLocale === 'en' || savedLocale === 'zh-TW') && savedLocale !== initial.locale) {
+        void window.gsm.setLocale?.(savedLocale).catch(() => undefined);
+      }
     }
     for (const snap of initial.snapshots || []) {
       G.state.snapshots.set(snap.profileId, snap);

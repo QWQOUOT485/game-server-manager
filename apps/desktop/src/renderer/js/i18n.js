@@ -13,7 +13,7 @@
   const EN_BACKEND_MAP = [
     [/^找不到伺服器設定檔\s*[:(]?\s*([^)]+)?\)?$/, 'Server profile not found ($1)'],
     [/^無效的伺服器設定檔 ID$/, 'Invalid server profile ID'],
-    [/^配對金鑰驗證失敗$/, 'Pairing key authentication failed'],
+    [/^配對金鑰驗證失敗(?:，請重新配對)?$/, 'Pairing key authentication failed. Please re-pair.'],
     [/^配對金鑰簽章驗證失敗$/, 'Pairing HMAC signature verification failed'],
     [/^配對金鑰錯誤次數過多，請稍後再試$/, 'Too many failed attempts. Please try again later.'],
     [/^節點尚未設定配對金鑰，已拒絕未授權連線$/, 'Pairing key is not configured on this node.'],
@@ -27,6 +27,13 @@
     [/^尚未設定 Discord Bot Token$/, 'Discord Bot Token is not configured'],
     [/^尚未填寫狀態同步頻道 ID \(statusChannelId\)$/, 'Status channel ID (statusChannelId) is empty'],
     [/^Discord 機器人尚未連線就緒.*$/, 'Discord bot is not ready yet.'],
+    [/^Discord 機器人未啟動.*$/, 'Discord bot is not running. Enable it in Global Settings first.'],
+    [/^僅支援 PNG、JPG、WEBP 或 GIF 圖片$/, 'Only PNG, JPG, WEBP, or GIF images are supported.'],
+    [/^圖片大小超過 Discord 限制（上限 8 MB）$/, 'Image exceeds Discord size limit (max 8 MB).'],
+    [/^請輸入有效的玩家名稱.*$/, 'Please enter a valid player name (no spaces).'],
+    [/^拒絕存取：日誌檔案不在允許的伺服器目錄中$/, 'Access denied: log file is outside allowed directories.'],
+    [/^找不到日誌檔案[:：]\s*(.*)$/, 'Log file not found: $1'],
+    [/^偵測到伺服器「(.+)」正在外部運行中.*$/, 'Server "$1" is running externally. Stop it first before SteamCMD update.'],
   ];
 
   function t(key, params) {
@@ -107,6 +114,9 @@
     G.renderHeaderAndMetrics?.();
     G.renderQuickCommands?.();
     G.refreshDirtyHint?.();
+    G.refreshUpdaterI18n?.();
+    G.refreshDiscordAppearanceI18n?.();
+    G.refreshScheduleLabels?.();
     if (document.getElementById('tab-players')?.classList.contains('active')) {
       void G.refreshPlayersTab?.();
     } else if (document.getElementById('tab-backups')?.classList.contains('active')) {

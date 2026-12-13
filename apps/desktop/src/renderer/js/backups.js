@@ -1,20 +1,31 @@
 (() => {
   const G = window.GSM_APP;
 
+  let backupsLoadSeq = 0;
+
   async function refreshBackups() {
+    const seq = ++backupsLoadSeq;
     const profile = G.getActiveProfile();
     const summaryEl = document.getElementById('backup-summary');
     const tbody = document.getElementById('backup-tbody');
     const openDirBtn = document.getElementById('btn-backup-open-dir');
+    const createNowBtn = document.getElementById('btn-backup-now');
 
     if (!profile) {
       summaryEl.textContent = G.t('common.selectServer');
       tbody.innerHTML = `<tr><td colspan="5" class="empty-cell">${G.escapeHtml(G.t('common.none'))}</td></tr>`;
       if (openDirBtn) openDirBtn.disabled = true;
+      if (createNowBtn) createNowBtn.disabled = true;
       return;
     }
 
-    const isRemote = G.isRemoteServerId(profile.id);
+    const activeId = profile.id;
+    const snap = G.getActiveSnapshot();
+    if (createNowBtn) {
+      createNowBtn.disabled = !profile.backup?.enabled || Boolean(snap?.backingUp);
+    }
+
+    const isRemote = G.isRemoteServerId(activeId);
     if (openDirBtn) {
       openDirBtn.disabled = isRemote;
       openDirBtn.title = G.t(isRemote ? 'backups.remoteTip' : 'backups.openDirLocalTitle');
@@ -22,7 +33,7 @@
 
     const outputLabel =
       profile.backup?.outputDir ||
-      G.t('backups.autoDir', { id: isRemote ? profile.id.split('::')[2] || 'server' : profile.id });
+      G.t('backups.autoDir', { id: isRemote ? activeId.split('::')[2] || 'server' : activeId });
     summaryEl.textContent = profile.backup?.enabled
       ? G.t('backups.summaryEnabled', {
           tag: isRemote ? G.t('backups.remoteTag') : '',
@@ -33,7 +44,8 @@
       : G.t('backups.summaryDisabled');
 
     try {
-      const records = await window.gsm.listBackups(profile.id);
+      const records = await window.gsm.listBackups(activeId);
+      if (seq !== backupsLoadSeq || activeId !== G.state.activeProfileId) return;
       if (!records || records.length === 0) {
         tbody.innerHTML = `<tr><td colspan="5" class="empty-cell">${G.escapeHtml(G.t('backups.empty'))}</td></tr>`;
         return;
@@ -56,7 +68,7 @@
         tr.querySelector('button').onclick = async () => {
           if (!confirm(G.t('backups.confirmDelete', { name: r.fileName }))) return;
           try {
-            await window.gsm.deleteBackup(profile.id, r.fileName);
+            await window.gsm.deleteBackup(activeId, r.fileName);
             G.showToast(G.t('backups.deleted', { name: r.fileName }), 'success');
             await refreshBackups();
           } catch (err) {
@@ -66,6 +78,7 @@
         tbody.appendChild(tr);
       }
     } catch (err) {
+      if (seq !== backupsLoadSeq || activeId !== G.state.activeProfileId) return;
       G.showToast(G.t('backups.loadFail', { err: G.translateError(err) }), 'error');
     }
   }
@@ -86,7 +99,11 @@
         G.showToast(G.t('backups.noOutputDir'), 'error');
         return;
       }
-      await window.gsm.openFolder({ kind: 'backups', profileId: p.id });
+      try {
+        await window.gsm.openFolder({ kind: 'backups', profileId: p.id });
+      } catch (err) {
+        G.showToast(G.translateError(err), 'error');
+      }
     });
   }
 

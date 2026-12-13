@@ -61,20 +61,34 @@ export class TelemetryStore {
     try {
       const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf-8')) as Partial<PersistedTelemetryData>;
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const sanitizedMetrics: Record<string, MetricsPoint[]> = Object.create(null);
+        if (parsed.metrics && typeof parsed.metrics === 'object' && !Array.isArray(parsed.metrics)) {
+          for (const [pid, pts] of Object.entries(parsed.metrics)) {
+            if (pid === '__proto__' || pid === 'constructor' || pid === 'prototype') continue;
+            if (Array.isArray(pts)) sanitizedMetrics[pid] = pts;
+          }
+        }
+        const sanitizedPlayers: Record<string, Record<string, PlayerPlaytimeRecord>> = Object.create(null);
+        if (parsed.players && typeof parsed.players === 'object' && !Array.isArray(parsed.players)) {
+          for (const [pid, pmap] of Object.entries(parsed.players)) {
+            if (pid === '__proto__' || pid === 'constructor' || pid === 'prototype') continue;
+            if (!pmap || typeof pmap !== 'object' || Array.isArray(pmap)) continue;
+            const cleanMap: Record<string, PlayerPlaytimeRecord> = Object.create(null);
+            for (const [k, rec] of Object.entries(pmap)) {
+              if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+              if (rec && typeof rec === 'object') cleanMap[k] = rec;
+            }
+            sanitizedPlayers[pid] = cleanMap;
+          }
+        }
         this.data = {
           version: 1,
-          metrics:
-            parsed.metrics && typeof parsed.metrics === 'object' && !Array.isArray(parsed.metrics)
-              ? parsed.metrics
-              : {},
-          players:
-            parsed.players && typeof parsed.players === 'object' && !Array.isArray(parsed.players)
-              ? parsed.players
-              : {},
+          metrics: sanitizedMetrics,
+          players: sanitizedPlayers,
         };
       }
     } catch {
-      this.data = { version: 1, metrics: {}, players: {} };
+      this.data = { version: 1, metrics: Object.create(null), players: Object.create(null) };
     }
   }
 
@@ -110,7 +124,10 @@ export class TelemetryStore {
     if (!profileId) return;
 
     const cutoff = nowMs - RETENTION_MS;
-    const list = (this.data.metrics[profileId] ??= []);
+    if (!Object.hasOwn(this.data.metrics, profileId)) {
+      this.data.metrics[profileId] = [];
+    }
+    const list = this.data.metrics[profileId]!;
     const point: MetricsPoint = {
       ts: nowMs,
       state: snap.state,
@@ -152,7 +169,10 @@ export class TelemetryStore {
     }
 
     const isLive = snap.state === 'online' || snap.state === 'closing';
-    const profilePlayers = (this.data.players[profileId] ??= {});
+    if (!Object.hasOwn(this.data.players, profileId)) {
+      this.data.players[profileId] = Object.create(null) as Record<string, PlayerPlaytimeRecord>;
+    }
+    const profilePlayers = this.data.players[profileId]!;
     let activeMap = this.activePlayers.get(profileId);
     if (!activeMap) {
       activeMap = new Map();
@@ -162,6 +182,7 @@ export class TelemetryStore {
     const currentOnlineKeys = new Set<string>();
     const isoNow = new Date(nowMs).toISOString();
     const hour = new Date(nowMs).getHours();
+    let playerChanged = false;
 
     if (isLive) {
       for (const player of snap.players) {
@@ -170,7 +191,7 @@ export class TelemetryStore {
         const key = displayName.toLowerCase();
         currentOnlineKeys.add(key);
 
-        let rec = profilePlayers[key];
+        let rec = Object.hasOwn(profilePlayers, key) ? profilePlayers[key] : undefined;
         if (!rec) {
           rec = {
             name: displayName,
@@ -181,10 +202,15 @@ export class TelemetryStore {
             hourlyActivity: new Array<number>(24).fill(0),
           };
           profilePlayers[key] = rec;
+          playerChanged = true;
         } else {
-          rec.name = displayName;
+          if (rec.name !== displayName) {
+            rec.name = displayName;
+            playerChanged = true;
+          }
           if (!Array.isArray(rec.hourlyActivity) || rec.hourlyActivity.length !== 24) {
             rec.hourlyActivity = new Array<number>(24).fill(0);
+            playerChanged = true;
           }
         }
 
@@ -192,14 +218,25 @@ export class TelemetryStore {
         if (prevSeenMs === undefined) {
           rec.sessions += 1;
           activeMap.set(key, nowMs);
+          playerChanged = true;
         } else {
           const deltaSec = Math.min(MAX_DELTA_SEC, Math.max(0, (nowMs - prevSeenMs) / 1000));
-          rec.totalPlaySeconds += deltaSec;
-          rec.hourlyActivity[hour] = (rec.hourlyActivity[hour] ?? 0) + deltaSec;
+          if (deltaSec > 0) {
+            rec.totalPlaySeconds += deltaSec;
+            rec.hourlyActivity[hour] = (rec.hourlyActivity[hour] ?? 0) + deltaSec;
+            playerChanged = true;
+          }
           activeMap.set(key, nowMs);
         }
-        rec.lastSeen = isoNow;
+        if (rec.lastSeen !== isoNow) {
+          rec.lastSeen = isoNow;
+          playerChanged = true;
+        }
       }
+    }
+
+    if (playerChanged) {
+      this.dirty = true;
     }
 
     for (const prevKey of Array.from(activeMap.keys())) {
@@ -212,13 +249,15 @@ export class TelemetryStore {
   }
 
   getMetricsHistory(profileId: string, rangeHours: 1 | 24 = 1, nowMs = Date.now()): MetricsPoint[] {
-    const list = this.data.metrics[profileId] ?? [];
+    const list = Object.hasOwn(this.data.metrics, profileId) ? this.data.metrics[profileId]! : [];
     const since = nowMs - rangeHours * 60 * 60 * 1000;
     return list.filter((p) => p.ts >= since);
   }
 
   getPlayerStats(profileId: string, limit = 50): PlayerPlaytimeStats[] {
-    const profilePlayers = this.data.players[profileId] ?? {};
+    const profilePlayers = Object.hasOwn(this.data.players, profileId)
+      ? this.data.players[profileId]!
+      : {};
     const onlineKeys = this.liveNames.get(profileId) ?? new Set<string>();
 
     return Object.entries(profilePlayers)

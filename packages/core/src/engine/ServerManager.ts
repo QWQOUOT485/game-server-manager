@@ -369,91 +369,95 @@ export class ServerManager {
 
     rt.isOperationBusy = true;
     try {
-      const adapter = this.getAdapter(rt.profile.adapter);
-      const channel = this.makeCommandChannel(rt);
-
-      // 啟動前先確認是不是已經被外部手動啟動了
-      const preProbe = await adapter.probeStatus(rt.profile, channel);
-      if (preProbe.reachable) {
-        this.updateSnapshot(rt, {
-          managedByApp: false,
-          version: preProbe.version,
-          motd: preProbe.motd,
-          players: preProbe.players ?? [],
-          playerCount: preProbe.playerCount ?? (preProbe.players?.length ?? 0),
-          maxPlayers: preProbe.maxPlayers,
-          latencyMs: preProbe.latencyMs,
-        });
-        this.transitionState(rt, 'online');
-        throw new Error(`偵測到伺服器「${rt.profile.name}」已在 Port ${rt.profile.network.port} 運行中（外部啟動），不重複啟動`);
-      }
-
-      if (!rt.profile.launch.executable || !rt.profile.launch.workingDir) {
-        throw new Error(
-          '此設定檔未設定本機執行檔路徑（純監控模式），請在伺服器主機端或透過「機台看板」配對接收器節點後啟動。'
-        );
-      }
-
-      const spec = adapter.buildLaunchSpec(rt.profile);
-      rt.trackedPlayers.clear();
-      rt.closing = undefined;
-      rt.detectedPort = undefined;
-      rt.lastProbeError = undefined;
-      rt.readyInFlight = false;
-      rt.generation += 1;
-
-      this.pushSystemLog(rt, `正在啟動「${rt.profile.name}」(${spec.command})`);
-
-      const pid = rt.runner.start(spec, {
-        onLine: (evt) => {
-          this.events.emit('server:consoleLog', evt);
-          this.handleConsoleLine(rt, adapter, evt.line);
-        },
-        onSpawnError: (err) => {
-          this.pushSystemLog(rt, `啟動失敗: ${err.message}`, 'error');
-          this.clearTimers(rt);
-          rt.closing = undefined;
-          rt.generation += 1;
-          this.updateSnapshot(rt, {
-            managedByApp: false,
-            pid: undefined,
-            metrics: undefined,
-            closing: undefined,
-            probeError: undefined,
-          });
-          this.transitionState(rt, 'offline');
-        },
-        onExit: (code, signal) => {
-          this.handleProcessExit(rt, code, signal);
-        },
-      });
-
-      this.updateSnapshot(rt, {
-        managedByApp: true,
-        pid,
-        players: [],
-        playerCount: 0,
-        closing: undefined,
-        probeError: undefined,
-      });
-      this.transitionState(rt, 'starting');
-
-      // 啟動逾時防護
-      rt.startupTimer = setTimeout(() => {
-        if (rt.state === 'starting') {
-          this.pushSystemLog(
-            rt,
-            `啟動等待已超過 ${rt.profile.launch.startupTimeoutSec} 秒，將持續透過網路探測確認狀態`,
-            'warn'
-          );
-        }
-      }, rt.profile.launch.startupTimeoutSec * 1000);
-      rt.startupTimer.unref?.();
-
-      return rt.snapshot;
+      return await this.executeStartServer(rt);
     } finally {
       rt.isOperationBusy = false;
     }
+  }
+
+  private async executeStartServer(rt: ManagedServerRuntime): Promise<ServerSnapshot> {
+    const adapter = this.getAdapter(rt.profile.adapter);
+    const channel = this.makeCommandChannel(rt);
+
+    // 啟動前先確認是不是已經被外部手動啟動了
+    const preProbe = await adapter.probeStatus(rt.profile, channel);
+    if (preProbe.reachable) {
+      this.updateSnapshot(rt, {
+        managedByApp: false,
+        version: preProbe.version,
+        motd: preProbe.motd,
+        players: preProbe.players ?? [],
+        playerCount: preProbe.playerCount ?? (preProbe.players?.length ?? 0),
+        maxPlayers: preProbe.maxPlayers,
+        latencyMs: preProbe.latencyMs,
+      });
+      this.transitionState(rt, 'online');
+      throw new Error(`偵測到伺服器「${rt.profile.name}」已在 Port ${rt.profile.network.port} 運行中（外部啟動），不重複啟動`);
+    }
+
+    if (!rt.profile.launch.executable || !rt.profile.launch.workingDir) {
+      throw new Error(
+        '此設定檔未設定本機執行檔路徑（純監控模式），請在伺服器主機端或透過「機台看板」配對接收器節點後啟動。'
+      );
+    }
+
+    const spec = adapter.buildLaunchSpec(rt.profile);
+    rt.trackedPlayers.clear();
+    rt.closing = undefined;
+    rt.detectedPort = undefined;
+    rt.lastProbeError = undefined;
+    rt.readyInFlight = false;
+    rt.generation += 1;
+
+    this.pushSystemLog(rt, `正在啟動「${rt.profile.name}」(${spec.command})`);
+
+    const pid = rt.runner.start(spec, {
+      onLine: (evt) => {
+        this.events.emit('server:consoleLog', evt);
+        this.handleConsoleLine(rt, adapter, evt.line);
+      },
+      onSpawnError: (err) => {
+        this.pushSystemLog(rt, `啟動失敗: ${err.message}`, 'error');
+        this.clearTimers(rt);
+        rt.closing = undefined;
+        rt.generation += 1;
+        this.updateSnapshot(rt, {
+          managedByApp: false,
+          pid: undefined,
+          metrics: undefined,
+          closing: undefined,
+          probeError: undefined,
+        });
+        this.transitionState(rt, 'offline');
+      },
+      onExit: (code, signal) => {
+        this.handleProcessExit(rt, code, signal);
+      },
+    });
+
+    this.updateSnapshot(rt, {
+      managedByApp: true,
+      pid,
+      players: [],
+      playerCount: 0,
+      closing: undefined,
+      probeError: undefined,
+    });
+    this.transitionState(rt, 'starting');
+
+    // 啟動逾時防護
+    rt.startupTimer = setTimeout(() => {
+      if (rt.state === 'starting') {
+        this.pushSystemLog(
+          rt,
+          `啟動等待已超過 ${rt.profile.launch.startupTimeoutSec} 秒，將持續透過網路探測確認狀態`,
+          'warn'
+        );
+      }
+    }, rt.profile.launch.startupTimeoutSec * 1000);
+    rt.startupTimer.unref?.();
+
+    return rt.snapshot;
   }
 
   async stopServer(profileId: string, options: StopOptions = {}): Promise<ServerSnapshot> {
@@ -461,6 +465,19 @@ export class ServerManager {
     if (rt.isOperationBusy) {
       throw new Error(`伺服器「${rt.profile.name}」正在執行其他關服/重啟作業中`);
     }
+    if (rt.state === 'offline' && !rt.runner.isRunning) {
+      return rt.snapshot;
+    }
+
+    rt.isOperationBusy = true;
+    try {
+      return await this.executeStopServer(rt, options);
+    } finally {
+      rt.isOperationBusy = false;
+    }
+  }
+
+  private async executeStopServer(rt: ManagedServerRuntime, options: StopOptions = {}): Promise<ServerSnapshot> {
     if (rt.state === 'offline' && !rt.runner.isRunning) {
       return rt.snapshot;
     }
@@ -478,61 +495,73 @@ export class ServerManager {
     const message = (options.message ?? defaultMessage).trim() || defaultMessage;
     const isRestart = options.isRestart === true;
 
-    rt.isOperationBusy = true;
-    try {
-      this.clearTimers(rt);
-      rt.generation += 1;
-      const until = new Date(Date.now() + countdownSec * 1000).toISOString();
-      rt.closing = { until, message, isRestart };
-      this.updateSnapshot(rt, { closing: rt.closing });
-      this.transitionState(rt, 'closing');
+    this.clearTimers(rt);
+    rt.generation += 1;
+    const prevState = rt.state;
+    const until = new Date(Date.now() + countdownSec * 1000).toISOString();
+    rt.closing = { until, message, isRestart };
+    this.updateSnapshot(rt, { closing: rt.closing });
+    this.transitionState(rt, 'closing');
 
-      this.pushSystemLog(
-        rt,
-        `${isRestart ? '重啟' : '關閉'}流程已啟動（倒數 ${countdownSec} 秒）：${message}`
-      );
+    this.pushSystemLog(
+      rt,
+      `${isRestart ? '重啟' : '關閉'}流程已啟動（倒數 ${countdownSec} 秒）：${message}`
+    );
 
-      if (!options.skipPreShutdownBackup && rt.profile.backup.enabled && rt.profile.backup.backupBeforeShutdown) {
-        this.pushSystemLog(rt, '正在執行關服前自動備份...');
-        try {
-          await this.createBackup(profileId, 'pre-shutdown');
-        } catch (backupErr) {
-          this.pushSystemLog(
-            rt,
-            `關服前自動備份失敗，仍繼續安全關服: ${backupErr instanceof Error ? backupErr.message : String(backupErr)}`,
-            'warn'
-          );
-        }
+    if (!options.skipPreShutdownBackup && rt.profile.backup.enabled && rt.profile.backup.backupBeforeShutdown) {
+      this.pushSystemLog(rt, '正在執行關服前自動備份...');
+      try {
+        await this.createBackup(rt.profile.id, 'pre-shutdown');
+      } catch (backupErr) {
+        this.pushSystemLog(
+          rt,
+          `關服前自動備份失敗，仍繼續安全關服: ${backupErr instanceof Error ? backupErr.message : String(backupErr)}`,
+          'warn'
+        );
       }
+      // 備份結束後重算倒數結束時間，避免備份耗時吃掉關服倒數
+      const refreshedUntil = new Date(Date.now() + countdownSec * 1000).toISOString();
+      rt.closing = { until: refreshedUntil, message, isRestart };
+      this.updateSnapshot(rt, { closing: rt.closing });
+    }
 
+    try {
       await adapter.gracefulShutdown(rt.profile, channel, {
         countdownSec,
         message,
         isRestart,
       });
-
+    } catch (err) {
       if (rt.runner.isRunning) {
-        const waitMs = rt.profile.launch.shutdownTimeoutSec * 1000;
-        const result = await rt.runner.waitForExit(waitMs);
-        if (!result.exited) {
-          this.pushSystemLog(
-            rt,
-            `警告：等待程序自然結束超過 ${rt.profile.launch.shutdownTimeoutSec} 秒，請從控制台確認狀態（不會自動強制殺程序以防損檔）`,
-            'warn'
-          );
-        }
-      } else {
-        // 外部啟動的伺服器：設定倒數自動清除保護
-        rt.closingTimer = setTimeout(() => {
-          void this.pollSingleServer(rt);
-        }, (countdownSec + 15) * 1000);
-        rt.closingTimer.unref?.();
+        rt.closing = undefined;
+        this.updateSnapshot(rt, { closing: undefined });
+        this.transitionState(rt, prevState === 'starting' ? 'starting' : 'online');
       }
-
-      return rt.snapshot;
-    } finally {
-      rt.isOperationBusy = false;
+      throw err;
     }
+
+    if (rt.runner.isRunning) {
+      const waitMs = rt.profile.launch.shutdownTimeoutSec * 1000;
+      const result = await rt.runner.waitForExit(waitMs);
+      if (!result.exited && rt.runner.isRunning) {
+        this.pushSystemLog(
+          rt,
+          `警告：等待程序自然結束超過 ${rt.profile.launch.shutdownTimeoutSec} 秒，已恢復為運行狀態（不會自動強制殺程序以防損檔）`,
+          'warn'
+        );
+        rt.closing = undefined;
+        this.updateSnapshot(rt, { closing: undefined });
+        this.transitionState(rt, prevState === 'starting' ? 'starting' : 'online');
+      }
+    } else {
+      // 外部啟動的伺服器：設定倒數自動清除保護
+      rt.closingTimer = setTimeout(() => {
+        void this.pollSingleServer(rt);
+      }, (countdownSec + 15) * 1000);
+      rt.closingTimer.unref?.();
+    }
+
+    return rt.snapshot;
   }
 
   async restartServer(profileId: string, options: Omit<StopOptions, 'isRestart'> = {}): Promise<ServerSnapshot> {
@@ -543,18 +572,24 @@ export class ServerManager {
     if (!rt.runner.isRunning && rt.state !== 'offline') {
       throw new Error('外部啟動的伺服器不支援自動重啟，請先執行安全關服後再手動啟動');
     }
-    if (rt.state !== 'offline' || rt.runner.isRunning) {
-      await this.stopServer(profileId, { ...options, isRestart: true });
-    }
 
-    // 確認真的已經完全關閉才重啟
-    if (rt.runner.isRunning) {
-      throw new Error('舊程序尚未完全結束，已中止自動重啟以確保安全');
-    }
+    rt.isOperationBusy = true;
+    try {
+      if (rt.state !== 'offline' || rt.runner.isRunning) {
+        await this.executeStopServer(rt, { ...options, isRestart: true });
+      }
 
-    // 等待一下讓 Port 釋放
-    await sleep(2000);
-    return this.startServer(profileId);
+      // 確認真的已經完全關閉才重啟
+      if (rt.runner.isRunning) {
+        throw new Error('舊程序尚未完全結束，已中止自動重啟以確保安全');
+      }
+
+      // 等待一下讓 Port 釋放
+      await sleep(2000);
+      return await this.executeStartServer(rt);
+    } finally {
+      rt.isOperationBusy = false;
+    }
   }
 
   async saveWorld(profileId: string): Promise<void> {
@@ -658,6 +693,10 @@ export class ServerManager {
       throw new Error(`伺服器「${rt.profile.name}」正在執行其他作業中，無法同時執行 SteamCMD 更新`);
     }
 
+    if (!rt.runner.isRunning && rt.state !== 'offline') {
+      throw new Error(`偵測到伺服器「${rt.profile.name}」正在外部運行中，請先關閉伺服器再執行 SteamCMD 更新`);
+    }
+
     if (rt.runner.isRunning) {
       this.pushSystemLog(rt, 'SteamCMD 更新前，正在安全倒數關閉伺服器...');
       await this.stopServer(profileId, {
@@ -708,13 +747,17 @@ export class ServerManager {
   async shutdownAllManaged(countdownSec = 10): Promise<void> {
     const running = Array.from(this.servers.values()).filter((rt) => rt.runner.isRunning);
     await Promise.allSettled(
-      running.map((rt) =>
-        this.stopServer(rt.profile.id, {
+      running.map(async (rt) => {
+        if (rt.isOperationBusy || rt.state === 'closing') {
+          await rt.runner.waitForExit(Math.max(15, rt.profile.launch.shutdownTimeoutSec || 120) * 1000);
+          return rt.snapshot;
+        }
+        return this.stopServer(rt.profile.id, {
           countdownSec,
           message: '管理程式即將關閉，伺服器正在安全存檔與關機',
           isRestart: false,
-        })
-      )
+        });
+      })
     );
   }
 
@@ -761,9 +804,17 @@ export class ServerManager {
     const livePid = rt.runner.isRunning ? pid : undefined;
     const liveMetrics = rt.runner.isRunning ? metrics : undefined;
 
-    // 合併玩家列表：若探測有回傳玩家名單優先採用，否則保留主控台即時追蹤的名單
+    // 合併玩家列表：若探測回傳 0 人則清除追蹤名單，有回傳名單則優先採用，否則保留主控台即時追蹤名單
+    if (probe.reachable && probe.playerCount === 0) {
+      rt.trackedPlayers.clear();
+    }
     const trackedList = Array.from(rt.trackedPlayers.values());
-    const players = probe.players && probe.players.length > 0 ? probe.players : trackedList;
+    const players =
+      probe.reachable && probe.playerCount === 0
+        ? []
+        : probe.players && probe.players.length > 0
+          ? probe.players
+          : trackedList;
     const playerCount = probe.playerCount ?? players.length;
 
     // 計算目標狀態
@@ -774,7 +825,7 @@ export class ServerManager {
       if (!probe.reachable && !rt.runner.isRunning) {
         nextState = 'offline';
         rt.closing = undefined;
-      } else if (!rt.runner.isRunning && closingExpired && probe.reachable) {
+      } else if (!rt.runner.isRunning && !rt.isOperationBusy && closingExpired && probe.reachable) {
         // 外部伺服器關服倒數逾時但仍在線，回復為 online 避免永遠卡在 closing
         nextState = 'online';
         rt.closing = undefined;
@@ -943,6 +994,7 @@ export class ServerManager {
 
   private async handleServerReady(rt: ManagedServerRuntime): Promise<void> {
     if (rt.state !== 'starting' || rt.readyInFlight) return;
+    const readyGen = rt.generation;
     rt.readyInFlight = true;
     try {
       this.clearTimers(rt);
@@ -954,9 +1006,10 @@ export class ServerManager {
         const effectiveProfile = this.getEffectiveProfile(rt);
         try {
           const probe = await adapter.probeStatus(effectiveProfile, channel);
+          if (rt.generation !== readyGen || rt.state !== 'starting') return;
           const pid = rt.runner.pid;
           const metrics = pid ? await probeProcessMetrics(pid, rt.runner.uptimeSec) : undefined;
-          if (rt.state !== 'starting') return;
+          if (rt.generation !== readyGen || rt.state !== 'starting') return;
           const trackedList = Array.from(rt.trackedPlayers.values());
           const players = probe.players && probe.players.length > 0 ? probe.players : trackedList;
           this.updateSnapshot(rt, {
@@ -976,10 +1029,12 @@ export class ServerManager {
         }
       }
 
-      if (rt.state !== 'starting') return;
+      if (rt.generation !== readyGen || rt.state !== 'starting') return;
       this.transitionState(rt, 'online');
     } finally {
-      rt.readyInFlight = false;
+      if (rt.generation === readyGen) {
+        rt.readyInFlight = false;
+      }
     }
   }
 

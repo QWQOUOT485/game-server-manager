@@ -355,6 +355,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     }
     const saved = manager.upsertProfile(profile);
     scheduler.reloadProfiles();
+    deps.getAgentServer()?.notifyProfilesChanged();
     void deps.getDiscordBot()?.syncProfileChannel(saved.id, false);
     deps.refreshTray();
     if (saved.enabled) {
@@ -373,6 +374,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       }
       const ok = manager.removeProfile(profileId, { deleteFiles });
       scheduler.reloadProfiles();
+      deps.getAgentServer()?.notifyProfilesChanged();
       deps.refreshTray();
       return ok;
     }
@@ -383,7 +385,10 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     if (!bot) {
       return {
         ok: false,
-        error: 'Discord 機器人未啟動，請先到「全域整合設定」啟用並填入有效 Token',
+        error:
+          deps.getActiveLocale?.() === 'en'
+            ? 'Discord bot is not running. Enable it in Global Settings and configure a valid token first.'
+            : 'Discord 機器人未啟動，請先到「全域整合設定」啟用並填入有效 Token',
       };
     }
     return bot.syncProfileChannel(profileId, true);
@@ -496,12 +501,21 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       '.gif': 'image/gif',
     };
     const mime = mimeMap[ext];
+    const isEn = deps.getActiveLocale?.() === 'en';
     if (!mime) {
-      return { ok: false, error: '僅支援 PNG、JPG、WEBP 或 GIF 圖片' };
+      return {
+        ok: false,
+        error: isEn ? 'Only PNG, JPG, WEBP, or GIF images are supported.' : '僅支援 PNG、JPG、WEBP 或 GIF 圖片',
+      };
     }
     const buf = fs.readFileSync(filePath);
     if (buf.byteLength > 8 * 1024 * 1024) {
-      return { ok: false, error: '圖片大小超過 Discord 限制（上限 8 MB）' };
+      return {
+        ok: false,
+        error: isEn
+          ? 'Image exceeds Discord size limit (max 8 MB).'
+          : '圖片大小超過 Discord 限制（上限 8 MB）',
+      };
     }
     return {
       ok: true,
@@ -744,7 +758,10 @@ export function registerIpcHandlers(deps: IpcDeps): void {
         percent: 100,
         transferredBytes: downloaded.sizeBytes,
         totalBytes: downloaded.sizeBytes,
-        message: '正在關閉應用程式並套用最新版本...',
+        message:
+          deps.getActiveLocale?.() === 'en'
+            ? 'Closing app and applying latest update...'
+            : '正在關閉應用程式並套用最新版本...',
       });
       setTimeout(() => {
         void deps.quitAndInstallUpdate(downloaded);

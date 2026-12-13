@@ -14,11 +14,32 @@ export function isSameOrParent(candidate: string, target: string): boolean {
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
+function resolveRealpathOrNearestAncestor(targetResolved: string): string {
+  if (fs.existsSync(targetResolved)) {
+    return fs.realpathSync(targetResolved);
+  }
+  const missingSegments: string[] = [];
+  let cursor = targetResolved;
+  while (true) {
+    const parent = path.dirname(cursor);
+    if (parent === cursor) break;
+    missingSegments.unshift(path.basename(cursor));
+    cursor = parent;
+    if (fs.existsSync(cursor)) {
+      return path.join(fs.realpathSync(cursor), ...missingSegments);
+    }
+  }
+  return targetResolved;
+}
+
 export function isPathInside(
   targetPath: string,
   allowedDir: string,
   resolveRealpath = true
 ): boolean {
+  if (!String(targetPath ?? '').trim() || !String(allowedDir ?? '').trim()) {
+    return false;
+  }
   let targetResolved = path.resolve(targetPath);
   let allowedResolved = path.resolve(allowedDir);
 
@@ -27,9 +48,7 @@ export function isPathInside(
       if (fs.existsSync(allowedResolved)) {
         allowedResolved = fs.realpathSync(allowedResolved);
       }
-      if (fs.existsSync(targetResolved)) {
-        targetResolved = fs.realpathSync(targetResolved);
-      }
+      targetResolved = resolveRealpathOrNearestAncestor(targetResolved);
     } catch {
       return false;
     }

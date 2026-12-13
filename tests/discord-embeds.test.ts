@@ -196,4 +196,32 @@ describe('Discord embed builders & formatters', () => {
       new Response(JSON.stringify({ message: 'You are being rate limited.' }), { status: 429 })) as typeof fetch;
     await expect(fetchDiscordBotProfile('fake-token', rateLimitedFetch)).rejects.toThrow('Rate Limit');
   });
+
+  it('enforces Discord 6000-char cumulative limit in buildPlayersEmbed for large player counts', () => {
+    const players = Array.from({ length: 120 }, (_, i) => ({
+      name: `VeryLongPlayerNameNumber_${String(i + 1).padStart(3, '0')}`,
+      level: 50,
+    }));
+    const snap: ServerSnapshot = {
+      profileId: 'mega',
+      name: 'Mega Server',
+      adapter: 'minecraft',
+      state: 'online',
+      managedByApp: true,
+      players,
+      playerCount: 120,
+      maxPlayers: 200,
+      latencyMs: 12,
+      checkedAt: '2026-12-14T00:00:00.000Z',
+    };
+    const json = buildPlayersEmbed([snap, snap, snap, snap, snap, snap, snap, snap]).toJSON();
+    const totalLen =
+      (json.title?.length ?? 0) +
+      (json.description?.length ?? 0) +
+      (json.footer?.text?.length ?? 0) +
+      (json.fields ?? []).reduce((acc, f) => acc + f.name.length + f.value.length, 0);
+    expect(totalLen).toBeLessThanOrEqual(6000);
+    expect((json.fields?.length ?? 0)).toBeLessThan(8);
+    expect(json.fields?.some((f) => f.value.includes('…等共 120 位'))).toBe(true);
+  });
 });

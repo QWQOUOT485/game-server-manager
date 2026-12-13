@@ -75,7 +75,7 @@ export class TypedEventBus {
   }
 
   emit<K extends keyof GsmEventMap>(event: K, payload: GsmEventMap[K]): boolean {
-    const listeners = this.emitter.listeners(event);
+    const listeners = this.emitter.rawListeners(event);
     if (listeners.length === 0) return false;
     for (const fn of listeners) {
       try {

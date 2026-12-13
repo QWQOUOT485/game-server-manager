@@ -171,8 +171,11 @@ const lanDiscovery = new LanDiscoveryService({
   },
   getFingerprint: () => nodeIdentity.fingerprint,
   getLocalServers: () =>
-    manager.getProfiles().map((p) => {
-      const snap = manager.getSnapshot(p.id);
+    manager
+      .getProfiles()
+      .filter((p) => p.publicVisible)
+      .map((p) => {
+        const snap = manager.getSnapshot(p.id);
       return {
         profileId: p.id,
         name: p.name,
@@ -229,7 +232,7 @@ function createWindow(): void {
     minHeight: 500,
     backgroundColor: '#0e1117',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
-    title: 'GSM 接收器節點',
+    title: getAgentLocale() === 'en' ? 'GSM Agent Node' : 'GSM 接收器節點',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -322,14 +325,19 @@ async function handleSafeQuit(): Promise<void> {
     quitPromptInFlight = true;
     try {
       showWindow();
+      const isEn = getAgentLocale() === 'en';
       const res = await dialog.showMessageBox(mainWindow!, {
         type: 'warning',
-        buttons: ['安全存檔並關服後離開', '縮小至系統匣繼續運作', '取消'],
+        buttons: isEn
+          ? ['Save & Stop Servers Before Quitting', 'Minimize to Tray', 'Cancel']
+          : ['安全存檔並關服後離開', '縮小至系統匣繼續運作', '取消'],
         defaultId: 0,
         cancelId: 2,
-        title: '尚有伺服器正在運行',
-        message: '偵測到本機仍有遊戲伺服器運行中。',
-        detail: '直接結束會中斷存檔保護！建議先安全存檔關服。',
+        title: isEn ? 'Servers Still Running' : '尚有伺服器正在運行',
+        message: isEn ? 'Local game servers are currently running.' : '偵測到本機仍有遊戲伺服器運行中。',
+        detail: isEn
+          ? 'Exiting directly will interrupt save protection! Safe shutdown is recommended.'
+          : '直接結束會中斷存檔保護！建議先安全存檔關服。',
       });
       if (res.response === 2) return;
       if (res.response === 1) {
@@ -481,8 +489,8 @@ function registerIpc(): void {
   });
   ipcMain.handle('agent:setSecurityLock', (_evt, enabled: boolean) => {
     const locked = Boolean(enabled);
-    config.agentSecurityLock = locked;
     updateEnvValues(rootDir, { AGENT_SECURITY_LOCK: locked ? 'true' : 'false' });
+    config.agentSecurityLock = locked;
     agentServer.setSecurityLock(locked);
     sendToRenderer('agent:stateUpdated', getAgentUiState());
     return locked;
@@ -491,13 +499,16 @@ function registerIpc(): void {
     const setting = normalizeLocaleSetting(raw);
     config.appLocale = setting;
     updateEnvValues(rootDir, { APP_LOCALE: setting });
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setTitle(getAgentLocale() === 'en' ? 'GSM Agent Node' : 'GSM 接收器節點');
+    }
     refreshTray();
     sendToRenderer('agent:stateUpdated', getAgentUiState());
     return getAgentLocale();
   });
   ipcMain.handle('agent:startServer', (_evt, id: string) => manager.startServer(id));
-  ipcMain.handle('agent:stopServer', (_evt, id: string) => manager.stopServer(id, { countdownSec: 30 }));
-  ipcMain.handle('agent:restartServer', (_evt, id: string) => manager.restartServer(id, { countdownSec: 30 }));
+  ipcMain.handle('agent:stopServer', (_evt, id: string) => manager.stopServer(id, {}));
+  ipcMain.handle('agent:restartServer', (_evt, id: string) => manager.restartServer(id, {}));
   ipcMain.handle('agent:saveWorld', (_evt, id: string) => manager.saveWorld(id));
   ipcMain.handle('agent:pickFolder', async () => {
     const res = await dialog.showOpenDialog({ properties: ['openDirectory'] });
@@ -511,18 +522,27 @@ function registerIpc(): void {
     const id = String(partial.id || '').trim();
     const existing = manager.getProfile(id);
     const defaultBackupDir = path.join(rootDir, 'backups', id);
+    const targetAdapter = partial.adapter || existing?.adapter || 'minecraft';
     const nextBackup = existing?.backup
       ? {
           ...existing.backup,
           outputDir: existing.backup.outputDir?.trim() || defaultBackupDir,
         }
-      : {
-          enabled: true,
-          sourceDirs: ['world'],
-          outputDir: defaultBackupDir,
-          maxKeep: 10,
-          backupBeforeShutdown: false,
-        };
+      : targetAdapter === 'minecraft'
+        ? {
+            enabled: true,
+            sourceDirs: ['world'],
+            outputDir: defaultBackupDir,
+            maxKeep: 10,
+            backupBeforeShutdown: false,
+          }
+        : {
+            enabled: false,
+            sourceDirs: [],
+            outputDir: defaultBackupDir,
+            maxKeep: 10,
+            backupBeforeShutdown: false,
+          };
     const saved = manager.upsertProfile({
       id,
       name: String(partial.name || id).trim(),
@@ -554,6 +574,7 @@ function registerIpc(): void {
       smartOps: existing?.smartOps,
     });
     scheduler.reloadProfiles();
+    agentServer.notifyProfilesChanged();
     sendToRenderer('agent:stateUpdated', getAgentUiState());
     refreshTray();
     return saved;
@@ -561,6 +582,7 @@ function registerIpc(): void {
   ipcMain.handle('agent:deleteProfile', (_evt, id: string) => {
     const ok = manager.removeProfile(id);
     scheduler.reloadProfiles();
+    agentServer.notifyProfilesChanged();
     sendToRenderer('agent:stateUpdated', getAgentUiState());
     refreshTray();
     return ok;
@@ -687,7 +709,13 @@ void app.whenReady().then(async () => {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error('[AgentServer] Failed to start:', msg);
-    dialog.showErrorBox('GSM 接收器啟動失敗', `無法啟動 Agent 網路服務 (Port ${config.agentPort})：\n${msg}`);
+    const isEn = getAgentLocale() === 'en';
+    dialog.showErrorBox(
+      isEn ? 'GSM Agent Startup Failed' : 'GSM 接收器啟動失敗',
+      isEn
+        ? `Failed to start Agent network service (Port ${config.agentPort}):\n${msg}`
+        : `無法啟動 Agent 網路服務 (Port ${config.agentPort})：\n${msg}`
+    );
   }
   lanDiscovery.start();
   sendToRenderer('agent:stateUpdated', getAgentUiState());

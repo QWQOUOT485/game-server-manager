@@ -45,6 +45,17 @@
     }
   }
 
+  function refreshScheduleLabels() {
+    document.querySelectorAll('#sc-broadcast-list .broadcast-row').forEach((row) => {
+      const cronEl = row.querySelector('.bc-cron');
+      const msgEl = row.querySelector('.bc-msg');
+      const delBtn = row.querySelector('button');
+      if (cronEl) cronEl.placeholder = G.t('sched.bcCronPh');
+      if (msgEl) msgEl.placeholder = G.t('sched.bcMsgPh');
+      if (delBtn) delBtn.textContent = G.t('common.delete');
+    });
+  }
+
   function wireSchedulesEvents() {
     document.querySelectorAll('[data-autosave]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -109,5 +120,5 @@
     });
   }
 
-  Object.assign(G, { populateScheduleForm, addBroadcastRow, wireSchedulesEvents });
+  Object.assign(G, { populateScheduleForm, addBroadcastRow, refreshScheduleLabels, wireSchedulesEvents });
 })();

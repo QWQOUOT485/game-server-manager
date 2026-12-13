@@ -77,6 +77,12 @@
       G.populateScheduleForm(null);
       G.renderConsole();
       G.renderQuickCommands();
+      await Promise.all([
+        G.refreshBackups?.(),
+        G.refreshPlayersTab?.(),
+        G.refreshFilesTab?.(),
+        G.refreshTelemetryTab?.(),
+      ]);
     }
   }
 
@@ -703,10 +709,10 @@
       } catch (err) {
         G.showToast(G.translateError(err), 'error');
       } finally {
-        if (btn) {
-          const p = G.getActiveProfile();
-          btn.disabled = !p?.backup?.enabled;
-        }
+        G.renderHeaderAndMetrics();
+        const nowBtn = document.getElementById('btn-backup-now');
+        const mainBtn = document.getElementById('btn-backup');
+        if (nowBtn && mainBtn) nowBtn.disabled = mainBtn.disabled;
       }
     });
 
@@ -776,7 +782,7 @@
       try {
         await window.gsm.sendCommand(id, cmd);
       } catch (err) {
-        G.showToast(err.message, 'error');
+        G.showToast(G.translateError(err), 'error');
       }
     });
 
@@ -824,7 +830,7 @@
         await fn();
         closeServerActionModal();
       } catch (err) {
-        G.showToast(err.message, 'error');
+        G.showToast(G.translateError(err), 'error');
         if (btn) {
           const checkWrap = document.getElementById('sa-danger-check-wrap');
           const checkInput = document.getElementById('sa-danger-check');

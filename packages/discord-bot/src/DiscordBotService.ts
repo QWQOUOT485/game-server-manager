@@ -13,6 +13,7 @@ import {
   resolveLocale,
   type GlobalRuntimeConfig,
   type Locale,
+  type PlayerPlaytimeStats,
   type ServerAlertEvent,
   type ServerLifecycleState,
   type ServerManager,
@@ -49,6 +50,7 @@ export interface RemoteDiscordServerProvider {
   getProfile(id: string): ServerProfile | undefined;
   getSnapshots(publicOnly?: boolean): ServerSnapshot[];
   getSnapshot(id: string): ServerSnapshot | undefined;
+  getPlayerStats?(id: string, limit?: number): Promise<PlayerPlaytimeStats[]>;
   startServer(id: string): Promise<ServerSnapshot>;
   stopServer(id: string, opts: { countdownSec?: number }): Promise<ServerSnapshot>;
   saveWorld(id: string): Promise<void>;
@@ -111,7 +113,7 @@ export class DiscordBotService {
     });
 
     client.on(Events.Error, (err) => {
-      this.lastError = formatDiscordError(err);
+      this.lastError = formatDiscordError(err, this.locale);
       console.error('[DiscordBot] Client error:', err);
     });
 
@@ -119,6 +121,9 @@ export class DiscordBotService {
       this.botTag = readyClient.user.tag;
       this.lastError = undefined;
       console.log(`[DiscordBot] 已上線: ${this.botTag}`);
+      for (const s of this.options.remoteProvider?.getSnapshots(false) ?? []) {
+        this.lastRemoteStates.set(s.profileId, s.state);
+      }
       this.options.onStatusChange?.(this.getStatus());
       await this.registerSlashCommands(readyClient.user.id);
       this.syncAllChannelNames();
@@ -182,7 +187,7 @@ export class DiscordBotService {
     try {
       await client.login(this.config.discordToken);
     } catch (err) {
-      this.lastError = formatDiscordError(err);
+      this.lastError = formatDiscordError(err, this.locale);
       console.error(`[DiscordBot] 登入失敗: ${this.lastError}`);
       await this.stop();
       this.options.onStatusChange?.(this.getStatus());
@@ -196,6 +201,7 @@ export class DiscordBotService {
       unsub();
     }
     this.unsubscribers = [];
+    this.lastRemoteStates.clear();
 
     if (this.renameQueue) {
       this.renameQueue.dispose();
@@ -325,6 +331,26 @@ export class DiscordBotService {
     );
   }
 
+  handleRemoteCrash(evt: {
+    profileId: string;
+    exitCode: number | null;
+    signal?: NodeJS.Signals | null;
+  }): void {
+    const profile = this.findProfile(evt.profileId);
+    if (!profile?.discord?.announceChannelId || !profile.discord.notifyOnCrash) return;
+    void this.sendAnnouncement(
+      profile.discord.announceChannelId,
+      buildAnnouncementEmbed(
+        'crashed',
+        profile.name,
+        undefined,
+        { exitCode: evt.exitCode },
+        this.config.discordEmbedTheme,
+        this.locale
+      )
+    );
+  }
+
   syncAllChannelNames(): void {
     if (!this.renameQueue) return;
     for (const snap of this.getAllSnapshots(false)) {
@@ -377,7 +403,7 @@ export class DiscordBotService {
       }
       return { ok: true, channelName: targetName };
     } catch (err) {
-      const friendly = formatDiscordError(err);
+      const friendly = formatDiscordError(err, this.locale);
       console.error(`[DiscordBot] 立即同步頻道 ${channelId} 失敗:`, err);
       return { ok: false, error: friendly };
     }
@@ -520,6 +546,17 @@ export class DiscordBotService {
       const targetSnap = snaps[0]!;
       const playerArg = interaction.options.getString('player')?.trim();
       const limit = playerArg ? 500 : 20;
+      const isRemote =
+        !this.manager.getProfile(targetSnap.profileId) &&
+        Boolean(this.options.remoteProvider?.getPlayerStats);
+      if (isRemote) {
+        await interaction.deferReply();
+        const stats = await this.options.remoteProvider!.getPlayerStats!(targetSnap.profileId, limit);
+        await interaction.editReply({
+          embeds: [buildStatsEmbed(targetSnap.name, stats, playerArg, this.config.discordEmbedTheme, this.locale)],
+        });
+        return;
+      }
       const stats = this.manager.telemetry.getPlayerStats(targetSnap.profileId, limit);
       await interaction.reply({
         embeds: [buildStatsEmbed(targetSnap.name, stats, playerArg, this.config.discordEmbedTheme, this.locale)],
@@ -653,19 +690,19 @@ export class DiscordBotService {
   }
 }
 
-function formatDiscordError(err: unknown): string {
+function formatDiscordError(err: unknown, locale: Locale = 'zh-TW'): string {
   const msg = err instanceof Error ? err.message : String(err);
   if (/Missing Permissions/i.test(msg)) {
-    return '權限不足：請確認 Discord 機器人擁有該頻道的「管理頻道 (Manage Channels)」權限';
+    return bt(locale, 'errMissingPerms');
   }
   if (/Unknown Channel/i.test(msg)) {
-    return '找不到頻道：請確認頻道 ID 是否正確，且機器人已加入該 Discord 伺服器';
+    return bt(locale, 'errUnknownChannel');
   }
   if (/Missing Access/i.test(msg)) {
-    return '無法存取該頻道：請確認機器人有權檢視與管理該頻道';
+    return bt(locale, 'errMissingAccess');
   }
   if (/Invalid Form Body|400 Bad Request/i.test(msg)) {
-    return `頻道名稱格式不合 Discord 規範: ${msg}`;
+    return bt(locale, 'errInvalidForm', { msg });
   }
   return msg;
 }

@@ -250,11 +250,13 @@
 
   function setLocale(next, syncMain = true) {
     locale = next === 'en' ? 'en' : 'zh-TW';
-    localStorage.setItem('gsm_agent_locale', locale);
-    applyI18n();
-    if (syncMain && window.gsmAgent?.setLocale) {
-      void window.gsmAgent.setLocale(locale).catch(() => undefined);
+    if (syncMain) {
+      localStorage.setItem('gsm_agent_locale', locale);
+      if (window.gsmAgent?.setLocale) {
+        void window.gsmAgent.setLocale(locale).catch(() => undefined);
+      }
     }
+    applyI18n();
   }
 
   window.GSM_AGENT_I18N = {

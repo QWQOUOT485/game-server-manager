@@ -30,9 +30,22 @@ export class MinecraftAdapter implements GameAdapter {
   readonly kind = 'minecraft' as const;
 
   buildLaunchSpec(profile: ServerProfile): LaunchSpec {
+    const baseArgs =
+      profile.launch.args.length > 0 ? [...profile.launch.args] : ['-jar', 'server.jar', 'nogui'];
+    const jarIdx = baseArgs.indexOf('-jar');
+    if (jarIdx !== -1) {
+      const utf8Flags = [
+        '-Dfile.encoding=UTF-8',
+        '-Dstdout.encoding=UTF-8',
+        '-Dstderr.encoding=UTF-8',
+      ].filter((flag) => !baseArgs.some((a) => a.startsWith(flag.split('=')[0]!)));
+      if (utf8Flags.length > 0) {
+        baseArgs.splice(jarIdx, 0, ...utf8Flags);
+      }
+    }
     return {
       command: profile.launch.executable || 'java',
-      args: profile.launch.args.length > 0 ? profile.launch.args : ['-jar', 'server.jar', 'nogui'],
+      args: baseArgs,
       cwd: profile.launch.workingDir,
     };
   }

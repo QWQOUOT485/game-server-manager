@@ -16,6 +16,8 @@
       "-XX:+UnlockExperimentalVMOptions",
       "-XX:+DisableExplicitGC",
       "-Dfile.encoding=UTF-8",
+      "-Dstdout.encoding=UTF-8",
+      "-Dstderr.encoding=UTF-8",
       "-jar",
       "server.jar",
       "nogui"

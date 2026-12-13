@@ -70,6 +70,35 @@
     });
   }
 
+  function wirePerfMode() {
+    const syncPausedState = () => {
+      const shouldPause = document.hidden || !document.hasFocus();
+      document.body.classList.toggle('perf-paused', shouldPause);
+      if (shouldPause) {
+        document.getElementById('cursor-glow')?.classList.remove('active');
+      }
+    };
+    document.addEventListener('visibilitychange', syncPausedState);
+    window.addEventListener('blur', syncPausedState);
+    window.addEventListener('focus', syncPausedState);
+    syncPausedState();
+
+    const ecoBtn = document.getElementById('btn-toggle-eco');
+    const applyEco = (enabled) => {
+      document.body.classList.toggle('perf-eco', enabled);
+      if (ecoBtn) ecoBtn.textContent = enabled ? '流光: 省電' : '流光: 開';
+    };
+
+    let ecoEnabled = localStorage.getItem('gsm_perf_eco') === '1';
+    applyEco(ecoEnabled);
+
+    ecoBtn?.addEventListener('click', () => {
+      ecoEnabled = !ecoEnabled;
+      localStorage.setItem('gsm_perf_eco', ecoEnabled ? '1' : '0');
+      applyEco(ecoEnabled);
+    });
+  }
+
   function wireLiquidBackdrop() {
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     const glow = document.getElementById('cursor-glow');
@@ -83,18 +112,30 @@
 
     const tick = () => {
       rafId = 0;
-      currentX += (targetX - currentX) * 0.085;
-      currentY += (targetY - currentY) * 0.085;
+      if (
+        document.body.classList.contains('perf-paused') ||
+        document.body.classList.contains('perf-eco')
+      ) {
+        return;
+      }
+      currentX += (targetX - currentX) * 0.12;
+      currentY += (targetY - currentY) * 0.12;
       glow.style.transform = `translate3d(${currentX.toFixed(1)}px, ${currentY.toFixed(1)}px, 0)`;
 
-      if (Math.abs(targetX - currentX) > 0.5 || Math.abs(targetY - currentY) > 0.5) {
+      if (Math.abs(targetX - currentX) > 0.8 || Math.abs(targetY - currentY) > 0.8) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
 
     window.addEventListener('pointermove', (e) => {
-      targetX = e.clientX - 210;
-      targetY = e.clientY - 210;
+      if (
+        document.body.classList.contains('perf-paused') ||
+        document.body.classList.contains('perf-eco')
+      ) {
+        return;
+      }
+      targetX = e.clientX - 220;
+      targetY = e.clientY - 220;
       if (currentX < -500) {
         currentX = targetX;
         currentY = targetY;
@@ -111,6 +152,7 @@
   }
 
   async function init() {
+    wirePerfMode();
     wireLiquidBackdrop();
     wireNavigation();
     G.wireDashboardEvents();

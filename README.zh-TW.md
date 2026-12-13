@@ -89,9 +89,10 @@ game-server-manager/
 
 ## 文件導覽
 
-- 系統架構與介面設計：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
-- 跨電腦 Master-Agent 架構：[docs/MASTER_AGENT_ARCHITECTURE.md](./docs/MASTER_AGENT_ARCHITECTURE.md)
-- 開發里程碑與進度：[docs/ROADMAP.md](./docs/ROADMAP.md)
+- 系統架構與介面設計：[docs/ARCHITECTURE.zh-TW.md](./docs/ARCHITECTURE.zh-TW.md) | [English](./docs/ARCHITECTURE.md)
+- 跨電腦 Master-Agent 架構：[docs/MASTER_AGENT_ARCHITECTURE.zh-TW.md](./docs/MASTER_AGENT_ARCHITECTURE.zh-TW.md) | [English](./docs/MASTER_AGENT_ARCHITECTURE.md)
+- Android 原生遠端控制 App 架構（規劃中）：[docs/ANDROID_APP_ARCHITECTURE.zh-TW.md](./docs/ANDROID_APP_ARCHITECTURE.zh-TW.md) | [English](./docs/ANDROID_APP_ARCHITECTURE.md)
+- 開發里程碑與進度：[docs/ROADMAP.zh-TW.md](./docs/ROADMAP.zh-TW.md) | [English](./docs/ROADMAP.md)
 - 伺服器設定檔範本：
   - [Minecraft 範例（含 Cobblemon 整合包參數）](./profiles/minecraft-cobblemon.example.json)
   - [Palworld 範例](./profiles/palworld.example.json)

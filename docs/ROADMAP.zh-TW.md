@@ -152,4 +152,18 @@
   - [x] 建立英文 `README.md` 與繁中 `README.zh-TW.md`、`docs/` 全套英繁雙語文件，更新 GitHub Description / Topics。
   - [x] 補齊 `tests/i18n.test.ts`（含雙端字典 Key 一致性檢查），正式發布 `v0.6.0`。
 
+---
+
+## Phase 10：原生 Android 遠端控服與後台指令 App（`GSM Mobile`，規劃中）
+**目標**：打造極簡、省電、原生的 Kotlin + Jetpack Compose 手機端控制台，聚焦一鍵開服／安全關服／重啟／存檔與即時後台日誌指令輸入，直接透過區網、Tailscale/WireGuard VPN 或 HTTPS 反向代理複用現有 `@gsm/agent-protocol`（`gsm-agent-v1`）。完整架構請見 [ANDROID_APP_ARCHITECTURE.zh-TW.md](./ANDROID_APP_ARCHITECTURE.zh-TW.md)。
+
+- [ ] **Stage 10.1：Android 專案骨架與通訊層（Core & Network）**
+  - [ ] 建立 `apps/android/` Gradle 工程、Kotlin 資料模型、`HmacSigner`（對齊 PC 端 `signAgentRequest`）、`KeystoreVault`（Android Keystore + TOFU 指紋儲存）、`GsmApiClient`、`GsmSseClient` 與 JUnit + MockWebServer 單元測試。
+- [ ] **Stage 10.2：節點配對與開關服控制介面（Nodes & Controls UI）**
+  - [ ] 實作主機節點新增／切換與 TOFU 指紋首次確認對話框，以及伺服器四態狀態卡片與開服 / 安全關服確認 / 重啟 / 存檔操作。
+- [ ] **Stage 10.3：即時後台主控台與指令互動（Live Console & Command Bar）**
+  - [ ] 實作歷史日誌載入、SSE 即時日誌著色串流、自動捲動／暫停、關鍵字搜尋，以及底部指令輸入列、近期指令紀錄與快捷指令按鈕。
+- [ ] **Stage 10.4：雙語完善、配對體驗優化與 APK 打包（Polish & Release APK）**
+  - [ ] 補齊繁中／英文雙語介面，評估加入配對 QR Code（與桌面／Agent 連動）與可選區網自動探索，建立簽章 Release APK 發布流程。
+
 > **備註**：AI 客服模組目前不列入實作排程，架構層已保留事件匯流排與介面擴充點，未來若有需要可作為獨立套件外掛加入。

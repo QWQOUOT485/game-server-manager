@@ -80,6 +80,7 @@ game-server-manager/
 
 - Architecture: [English](./docs/ARCHITECTURE.md) | [繁體中文](./docs/ARCHITECTURE.zh-TW.md)
 - Master–Agent Protocol: [English](./docs/MASTER_AGENT_ARCHITECTURE.md) | [繁體中文](./docs/MASTER_AGENT_ARCHITECTURE.zh-TW.md)
+- Android Remote App Architecture (Planned): [English](./docs/ANDROID_APP_ARCHITECTURE.md) | [繁體中文](./docs/ANDROID_APP_ARCHITECTURE.zh-TW.md)
 - Roadmap: [English](./docs/ROADMAP.md) | [繁體中文](./docs/ROADMAP.zh-TW.md)
 
 ---

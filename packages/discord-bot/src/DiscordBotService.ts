@@ -9,8 +9,15 @@ import {
   type ChatInputCommandInteraction,
   type GuildMember,
 } from 'discord.js';
-import type { GlobalRuntimeConfig, ServerLifecycleState, ServerManager, ServerSnapshot } from '@gsm/core';
+import type { GlobalRuntimeConfig, ServerManager, ServerSnapshot } from '@gsm/core';
 import { ChannelRenameQueue } from './ChannelRenameQueue.js';
+import {
+  buildAnnouncementEmbed,
+  buildPlayersEmbed,
+  buildStatusEmbed,
+  buildStatusRefreshRow,
+  REFRESH_BUTTON_PREFIX,
+} from './embedBuilder.js';
 
 export interface DiscordBotRuntimeInfo {
   running: boolean;
@@ -27,20 +34,6 @@ export interface DiscordSyncResult {
 export interface DiscordBotOptions {
   onStatusChange?: (status: DiscordBotRuntimeInfo) => void;
 }
-
-const STATE_LABEL: Record<ServerLifecycleState, string> = {
-  online: '🟢 運行中',
-  starting: '🟠 啟動載入中',
-  closing: '🟡 關閉倒數中',
-  offline: '🔴 離線',
-};
-
-const STATE_COLOR: Record<ServerLifecycleState, number> = {
-  online: 0x34d399,
-  starting: 0xfb923c,
-  closing: 0xfacc15,
-  offline: 0xf87171,
-};
 
 export class DiscordBotService {
   private client: Client | null = null;
@@ -97,11 +90,23 @@ export class DiscordBotService {
     });
 
     client.on(Events.InteractionCreate, async (interaction) => {
-      if (!interaction.isChatInputCommand()) return;
       try {
-        await this.handleSlashCommand(interaction);
+        if (interaction.isButton() && interaction.customId.startsWith(REFRESH_BUTTON_PREFIX)) {
+          const profileId = interaction.customId.includes(':')
+            ? interaction.customId.split(':')[1]
+            : undefined;
+          const embeds = this.buildStatusEmbeds(profileId);
+          await interaction.update({
+            embeds,
+            components: [buildStatusRefreshRow(profileId)],
+          });
+          return;
+        }
+        if (interaction.isChatInputCommand()) {
+          await this.handleSlashCommand(interaction);
+        }
       } catch (err) {
-        console.error('[DiscordBot] 處理 Slash 指令時發生錯誤:', err);
+        console.error('[DiscordBot] 處理互動事件時發生錯誤:', err);
       }
     });
 
@@ -110,7 +115,10 @@ export class DiscordBotService {
       if (!message.mentions.has(client.user.id)) return;
       try {
         const embeds = this.buildStatusEmbeds();
-        await message.reply({ embeds });
+        await message.reply({
+          embeds,
+          components: [buildStatusRefreshRow()],
+        });
       } catch (err) {
         console.error('[DiscordBot] 回覆 @mention 訊息時發生錯誤:', err);
       }
@@ -166,21 +174,12 @@ export class DiscordBotService {
         if (evt.currentState === 'online' && evt.previousState !== 'online' && profile.discord.notifyOnStart) {
           void this.sendAnnouncement(
             profile.discord.announceChannelId,
-            new EmbedBuilder()
-              .setColor(STATE_COLOR.online)
-              .setTitle(`🟢 ${profile.name} 已開服`)
-              .setDescription('伺服器已就緒，歡迎連線遊玩！')
-              .setTimestamp()
+            buildAnnouncementEmbed('start', profile.name, evt.snapshot)
           );
         } else if (evt.currentState === 'closing' && profile.discord.notifyOnShutdown) {
-          const action = evt.snapshot.closing?.isRestart ? '重啟' : '關閉';
           void this.sendAnnouncement(
             profile.discord.announceChannelId,
-            new EmbedBuilder()
-              .setColor(STATE_COLOR.closing)
-              .setTitle(`🟡 ${profile.name} 即將${action}`)
-              .setDescription(evt.snapshot.closing?.message || `伺服器正在倒數${action}，請盡快下線保存進度。`)
-              .setTimestamp()
+            buildAnnouncementEmbed('closing', profile.name, evt.snapshot)
           );
         } else if (
           evt.currentState === 'offline' &&
@@ -189,10 +188,7 @@ export class DiscordBotService {
         ) {
           void this.sendAnnouncement(
             profile.discord.announceChannelId,
-            new EmbedBuilder()
-              .setColor(STATE_COLOR.offline)
-              .setTitle(`🔴 ${profile.name} 已安全關閉`)
-              .setTimestamp()
+            buildAnnouncementEmbed('stopped', profile.name, evt.snapshot)
           );
         }
       }
@@ -203,11 +199,7 @@ export class DiscordBotService {
       if (!profile?.discord?.announceChannelId || !profile.discord.notifyOnCrash) return;
       void this.sendAnnouncement(
         profile.discord.announceChannelId,
-        new EmbedBuilder()
-          .setColor(STATE_COLOR.offline)
-          .setTitle(`⚠️ ${profile.name} 異常終止`)
-          .setDescription(`進程非預期結束 (exit code: \`${evt.exitCode ?? 'unknown'}\`)，請管理員檢查崩潰紀錄。`)
-          .setTimestamp()
+        buildAnnouncementEmbed('crashed', profile.name, undefined, { exitCode: evt.exitCode })
       );
     });
 
@@ -320,7 +312,10 @@ export class DiscordBotService {
 
     if (interaction.commandName === 'status') {
       const embeds = this.buildStatusEmbeds(serverArg);
-      await interaction.reply({ embeds });
+      await interaction.reply({
+        embeds,
+        components: [buildStatusRefreshRow(serverArg)],
+      });
       return;
     }
 
@@ -330,20 +325,7 @@ export class DiscordBotService {
         await interaction.reply({ content: '找不到公開的伺服器資料。', ephemeral: true });
         return;
       }
-      const embed = new EmbedBuilder().setTitle('線上玩家名單').setColor(0x60a5fa).setTimestamp();
-      for (const s of snaps) {
-        const list =
-          s.players.length > 0
-            ? s.players.map((p) => (p.level != null ? `${p.name} (Lv.${p.level})` : p.name)).join('、')
-            : s.state === 'online'
-              ? '目前無人上線'
-              : `（${STATE_LABEL[s.state]}）`;
-        embed.addFields({
-          name: `${s.name} (${s.playerCount}${s.maxPlayers ? `/${s.maxPlayers}` : ''})`,
-          value: list,
-        });
-      }
-      await interaction.reply({ embeds: [embed] });
+      await interaction.reply({ embeds: [buildPlayersEmbed(snaps)] });
       return;
     }
 
@@ -402,29 +384,7 @@ export class DiscordBotService {
       ];
     }
 
-    return snaps.slice(0, 10).map((s) => {
-      const embed = new EmbedBuilder()
-        .setColor(STATE_COLOR[s.state])
-        .setTitle(`${s.name}`)
-        .addFields(
-          { name: '狀態', value: STATE_LABEL[s.state], inline: true },
-          {
-            name: '線上人數',
-            value: `${s.playerCount}${s.maxPlayers != null ? ` / ${s.maxPlayers}` : ''}`,
-            inline: true,
-          }
-        )
-        .setTimestamp(new Date(s.checkedAt));
-
-      if (s.version) {
-        embed.addFields({ name: '版本', value: s.version, inline: true });
-      }
-      if (s.state === 'closing' && s.closing) {
-        const secs = Math.max(0, Math.ceil((new Date(s.closing.until).getTime() - Date.now()) / 1000));
-        embed.setDescription(`預計 ${secs} 秒後${s.closing.isRestart ? '重啟' : '關閉'}：${s.closing.message}`);
-      }
-      return embed;
-    });
+    return snaps.slice(0, 10).map((s) => buildStatusEmbed(s));
   }
 }
 

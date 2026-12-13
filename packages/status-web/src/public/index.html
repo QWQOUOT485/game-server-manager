@@ -6,11 +6,12 @@
   <title>遊戲伺服器即時狀態</title>
   <style>
     :root {
-      --bg: #0c0f16;
-      --card: #151a24;
-      --border: #252c3d;
-      --text: #e7ecf5;
-      --muted: #8b95a8;
+      --bg: #070a12;
+      --glass: rgba(255, 255, 255, 0.055);
+      --glass-border: rgba(255, 255, 255, 0.13);
+      --glass-highlight: rgba(255, 255, 255, 0.2);
+      --text: #eef3fc;
+      --muted: #9aa6be;
       --online: #34d399;
       --starting: #fb923c;
       --closing: #facc15;
@@ -20,13 +21,44 @@
     body {
       margin: 0;
       min-height: 100vh;
-      background: radial-gradient(circle at top, #171e2e 0%, var(--bg) 60%);
+      background: radial-gradient(circle at 20% 0%, #101b33 0%, var(--bg) 62%);
       color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft JhengHei", sans-serif;
-      padding: 32px 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Microsoft JhengHei", sans-serif;
+      padding: 36px 16px;
+      position: relative;
+      overflow-x: hidden;
+    }
+    .ambient-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .orb {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(110px);
+      opacity: 0.32;
+    }
+    .orb-1 {
+      width: 420px;
+      height: 420px;
+      background: radial-gradient(circle, #3b82f6 0%, transparent 70%);
+      top: -120px;
+      left: -60px;
+    }
+    .orb-2 {
+      width: 460px;
+      height: 460px;
+      background: radial-gradient(circle, #10b981 0%, transparent 70%);
+      bottom: -150px;
+      right: -40px;
     }
     .container {
-      max-width: 880px;
+      position: relative;
+      z-index: 1;
+      max-width: 900px;
       margin: 0 auto;
     }
     header {
@@ -39,7 +71,7 @@
     }
     h1 {
       margin: 0;
-      font-size: 24px;
+      font-size: 25px;
       font-weight: 700;
       letter-spacing: 0.3px;
     }
@@ -49,9 +81,12 @@
       gap: 8px;
       font-size: 13px;
       color: var(--muted);
-      background: var(--card);
-      border: 1px solid var(--border);
-      padding: 6px 12px;
+      background: var(--glass);
+      backdrop-filter: blur(20px) saturate(165%);
+      -webkit-backdrop-filter: blur(20px) saturate(165%);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 0 var(--glass-highlight);
+      padding: 7px 14px;
       border-radius: 999px;
     }
     .live-dot {
@@ -59,7 +94,7 @@
       height: 8px;
       border-radius: 50%;
       background: var(--online);
-      box-shadow: 0 0 8px var(--online);
+      box-shadow: 0 0 10px var(--online);
     }
     .live-dot.disconnected {
       background: var(--offline);
@@ -67,18 +102,25 @@
     }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
-      gap: 16px;
+      grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
+      gap: 18px;
     }
     .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 20px;
-      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.3);
+      background: var(--glass);
+      backdrop-filter: blur(24px) saturate(170%);
+      -webkit-backdrop-filter: blur(24px) saturate(170%);
+      border: 1px solid var(--glass-border);
+      border-radius: 20px;
+      padding: 22px;
+      box-shadow: inset 0 1px 0 var(--glass-highlight), 0 16px 38px rgba(0, 0, 0, 0.38);
       display: flex;
       flex-direction: column;
       gap: 14px;
+      transition: transform 0.18s ease, border-color 0.18s ease;
+    }
+    .card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(255, 255, 255, 0.24);
     }
     .card-top {
       display: flex;
@@ -99,7 +141,7 @@
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 600;
       padding: 6px 12px;
       border-radius: 999px;
@@ -111,16 +153,16 @@
       height: 9px;
       border-radius: 50%;
     }
-    .badge.online { color: var(--online); background: rgba(52, 211, 153, 0.12); border-color: rgba(52, 211, 153, 0.3); }
+    .badge.online { color: var(--online); background: rgba(52, 211, 153, 0.14); border-color: rgba(52, 211, 153, 0.34); }
     .badge.online .dot { background: var(--online); box-shadow: 0 0 10px var(--online); }
 
-    .badge.starting { color: var(--starting); background: rgba(251, 146, 60, 0.12); border-color: rgba(251, 146, 60, 0.3); }
+    .badge.starting { color: var(--starting); background: rgba(251, 146, 60, 0.14); border-color: rgba(251, 146, 60, 0.34); }
     .badge.starting .dot { background: var(--starting); animation: pulse 1.2s infinite; }
 
-    .badge.closing { color: var(--closing); background: rgba(250, 204, 21, 0.12); border-color: rgba(250, 204, 21, 0.3); }
+    .badge.closing { color: var(--closing); background: rgba(250, 204, 21, 0.14); border-color: rgba(250, 204, 21, 0.34); }
     .badge.closing .dot { background: var(--closing); animation: pulse 1s infinite; }
 
-    .badge.offline { color: var(--offline); background: rgba(248, 113, 113, 0.12); border-color: rgba(248, 113, 113, 0.25); }
+    .badge.offline { color: var(--offline); background: rgba(248, 113, 113, 0.14); border-color: rgba(248, 113, 113, 0.28); }
     .badge.offline .dot { background: var(--offline); }
 
     @keyframes pulse {
@@ -129,11 +171,11 @@
     }
 
     .closing-banner {
-      background: rgba(250, 204, 21, 0.1);
+      background: rgba(250, 204, 21, 0.12);
       border: 1px solid rgba(250, 204, 21, 0.35);
       color: #fde68a;
-      border-radius: 10px;
-      padding: 10px 12px;
+      border-radius: 12px;
+      padding: 10px 13px;
       font-size: 13px;
       line-height: 1.5;
     }
@@ -143,10 +185,23 @@
       flex-wrap: wrap;
       font-size: 13px;
       color: var(--muted);
+      font-variant-numeric: tabular-nums;
     }
     .stats strong {
       color: var(--text);
       font-weight: 600;
+    }
+    .cap-bar {
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.09);
+      overflow: hidden;
+    }
+    .cap-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #34d399, #3b82f6);
+      transition: width 0.3s ease;
     }
     .players-wrap {
       display: flex;
@@ -154,10 +209,10 @@
       gap: 6px;
     }
     .player-chip {
-      background: #1d2332;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 4px 9px;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 999px;
+      padding: 4px 10px;
       font-size: 12px;
       color: var(--text);
     }
@@ -165,9 +220,10 @@
       text-align: center;
       color: var(--muted);
       padding: 48px 16px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
+      background: var(--glass);
+      backdrop-filter: blur(22px);
+      border: 1px solid var(--glass-border);
+      border-radius: 20px;
     }
     footer {
       margin-top: 24px;
@@ -178,6 +234,10 @@
   </style>
 </head>
 <body>
+  <div class="ambient-bg" aria-hidden="true">
+    <span class="orb orb-1"></span>
+    <span class="orb orb-2"></span>
+  </div>
   <div class="container">
     <header>
       <h1>遊戲伺服器即時狀態</h1>
@@ -213,6 +273,20 @@
         .replace(/"/g, '&quot;');
     }
 
+    function formatLatency(ms) {
+      if (ms == null) return '—';
+      const icon = ms < 50 ? '🟢' : ms < 150 ? '🟡' : '🔴';
+      return `${icon} ${ms} ms`;
+    }
+
+    function formatUptime(sec) {
+      if (sec == null) return '';
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      if (h > 0) return `${h}h ${m}m`;
+      return `${m}m`;
+    }
+
     function render() {
       const listEl = document.getElementById('list');
       const updatedEl = document.getElementById('updated-at');
@@ -226,7 +300,8 @@
         const state = STATE_TEXT[s.state] ? s.state : 'offline';
         const playerLabel = s.maxPlayers != null ? `${s.playerCount} / ${s.maxPlayers}` : `${s.playerCount}`;
         const versionText = s.version ? `版本 ${escapeHtml(s.version)}` : s.adapter.toUpperCase();
-        const latencyText = s.latencyMs != null ? `${s.latencyMs} ms` : '—';
+        const latencyText = formatLatency(s.latencyMs);
+        const uptimeStr = s.metrics && s.metrics.uptimeSec != null ? formatUptime(s.metrics.uptimeSec) : '';
 
         let closingHtml = '';
         if (state === 'closing' && s.closing) {
@@ -239,6 +314,11 @@
             </div>
           `;
         }
+
+        const capPct = s.maxPlayers > 0 ? Math.min(100, Math.round((s.playerCount / s.maxPlayers) * 100)) : 0;
+        const capBarHtml = s.maxPlayers > 0
+          ? `<div class="cap-bar"><div class="cap-fill" style="width:${capPct}%"></div></div>`
+          : '';
 
         const playersHtml = Array.isArray(s.players) && s.players.length > 0
           ? `<div class="players-wrap">${s.players.map((p) => `<span class="player-chip">${escapeHtml(p.name)}${p.level != null ? ` Lv.${p.level}` : ''}</span>`).join('')}</div>`
@@ -260,7 +340,9 @@
             <div class="stats">
               <span>線上人數：<strong>${playerLabel}</strong></span>
               <span>延遲：<strong>${latencyText}</strong></span>
+              ${uptimeStr ? `<span>運行：<strong>${uptimeStr}</strong></span>` : ''}
             </div>
+            ${capBarHtml}
             ${playersHtml}
           </article>
         `;
@@ -314,7 +396,6 @@
 
     fetchOnce();
     connectSSE();
-    // 若處於倒數關服狀態，每秒刷新倒數秒數顯示
     setInterval(() => {
       if (latestServers.some((s) => s.state === 'closing')) {
         render();

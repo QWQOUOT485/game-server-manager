@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 import { createDefaultAdapters, getLocalIpv4Interfaces, LanDiscoveryService } from '@gsm/adapters';
 import { AgentServer } from '@gsm/agent-protocol';
 import {
@@ -104,6 +104,8 @@ let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let latestUpdateCheck: UpdateCheckResult | null = null;
+let updateStartupTimer: NodeJS.Timeout | null = null;
+let updateIntervalTimer: NodeJS.Timeout | null = null;
 
 function sendToRenderer(channel: string, payload: unknown): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -234,6 +236,27 @@ function initTray(): void {
   refreshTray();
 }
 
+async function runAutoUpdateCheck(includeSkipped = false): Promise<UpdateCheckResult | null> {
+  try {
+    const res = await updater.checkForUpdates({
+      currentVersion: currentAppVersion,
+      installMode: app.isPackaged ? 'unpacked' : 'dev',
+      includeSkipped,
+    });
+    latestUpdateCheck = res;
+    if (res.hasUpdate) {
+      sendToRenderer('agent:updateAvailable', {
+        result: res,
+        hasRunningServers: manager.hasRunningManagedServers(),
+      });
+    }
+    return res;
+  } catch (err) {
+    console.warn('[AgentUpdater] Check failed:', err instanceof Error ? err.message : String(err));
+    return null;
+  }
+}
+
 async function handleSafeQuit(): Promise<void> {
   if (isQuitting) return;
   if (manager.hasRunningManagedServers()) {
@@ -255,6 +278,8 @@ async function handleSafeQuit(): Promise<void> {
     await manager.shutdownAllManaged(10);
   }
   isQuitting = true;
+  if (updateStartupTimer) clearTimeout(updateStartupTimer);
+  if (updateIntervalTimer) clearInterval(updateIntervalTimer);
   smartOpsGuard.stop();
   scheduler.stop();
   lanDiscovery.stop();
@@ -267,36 +292,110 @@ async function handleSafeQuit(): Promise<void> {
 async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<void> {
   if (isQuitting) return;
   isQuitting = true;
-  smartOpsGuard.stop();
-  scheduler.stop();
-  lanDiscovery.stop();
-  manager.stopMonitoring();
-  if (manager.hasRunningManagedServers()) {
-    await Promise.race([
-      manager.shutdownAllManaged(5),
-      new Promise<void>((r) => setTimeout(r, 45_000)),
-    ]);
-  }
-  await Promise.race([agentServer.stop(), new Promise<void>((r) => setTimeout(r, 3000))]);
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.destroy();
-    mainWindow = null;
-  }
-  tray?.destroy();
-  app.releaseSingleInstanceLock();
 
-  const exePath = app.getPath('exe');
-  updater.spawnWindowsUpdateHelper({
-    pid: process.pid,
-    installMode: 'unpacked',
-    downloadedFile: downloaded.filePath,
-    targetPath: path.dirname(exePath),
-    relaunchExe: exePath,
-    runningExeDir: path.dirname(exePath),
-    workDir: path.dirname(downloaded.filePath),
-  });
-  await new Promise((r) => setTimeout(r, 300));
-  app.exit(0);
+  const logFile = path.join(app.getPath('temp'), 'gsm-last-update.log');
+  const writeNodeLog = (msg: string) => {
+    try {
+      fs.appendFileSync(logFile, `[${new Date().toISOString()}] [Node] ${msg}\r\n`, 'utf-8');
+    } catch {
+      // ignore log error
+    }
+  };
+  const withTimeout = (p: Promise<unknown>, ms = 3000) =>
+    Promise.race([p, new Promise<void>((resolve) => setTimeout(resolve, ms))]).catch(() => undefined);
+
+  let stoppedServices = false;
+  try {
+    const exePath = app.getPath('exe');
+    const targetPath = path.dirname(exePath);
+    const hasRunning = manager.hasRunningManagedServers();
+
+    try {
+      fs.writeFileSync(logFile, `=== Agent update started ${new Date().toISOString()} ===\r\n`, 'utf-8');
+    } catch {
+      // ignore
+    }
+    writeNodeLog(
+      `quitAndInstallUpdate ver=${downloaded.version} mode=unpacked exePath=${exePath} hasRunningServers=${hasRunning}`
+    );
+
+    if (updateStartupTimer) clearTimeout(updateStartupTimer);
+    if (updateIntervalTimer) clearInterval(updateIntervalTimer);
+    smartOpsGuard.stop();
+    scheduler.stop();
+    lanDiscovery.stop();
+    manager.stopMonitoring();
+    stoppedServices = true;
+
+    if (hasRunning) {
+      sendToRenderer('agent:updateProgress', {
+        stage: 'installing',
+        percent: 100,
+        transferredBytes: downloaded.sizeBytes,
+        totalBytes: downloaded.sizeBytes,
+        message: '正在安全存檔並倒數關閉執行中的伺服器...',
+      });
+      await withTimeout(manager.shutdownAllManaged(5), 45_000);
+      writeNodeLog('Managed server shutdown phase completed');
+    }
+
+    sendToRenderer('agent:updateProgress', {
+      stage: 'installing',
+      percent: 100,
+      transferredBytes: downloaded.sizeBytes,
+      totalBytes: downloaded.sizeBytes,
+      message: '正在啟動背景更新程序...',
+    });
+
+    // Verify background PowerShell updater ACTUALLY started BEFORE destroying UI and exiting
+    const { launcher } = await updater.spawnAndVerifyWindowsUpdateHelper({
+      pid: process.pid,
+      installMode: 'unpacked',
+      downloadedFile: downloaded.filePath,
+      targetPath,
+      relaunchExe: exePath,
+      runningExeDir: targetPath,
+      workDir: path.dirname(downloaded.filePath),
+    });
+    writeNodeLog(`Background updater verified started via launcher=${launcher}`);
+
+    await withTimeout(agentServer.stop(), 3000);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.destroy();
+      mainWindow = null;
+    }
+    tray?.destroy();
+
+    try {
+      app.releaseSingleInstanceLock();
+      writeNodeLog('Released single instance lock');
+    } catch (err) {
+      writeNodeLog(`releaseSingleInstanceLock error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    setTimeout(() => {
+      writeNodeLog('Calling app.exit(0)');
+      app.exit(0);
+    }, 250);
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    writeNodeLog(`FATAL quitAndInstallUpdate: ${errMsg}`);
+    isQuitting = false;
+    if (stoppedServices) {
+      manager.startMonitoring();
+      scheduler.start();
+      smartOpsGuard.start();
+      lanDiscovery.start();
+    }
+    sendToRenderer('agent:updateProgress', {
+      stage: 'installing',
+      percent: 100,
+      transferredBytes: downloaded.sizeBytes,
+      totalBytes: downloaded.sizeBytes,
+      message: `更新啟動失敗：${errMsg}`,
+    });
+    throw err;
+  }
 }
 
 function registerIpc(): void {
@@ -374,6 +473,13 @@ function registerIpc(): void {
     refreshTray();
     return ok;
   });
+  ipcMain.handle('agent:getUpdateState', () => ({
+    currentVersion: currentAppVersion,
+    installMode: app.isPackaged ? 'unpacked' : 'dev',
+    lastCheck: latestUpdateCheck,
+    hasRunningServers: manager.hasRunningManagedServers(),
+    logPath: path.join(app.getPath('temp'), 'gsm-last-update.log'),
+  }));
   ipcMain.handle('agent:checkUpdate', async () => {
     try {
       const res = await updater.checkForUpdates({
@@ -382,10 +488,36 @@ function registerIpc(): void {
         includeSkipped: true,
       });
       latestUpdateCheck = res;
-      return { ok: true, result: res };
+      return {
+        ok: true,
+        result: res,
+        hasRunningServers: manager.hasRunningManagedServers(),
+      };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
+  });
+  ipcMain.handle('agent:skipUpdate', (_evt, version: string) => {
+    updater.skipVersion(version);
+    if (latestUpdateCheck?.latestVersion === String(version || '').replace(/^v/i, '')) {
+      latestUpdateCheck = { ...latestUpdateCheck, hasUpdate: false, skipped: true };
+    }
+    return true;
+  });
+  ipcMain.handle('agent:openExternalUrl', async (_evt, url: string) => {
+    if (url && /^https?:\/\//i.test(url)) {
+      await shell.openExternal(url);
+    }
+    return true;
+  });
+  ipcMain.handle('agent:openUpdateLog', async () => {
+    const logPath = path.join(app.getPath('temp'), 'gsm-last-update.log');
+    if (fs.existsSync(logPath)) {
+      await shell.openPath(logPath);
+      return true;
+    }
+    await shell.openPath(app.getPath('temp'));
+    return false;
   });
   ipcMain.handle('agent:installUpdate', async () => {
     try {
@@ -399,13 +531,14 @@ function registerIpc(): void {
             });
       if (!check.hasUpdate) return { ok: false, error: '目前已是最新版本' };
       const workDir = path.join(app.getPath('temp'), `gsm-agent-update-${check.latestVersion}`);
+      fs.rmSync(workDir, { recursive: true, force: true });
       const downloaded = await updater.downloadUpdateAsset(check, workDir, (evt) => {
         sendToRenderer('agent:updateProgress', evt);
       });
       if (!app.isPackaged) {
         return { ok: true, devMode: true, filePath: downloaded.filePath };
       }
-      setTimeout(() => void quitAndInstallUpdate(downloaded), 250);
+      await quitAndInstallUpdate(downloaded);
       return { ok: true, installing: true };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -442,6 +575,11 @@ void app.whenReady().then(async () => {
   registerIpc();
   createWindow();
   initTray();
+
+  if (config.autoCheckUpdates !== false) {
+    updateStartupTimer = setTimeout(() => void runAutoUpdateCheck(false), 6000);
+    updateIntervalTimer = setInterval(() => void runAutoUpdateCheck(false), 4 * 60 * 60 * 1000);
+  }
 });
 
 export type { ServerLifecycleState };

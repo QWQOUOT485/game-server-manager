@@ -23,7 +23,11 @@ function makeTempDir(prefix: string): string {
 
 afterEach(() => {
   while (tempDirs.length > 0) {
-    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+    try {
+      fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+    } catch {
+      // ignore transient Windows lock from detached updater cleanup
+    }
   }
 });
 
@@ -57,6 +61,18 @@ describe('AppUpdater framework', () => {
 
     const unpackedPick = selectReleaseAsset(assets, 'unpacked');
     expect(unpackedPick.asset?.name).toBe('GameServerManager-0.2.1-win-x64.zip');
+
+    const dualAssets: GitHubReleaseAsset[] = [
+      { name: 'GameServerManager-0.5.1-win-x64.zip', size: 200, downloadUrl: 'm1', apiUrl: 'ma1' },
+      { name: 'GSM-Agent-0.5.1-win-x64.zip', size: 180, downloadUrl: 'a1', apiUrl: 'aa1' },
+      { name: 'SHA256SUMS.txt', size: 50, downloadUrl: 's1', apiUrl: 'sa1' },
+    ];
+    expect(selectReleaseAsset(dualAssets, 'unpacked', 'GameServerManager').asset?.name).toBe(
+      'GameServerManager-0.5.1-win-x64.zip'
+    );
+    expect(selectReleaseAsset(dualAssets, 'unpacked', 'GSM-Agent').asset?.name).toBe(
+      'GSM-Agent-0.5.1-win-x64.zip'
+    );
   });
 
   it('checks updates, handles skipped versions, and explains private repo 404', async () => {
@@ -222,9 +238,13 @@ describe('AppUpdater framework', () => {
       installMode: 'unpacked',
       downloadedFile: 'C:\\Temp\\update.zip',
       targetPath: 'D:\\Apps\\win-unpacked',
-      relaunchExe: 'D:\\Apps\\win-unpacked\\Game Server Manager.exe',
+      relaunchExe: 'D:\\Apps\\win-unpacked\\GSM Agent.exe',
       workDir: 'C:\\Temp\\upd2',
     });
+    expect(unpackedScript).toContain('ps-started.flag');
+    expect(unpackedScript).toContain('GetFileNameWithoutExtension($exe)');
+    expect(unpackedScript).toContain('$targetPrefix = $targetClean + "\\"');
+    expect(unpackedScript).toContain('Unblock-File');
     expect(unpackedScript).toContain('ZipFile]::ExtractToDirectory');
     expect(unpackedScript).toContain('Expand-Archive');
     expect(unpackedScript).toContain('robocopy');
@@ -367,5 +387,64 @@ describe('AppUpdater framework', () => {
       expect(fs.readFileSync(targetExe, 'utf-8')).toBe('NEW-WSCRIPT-BINARY-v0.4.2');
       expect(fs.readFileSync(logFile, 'utf-8')).toContain('[PS] Portable update finished');
     }, 20_000);
+
+    it('verifies background updater startup via spawnAndVerifyWindowsUpdateHelper for unpacked Agent zip', async () => {
+      const root = makeTempDir('gsm-e2e-agent-verify-');
+      const targetDir = path.join(root, 'win-unpacked');
+      const workDir = path.join(root, 'work');
+      const srcNewDir = path.join(root, 'src-new');
+      fs.mkdirSync(path.join(targetDir, 'resources'), { recursive: true });
+      fs.mkdirSync(path.join(targetDir, 'gsm-data'), { recursive: true });
+      fs.mkdirSync(path.join(srcNewDir, 'resources'), { recursive: true });
+      fs.mkdirSync(workDir, { recursive: true });
+
+      fs.writeFileSync(path.join(targetDir, 'resources', 'app.asar'), 'OLD-AGENT-0.5.0');
+      fs.writeFileSync(path.join(targetDir, 'gsm-data', 'keep.txt'), 'agent-data');
+      fs.writeFileSync(path.join(srcNewDir, 'resources', 'app.asar'), 'NEW-AGENT-0.5.2');
+      const relaunchCmd = path.join(targetDir, 'relaunch-agent.cmd');
+      const markerOut = path.join(root, 'relaunched-agent.txt');
+      const cmdContent = `@echo off\r\necho AGENT_OK > "${markerOut}"\r\n`;
+      fs.writeFileSync(relaunchCmd, cmdContent);
+      fs.writeFileSync(path.join(srcNewDir, 'relaunch-agent.cmd'), cmdContent);
+
+      const zipPath = path.join(workDir, 'GSM-Agent-0.5.2-win-x64.zip');
+      execFileSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-Command',
+          `Compress-Archive -Path '${srcNewDir}\\*' -DestinationPath '${zipPath}' -Force`,
+        ],
+        { stdio: 'pipe' }
+      );
+
+      const updater = new AppUpdater({ repo: 'QWQOUOT485/game-server-manager', assetPrefix: 'GSM-Agent' });
+      const { scriptPath, launcher } = await updater.spawnAndVerifyWindowsUpdateHelper({
+        pid: 999999,
+        installMode: 'unpacked',
+        downloadedFile: zipPath,
+        targetPath: targetDir,
+        relaunchExe: relaunchCmd,
+        runningExeDir: targetDir,
+        workDir,
+      });
+      expect(fs.existsSync(scriptPath)).toBe(true);
+      expect(['wscript', 'powershell', 'cmd']).toContain(launcher);
+
+      const deadline = Date.now() + 20_000;
+      while (Date.now() < deadline) {
+        if (
+          fs.existsSync(markerOut) &&
+          fs.readFileSync(path.join(targetDir, 'resources', 'app.asar'), 'utf-8') === 'NEW-AGENT-0.5.2'
+        ) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+
+      expect(fs.existsSync(markerOut)).toBe(true);
+      expect(fs.readFileSync(path.join(targetDir, 'resources', 'app.asar'), 'utf-8')).toBe('NEW-AGENT-0.5.2');
+      expect(fs.readFileSync(path.join(targetDir, 'gsm-data', 'keep.txt'), 'utf-8')).toBe('agent-data');
+    }, 25_000);
   }
 });

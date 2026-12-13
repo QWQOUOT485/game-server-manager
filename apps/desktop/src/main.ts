@@ -369,6 +369,25 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
       writeNodeLog('Managed server shutdown phase completed');
     }
 
+    sendToRenderer('gsm:updateProgress', {
+      stage: 'installing',
+      percent: 100,
+      transferredBytes: downloaded.sizeBytes,
+      totalBytes: downloaded.sizeBytes,
+      message: '正在啟動背景更新程序...',
+    });
+
+    const { launcher } = await updater.spawnAndVerifyWindowsUpdateHelper({
+      pid: process.pid,
+      installMode: 'unpacked',
+      downloadedFile: downloaded.filePath,
+      targetPath,
+      relaunchExe: exePath,
+      runningExeDir,
+      workDir: path.dirname(downloaded.filePath),
+    });
+    writeNodeLog(`Background updater verified started via launcher=${launcher}`);
+
     await Promise.all([
       discordBot ? withTimeout(discordBot.stop()) : Promise.resolve(),
       agentServer ? withTimeout(agentServer.stop()) : Promise.resolve(),
@@ -387,17 +406,7 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
       writeNodeLog(`releaseSingleInstanceLock error: ${err instanceof Error ? err.message : String(err)}`);
     }
 
-    updater.spawnWindowsUpdateHelper({
-      pid: process.pid,
-      installMode: 'unpacked',
-      downloadedFile: downloaded.filePath,
-      targetPath,
-      relaunchExe: exePath,
-      runningExeDir,
-      workDir: path.dirname(downloaded.filePath),
-    });
-
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => setTimeout(resolve, 250));
     writeNodeLog('Calling app.exit(0)');
     app.exit(0);
   } catch (err) {

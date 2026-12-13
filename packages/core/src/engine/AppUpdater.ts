@@ -194,12 +194,15 @@ export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): stri
     `$runningExeDir = '${runningDirPs}'`,
     `$workDir = '${workDirPs}'`,
     "$logFile = Join-Path $env:TEMP 'gsm-last-update.log'",
+    "$startedFlag = Join-Path $workDir 'ps-started.flag'",
+    'try { Set-Content -LiteralPath $startedFlag -Value $PID -ErrorAction SilentlyContinue } catch {}',
     'function Write-UpdLog([string]$msg) { Add-Content -LiteralPath $logFile -Value ("[" + (Get-Date -Format "s") + "] [PS] " + $msg) -ErrorAction SilentlyContinue }',
-    'Write-UpdLog "=== PowerShell updater started ==="',
+    'Write-UpdLog "=== PowerShell updater started (PID=$PID) ==="',
     'function Invoke-Relaunch([string]$exe, [string]$wd) {',
     '  Start-Sleep -Milliseconds 1200',
     '  Unblock-File -LiteralPath $exe -ErrorAction SilentlyContinue',
-    '  Write-UpdLog "Relaunching: $exe (cwd=$wd)"',
+    '  $expectedProcName = [System.IO.Path]::GetFileNameWithoutExtension($exe)',
+    '  Write-UpdLog "Relaunching: $exe (cwd=$wd procName=$expectedProcName)"',
     '  $launched = $false',
     '  try {',
     '    $shell = New-Object -ComObject WScript.Shell',
@@ -222,7 +225,7 @@ export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): stri
     '  }',
     '  if ($exe.EndsWith(".exe", [System.StringComparison]::OrdinalIgnoreCase)) {',
     '    Start-Sleep -Milliseconds 2500',
-    '    $alive = Get-Process -ErrorAction SilentlyContinue | Where-Object { ($_.Path -and $_.Path.Equals($exe, [System.StringComparison]::OrdinalIgnoreCase)) -or $_.ProcessName -eq "Game Server Manager" }',
+    '    $alive = Get-Process -ErrorAction SilentlyContinue | Where-Object { ($_.Path -and $_.Path.Equals($exe, [System.StringComparison]::OrdinalIgnoreCase)) -or ($expectedProcName -and $_.ProcessName -eq $expectedProcName) }',
     '    if (-not $alive) {',
     '      Write-UpdLog "Target process not detected after 2.5s; retrying relaunch via Start-Process"',
     '      try {',
@@ -316,17 +319,30 @@ export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): stri
     `$targetDir = '${targetPs}'`,
     `$zipFile = '${downloadedPs}'`,
     '$extractDir = Join-Path $workDir "extracted"',
+    '$targetClean = $targetDir.TrimEnd("\\")',
+    '$targetPrefix = $targetClean + "\\"',
     '',
     'try {',
-    '  Write-UpdLog "Unpacked update targetDir=$targetDir zip=$zipFile pid=$targetPid"',
-    '  for ($i = 0; $i -lt 90; $i++) {',
+    '  Write-UpdLog "Unpacked update targetDir=$targetClean zip=$zipFile pid=$targetPid"',
+    '  for ($i = 0; $i -lt 20; $i++) {',
     '    $mainAlive = Get-Process -Id $targetPid -ErrorAction SilentlyContinue',
-    '    $treeAlive = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($targetDir, [System.StringComparison]::OrdinalIgnoreCase) }',
+    '    $treeAlive = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($targetPrefix, [System.StringComparison]::OrdinalIgnoreCase) }',
     '    if (-not $mainAlive -and -not $treeAlive) { break }',
     '    Start-Sleep -Milliseconds 500',
     '  }',
-    '  Start-Sleep -Milliseconds 600',
+    '  $staleMain = Get-Process -Id $targetPid -ErrorAction SilentlyContinue',
+    '  $staleTree = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($targetPrefix, [System.StringComparison]::OrdinalIgnoreCase) })',
+    '  if ($staleMain -or $staleTree.Count -gt 0) {',
+    '    $stalePids = @()',
+    '    if ($staleMain) { $stalePids += $staleMain.Id }',
+    '    foreach ($sp in $staleTree) { if ($stalePids -notcontains $sp.Id) { $stalePids += $sp.Id } }',
+    '    Write-UpdLog ("Force-stopping leftover processes locking targetDir: " + ($stalePids -join ", "))',
+    '    foreach ($spid in $stalePids) { Stop-Process -Id $spid -Force -ErrorAction SilentlyContinue }',
+    '    Start-Sleep -Milliseconds 1000',
+    '  }',
+    '  Start-Sleep -Milliseconds 400',
     '',
+    '  Unblock-File -LiteralPath $zipFile -ErrorAction SilentlyContinue',
     '  if (Test-Path -LiteralPath $extractDir) {',
     '    Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue',
     '  }',
@@ -341,7 +357,6 @@ export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): stri
     '  }',
     '',
     '  $extractClean = $extractDir.TrimEnd("\\")',
-    '  $targetClean = $targetDir.TrimEnd("\\")',
     '  $roboOut = & robocopy $extractClean $targetClean /E /IS /IT /R:20 /W:1 /NP /NFL /NDL /XD gsm-data profiles backups data logs crash-logs /XF .env',
     '  $rc = $LASTEXITCODE',
     '  Write-UpdLog ("robocopy exit=" + $rc)',
@@ -350,6 +365,7 @@ export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): stri
     '    throw ("robocopy failed with exit code " + $rc)',
     '  }',
     '',
+    '  Get-ChildItem -LiteralPath $targetClean -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Unblock-File -LiteralPath $_.FullName -ErrorAction SilentlyContinue }',
     '  Unblock-File -LiteralPath $relaunchExe -ErrorAction SilentlyContinue',
     '  Invoke-Relaunch $relaunchExe $targetClean',
     '  Start-Sleep -Milliseconds 500',
@@ -557,12 +573,15 @@ export class AppUpdater {
           }
           const percent =
             totalBytes > 0 ? Math.min(99, Math.round((transferredBytes / totalBytes) * 100)) : 0;
+          const gotMB = (transferredBytes / (1024 * 1024)).toFixed(1);
+          const sizeLabel =
+            totalBytes > 0 ? `${gotMB} / ${(totalBytes / (1024 * 1024)).toFixed(1)} MB` : `${gotMB} MB`;
           onProgress?.({
             stage: 'downloading',
             percent,
             transferredBytes,
             totalBytes,
-            message: `正在下載 ${check.asset.name}...`,
+            message: `正在下載 ${check.asset.name} (${sizeLabel})...`,
           });
         }
       }
@@ -624,6 +643,8 @@ export class AppUpdater {
 
   spawnWindowsUpdateHelper(opts: WindowsUpdateScriptOptions): string {
     fs.mkdirSync(opts.workDir, { recursive: true });
+    const startedFlag = path.join(opts.workDir, 'ps-started.flag');
+    fs.rmSync(startedFlag, { force: true });
     const scriptPath = path.join(opts.workDir, 'apply-update.ps1');
     const scriptContent = buildWindowsUpdateScript(opts);
     // Write UTF-8 with BOM so Windows PowerShell 5.1 reads non-ASCII paths cleanly
@@ -690,5 +711,111 @@ export class AppUpdater {
     }
     child.unref();
     return scriptPath;
+  }
+
+  async spawnAndVerifyWindowsUpdateHelper(
+    opts: WindowsUpdateScriptOptions,
+    timeoutMs = 2500
+  ): Promise<{ scriptPath: string; launcher: 'wscript' | 'powershell' | 'cmd' }> {
+    const startedFlag = path.join(opts.workDir, 'ps-started.flag');
+    const logFile = path.join(os.tmpdir(), 'gsm-last-update.log');
+    const writeLog = (msg: string) => {
+      try {
+        fs.appendFileSync(logFile, `[${new Date().toISOString()}] [Node] ${msg}\r\n`, 'utf-8');
+      } catch {
+        // ignore
+      }
+    };
+    const waitForStartedFlag = async (limitMs: number): Promise<boolean> => {
+      const deadline = Date.now() + limitMs;
+      while (Date.now() < deadline) {
+        if (fs.existsSync(startedFlag)) return true;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return fs.existsSync(startedFlag);
+    };
+
+    const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+    const systemPs = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const psExe = fs.existsSync(systemPs) ? systemPs : 'powershell.exe';
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.PORTABLE_EXECUTABLE_FILE;
+    delete cleanEnv.PORTABLE_EXECUTABLE_DIR;
+    delete cleanEnv.PORTABLE_EXECUTABLE_APP_FILENAME;
+    delete cleanEnv.ELECTRON_RUN_AS_NODE;
+
+    // 1) Primary: wscript.exe + UTF-16 LE VBS
+    const scriptPath = this.spawnWindowsUpdateHelper(opts);
+    if (await waitForStartedFlag(timeoutMs)) {
+      writeLog('Verified background PowerShell updater started via wscript');
+      return { scriptPath, launcher: 'wscript' };
+    }
+
+    // 2) Fallback: direct powershell.exe
+    writeLog('wscript launcher did not create ps-started.flag in time; trying direct powershell.exe');
+    try {
+      const psChild = spawn(
+        psExe,
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
+        {
+          cwd: opts.workDir,
+          env: cleanEnv,
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        }
+      );
+      psChild.on('error', (err) => writeLog(`powershell fallback error: ${err.message}`));
+      psChild.unref();
+      if (await waitForStartedFlag(timeoutMs)) {
+        writeLog('Verified background PowerShell updater started via powershell');
+        return { scriptPath, launcher: 'powershell' };
+      }
+    } catch (err) {
+      writeLog(`powershell fallback threw: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    // 3) Fallback: cmd.exe start
+    writeLog('powershell fallback did not create ps-started.flag in time; trying cmd.exe start');
+    try {
+      const cmdChild = spawn(
+        'cmd.exe',
+        [
+          '/d',
+          '/c',
+          'start',
+          '""',
+          '/min',
+          psExe,
+          '-NoProfile',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-WindowStyle',
+          'Hidden',
+          '-File',
+          scriptPath,
+        ],
+        {
+          cwd: opts.workDir,
+          env: cleanEnv,
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        }
+      );
+      cmdChild.on('error', (err) => writeLog(`cmd fallback error: ${err.message}`));
+      cmdChild.unref();
+      if (await waitForStartedFlag(timeoutMs)) {
+        writeLog('Verified background PowerShell updater started via cmd');
+        return { scriptPath, launcher: 'cmd' };
+      }
+    } catch (err) {
+      writeLog(`cmd fallback threw: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    writeLog('ERROR: All updater launchers (wscript/powershell/cmd) failed to start PowerShell');
+    throw new Error(
+      '無法啟動背景更新程序（已嘗試 wscript / powershell / cmd），請點「查看更新日誌」或「前往 GitHub」手動下載更新'
+    );
   }
 }

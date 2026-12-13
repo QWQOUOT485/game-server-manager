@@ -29,6 +29,17 @@
       </div>
     </header>
 
+    <div id="update-banner" class="update-banner hidden" role="button" tabindex="0">
+      <div class="update-banner-left">
+        <span class="update-dot"></span>
+        <div>
+          <div class="update-banner-title" id="update-banner-title">發現新版本可更新</div>
+          <div class="update-banner-sub" id="update-banner-sub">點擊查看更新內容並自動升級</div>
+        </div>
+      </div>
+      <span class="update-banner-cta">立即檢視 →</span>
+    </div>
+
     <section class="card pairing-card">
       <div class="pairing-left">
         <div class="label">主控端配對金鑰（請在主電腦「機台看板」輸入此金鑰）</div>
@@ -108,6 +119,63 @@
       </form>
     </section>
   </main>
+
+  <!-- 琉璃版本更新對話框 -->
+  <div id="modal-update" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-update-card">
+      <div class="upd-head">
+        <div>
+          <h3 id="upd-modal-title">發現新版本可更新</h3>
+          <p class="muted" id="upd-modal-sub">GitHub Releases 自動更新</p>
+        </div>
+        <span class="tag-pill" id="upd-mode-tag">綠色免安裝版</span>
+      </div>
+
+      <div class="upd-version-bar">
+        <div class="upd-ver-box">
+          <span class="muted">目前版本</span>
+          <strong id="upd-current-ver">v0.5.1</strong>
+        </div>
+        <div class="upd-arrow">→</div>
+        <div class="upd-ver-box upd-ver-latest">
+          <span class="muted">最新版本</span>
+          <strong id="upd-latest-ver">v0.5.1</strong>
+        </div>
+      </div>
+
+      <div class="field">
+        <span>更新內容說明</span>
+        <pre id="upd-notes" class="upd-notes">（無更新說明）</pre>
+      </div>
+
+      <div id="upd-running-warn" class="upd-warn hidden">
+        ⚠️ 偵測到本機仍有託管伺服器運行中！點選「立即下載並更新」會在套用前自動進行安全存檔與倒數關服。
+      </div>
+
+      <div id="upd-progress-box" class="upd-progress-box hidden">
+        <div class="upd-progress-head">
+          <span id="upd-progress-msg" class="muted">準備下載...</span>
+          <span id="upd-progress-pct">0%</span>
+        </div>
+        <div class="upd-progress-track">
+          <div id="upd-progress-fill" class="upd-progress-fill" style="width: 0%;"></div>
+        </div>
+      </div>
+
+      <div id="upd-error-box" class="upd-error hidden">
+        <div id="upd-error-text"></div>
+        <button type="button" id="btn-upd-open-log" class="btn btn-secondary btn-sm">查看更新日誌</button>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" id="btn-upd-skip" class="btn btn-secondary">跳過此版本</button>
+        <button type="button" id="btn-upd-open-gh" class="btn btn-secondary">前往 GitHub</button>
+        <button type="button" id="btn-upd-later" class="btn btn-secondary">稍後提醒</button>
+        <button type="button" id="btn-upd-install" class="btn btn-primary">立即下載並更新</button>
+      </div>
+    </div>
+  </div>
 
   <div id="toast" class="toast hidden"></div>
   <script src="./agent.js"></script>

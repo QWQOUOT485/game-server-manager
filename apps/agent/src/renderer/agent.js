@@ -1,6 +1,109 @@
 (() => {
   let state = null;
   let toastTimer = null;
+  let currentUpdateCheck = null;
+  let isUpdating = false;
+
+  const MODE_LABEL = {
+    unpacked: '綠色免安裝版',
+    dev: '開發模式 (Dev)',
+  };
+
+  function formatSizeMB(bytes) {
+    if (!bytes || bytes <= 0) return '';
+    return `（${(bytes / (1024 * 1024)).toFixed(1)} MB）`;
+  }
+
+  function updateBanner(check) {
+    const banner = document.getElementById('update-banner');
+    if (!banner) return;
+    if (check?.hasUpdate) {
+      currentUpdateCheck = check;
+      document.getElementById('update-banner-title').textContent =
+        `✨ 發現新版本 v${check.latestVersion} 可更新`;
+      document.getElementById('update-banner-sub').textContent =
+        check.asset ? `${check.asset.name}${formatSizeMB(check.asset.size)} · 點擊查看更新內容` : '點擊查看更新內容並升級';
+      banner.classList.remove('hidden');
+    } else {
+      banner.classList.add('hidden');
+    }
+  }
+
+  function setUpdateError(msg) {
+    const box = document.getElementById('upd-error-box');
+    const text = document.getElementById('upd-error-text');
+    if (!box || !text) return;
+    if (!msg) {
+      text.textContent = '';
+      box.classList.add('hidden');
+    } else {
+      text.textContent = msg;
+      box.classList.remove('hidden');
+    }
+  }
+
+  function showUpdateModal(check, hasRunningServers = false) {
+    if (!check) return;
+    currentUpdateCheck = check;
+    const modal = document.getElementById('modal-update');
+    if (!modal) return;
+
+    document.getElementById('upd-modal-title').textContent =
+      check.releaseName || `發現新版本 v${check.latestVersion}`;
+    document.getElementById('upd-modal-sub').textContent = check.asset
+      ? `安裝檔：${check.asset.name}${formatSizeMB(check.asset.size)}`
+      : '請確認 GitHub Release 資產清單';
+    document.getElementById('upd-mode-tag').textContent =
+      MODE_LABEL[check.installMode] || check.installMode;
+    document.getElementById('upd-current-ver').textContent = `v${check.currentVersion}`;
+    document.getElementById('upd-latest-ver').textContent = `v${check.latestVersion}`;
+    document.getElementById('upd-notes').textContent =
+      (check.releaseNotes || '').trim() || '（此版本未提供額外更新說明）';
+
+    document.getElementById('upd-running-warn')?.classList.toggle('hidden', !hasRunningServers);
+    if (!isUpdating) {
+      document.getElementById('upd-progress-box')?.classList.add('hidden');
+      setUpdateError('');
+    }
+
+    const installBtn = document.getElementById('btn-upd-install');
+    if (installBtn) {
+      installBtn.disabled = !check.asset || isUpdating;
+      installBtn.textContent = check.installMode === 'dev' ? '下載新版檔案 (Dev測試)' : '立即下載並更新';
+    }
+    modal.classList.remove('hidden');
+  }
+
+  function hideUpdateModal() {
+    if (isUpdating) return;
+    document.getElementById('modal-update')?.classList.add('hidden');
+  }
+
+  async function triggerCheckUpdate() {
+    const btn = document.getElementById('btn-check-update');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '檢查中...';
+    }
+    try {
+      const res = await window.gsmAgent.checkUpdate();
+      if (!res?.ok || !res.result) {
+        showToast(`檢查更新失敗：${res?.error || '未知錯誤'}`);
+        return;
+      }
+      updateBanner(res.result);
+      if (res.result.hasUpdate) {
+        showUpdateModal(res.result, Boolean(res.hasRunningServers));
+      } else {
+        showToast(`目前 v${res.result.currentVersion} 已是最新版本`);
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '檢查更新';
+      }
+    }
+  }
 
   function showToast(msg) {
     const el = document.getElementById('toast');
@@ -163,25 +266,123 @@
       );
       document.getElementById('editor-card').classList.add('hidden');
     });
-    document.getElementById('btn-check-update').addEventListener('click', async () => {
-      const res = await window.gsmAgent.checkUpdate();
-      if (!res?.ok) {
-        showToast(`檢查更新失敗：${res?.error || '未知錯誤'}`);
-        return;
+    document.getElementById('btn-check-update').addEventListener('click', () => {
+      void triggerCheckUpdate();
+    });
+
+    const openBannerModal = async () => {
+      if (currentUpdateCheck) {
+        const s = await window.gsmAgent.getUpdateState();
+        showUpdateModal(currentUpdateCheck, Boolean(s?.hasRunningServers));
+      } else {
+        await triggerCheckUpdate();
       }
-      if (!res.result.hasUpdate) {
-        showToast(`目前 v${res.result.currentVersion} 已是最新版本`);
-        return;
+    };
+    document.getElementById('update-banner')?.addEventListener('click', () => void openBannerModal());
+    document.getElementById('update-banner')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        void openBannerModal();
       }
-      if (!confirm(`發現新版本 v${res.result.latestVersion}，要立即下載更新並自動重啟嗎？`)) return;
-      showToast('正在下載更新...');
-      const inst = await window.gsmAgent.installUpdate();
-      if (!inst?.ok) showToast(`更新失敗：${inst?.error || '未知錯誤'}`);
-      else showToast(inst.devMode ? '開發模式下載測試完成' : '下載完成，即將自動重啟！');
+    });
+
+    document.getElementById('btn-upd-later')?.addEventListener('click', hideUpdateModal);
+    document.querySelector('#modal-update .modal-backdrop')?.addEventListener('click', hideUpdateModal);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') hideUpdateModal();
+    });
+
+    document.getElementById('btn-upd-open-gh')?.addEventListener('click', () => {
+      if (currentUpdateCheck?.releaseUrl) {
+        void window.gsmAgent.openExternalUrl(currentUpdateCheck.releaseUrl);
+      }
+    });
+    document.getElementById('btn-upd-open-log')?.addEventListener('click', () => {
+      void window.gsmAgent.openUpdateLog();
+    });
+    document.getElementById('btn-upd-skip')?.addEventListener('click', async () => {
+      if (!currentUpdateCheck?.latestVersion || isUpdating) return;
+      await window.gsmAgent.skipUpdate(currentUpdateCheck.latestVersion);
+      updateBanner(null);
+      hideUpdateModal();
+      showToast(`已跳過 v${currentUpdateCheck.latestVersion} 提醒`);
+    });
+
+    document.getElementById('btn-upd-install')?.addEventListener('click', async () => {
+      if (isUpdating) return;
+      isUpdating = true;
+      setUpdateError('');
+
+      const installBtn = document.getElementById('btn-upd-install');
+      const skipBtn = document.getElementById('btn-upd-skip');
+      const laterBtn = document.getElementById('btn-upd-later');
+      if (installBtn) {
+        installBtn.disabled = true;
+        installBtn.textContent = '正在下載更新...';
+      }
+      if (skipBtn) skipBtn.disabled = true;
+      if (laterBtn) laterBtn.disabled = true;
+
+      const box = document.getElementById('upd-progress-box');
+      if (box) box.classList.remove('hidden');
+
+      let stayLocked = false;
+      try {
+        const res = await window.gsmAgent.installUpdate();
+        if (!res?.ok) {
+          setUpdateError(`更新失敗：${res?.error || '未知錯誤'}`);
+          if (installBtn) installBtn.textContent = '重試更新';
+          return;
+        }
+        if (res.devMode) {
+          isUpdating = false;
+          hideUpdateModal();
+          showToast(`開發模式下載測試完成：${res.filePath}`);
+        } else {
+          stayLocked = Boolean(res.installing);
+          if (stayLocked && installBtn) {
+            installBtn.textContent = '正在關閉並重啟...';
+          }
+          showToast('更新程序已啟動，即將自動重啟 GSM Agent！');
+        }
+      } catch (err) {
+        setUpdateError(`更新失敗：${err.message}`);
+        if (installBtn) installBtn.textContent = '重試更新';
+      } finally {
+        if (!stayLocked) {
+          isUpdating = false;
+          if (installBtn) installBtn.disabled = false;
+          if (skipBtn) skipBtn.disabled = false;
+          if (laterBtn) laterBtn.disabled = false;
+        }
+      }
     });
   }
 
   window.gsmAgent.onStateUpdated(render);
+  window.gsmAgent.onUpdateAvailable?.((payload) => {
+    const check = payload?.result || payload;
+    updateBanner(check);
+    showUpdateModal(check, Boolean(payload?.hasRunningServers));
+  });
+  window.gsmAgent.onUpdateProgress?.((evt) => {
+    const box = document.getElementById('upd-progress-box');
+    const msgEl = document.getElementById('upd-progress-msg');
+    const pctEl = document.getElementById('upd-progress-pct');
+    const fillEl = document.getElementById('upd-progress-fill');
+    if (box) box.classList.remove('hidden');
+    if (msgEl && evt.message) msgEl.textContent = evt.message;
+    const pct = Math.max(0, Math.min(100, Number(evt.percent || 0)));
+    if (pctEl) pctEl.textContent = `${pct}%`;
+    if (fillEl) fillEl.style.width = `${pct}%`;
+  });
+
   wire();
-  void window.gsmAgent.getState().then(render);
+  void window.gsmAgent.getState().then((s) => {
+    render(s);
+    if (s?.updateCheck?.hasUpdate) updateBanner(s.updateCheck);
+  });
+  void window.gsmAgent.getUpdateState?.().then((us) => {
+    if (us?.lastCheck?.hasUpdate) updateBanner(us.lastCheck);
+  });
 })();

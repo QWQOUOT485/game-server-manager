@@ -19,8 +19,13 @@ contextBridge.exposeInMainWorld('gsmAgent', {
   pickFile: () => ipcRenderer.invoke('agent:pickFile'),
   upsertProfile: (profile) => ipcRenderer.invoke('agent:upsertProfile', profile),
   deleteProfile: (id) => ipcRenderer.invoke('agent:deleteProfile', id),
+  getUpdateState: () => ipcRenderer.invoke('agent:getUpdateState'),
   checkUpdate: () => ipcRenderer.invoke('agent:checkUpdate'),
+  skipUpdate: (version) => ipcRenderer.invoke('agent:skipUpdate', version),
   installUpdate: () => ipcRenderer.invoke('agent:installUpdate'),
+  openExternalUrl: (url) => ipcRenderer.invoke('agent:openExternalUrl', url),
+  openUpdateLog: () => ipcRenderer.invoke('agent:openUpdateLog'),
   onStateUpdated: (cb) => subscribe('agent:stateUpdated', cb),
+  onUpdateAvailable: (cb) => subscribe('agent:updateAvailable', cb),
   onUpdateProgress: (cb) => subscribe('agent:updateProgress', cb),
 });

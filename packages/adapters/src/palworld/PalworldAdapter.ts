@@ -1,4 +1,3 @@
-import { exec } from 'node:child_process';
 import type {
   CommandChannel,
   ConsoleSignal,
@@ -9,6 +8,7 @@ import type {
   ServerProfile,
   ShutdownRequest,
 } from '@gsm/core';
+import { probeUdpPortLocal } from '../common/networkProbe.js';
 
 interface PalworldRestOptions {
   host?: string;
@@ -19,31 +19,6 @@ interface PalworldRestOptions {
 
 interface PalworldAdapterOptions {
   restApi?: PalworldRestOptions;
-}
-
-function checkUdpPortListening(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const cmd =
-      process.platform === 'win32'
-        ? `netstat -ano -p UDP | findstr :${port}`
-        : `ss -uln | grep :${port}`;
-
-    exec(cmd, { windowsHide: true }, (error, stdout) => {
-      if (error || !stdout) {
-        resolve(false);
-        return;
-      }
-      const matched = stdout
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean)
-        .some((line) => {
-          const parts = line.split(/\s+/);
-          return parts.some((p) => p.endsWith(`:${port}`));
-        });
-      resolve(matched);
-    });
-  });
 }
 
 export class PalworldAdapter implements GameAdapter {
@@ -66,8 +41,8 @@ export class PalworldAdapter implements GameAdapter {
 
   async probeStatus(profile: ServerProfile, channel: CommandChannel): Promise<ProbeResult> {
     const start = Date.now();
-    const udpOpen = await checkUdpPortListening(profile.network.port || 8211);
-    if (!udpOpen) {
+    const udpProbe = await probeUdpPortLocal(profile.network.port || 8211);
+    if (!udpProbe.reachable) {
       return { reachable: false };
     }
 

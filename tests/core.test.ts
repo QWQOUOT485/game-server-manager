@@ -200,6 +200,47 @@ describe('ServerManager 4-state lifecycle', () => {
 
     expect(states).toEqual(['starting', 'online', 'closing', 'offline']);
   });
+
+  it('reverts an external server from closing back to online if still reachable after grace window', async () => {
+    const rootDir = makeTempDir();
+    const manager = new ServerManager(loadGlobalConfig(rootDir));
+
+    const extAdapter: GameAdapter = {
+      kind: 'generic',
+      buildLaunchSpec: () => ({ command: process.execPath, args: ['-v'], cwd: rootDir }),
+      parseConsoleLine: () => ({ type: 'none' }),
+      probeStatus: async () => ({ reachable: true, playerCount: 1 }),
+      sendCommand: async () => {},
+      broadcast: async () => {},
+      saveWorld: async () => {},
+      gracefulShutdown: async () => {},
+    };
+    manager.registerAdapter(extAdapter);
+    manager.upsertProfile(
+      validateProfile({
+        id: 'ext-srv',
+        name: 'External Server',
+        adapter: 'generic',
+        launch: { workingDir: rootDir, executable: process.execPath, args: [] },
+      })
+    );
+
+    await manager.pollAllServers();
+    expect(manager.getSnapshot('ext-srv')?.state).toBe('online');
+
+    await manager.stopServer('ext-srv', { countdownSec: 0, message: 'test' });
+    expect(manager.getSnapshot('ext-srv')?.state).toBe('closing');
+
+    const realNow = Date.now;
+    Date.now = () => realNow() + 20_000;
+    try {
+      await manager.pollAllServers();
+    } finally {
+      Date.now = realNow;
+    }
+
+    expect(manager.getSnapshot('ext-srv')?.state).toBe('online');
+  });
 });
 
 async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<void> {

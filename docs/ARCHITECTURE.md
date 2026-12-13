@@ -89,11 +89,11 @@
 
 ---
 
-## 5. 關鍵實戰優化（對比舊版 `palworld-status`）
+## 5. 關鍵設計重點
 
 ### 5.1 Discord 頻道改名 Rate-Limit 防護
-Discord 限制單一頻道每 **10 分鐘最多改名 2 次**。舊版只要短時間內連續開關服就會觸發 429 卡死。
-新版在 `@gsm/discord-bot` 實作 **Per-Channel Debounce & Cooldown Queue**：
+Discord 限制單一頻道每 **10 分鐘最多改名 2 次**，短時間內連續開關服容易觸發 429 限速。
+`@gsm/discord-bot` 實作 **Per-Channel Debounce & Cooldown Queue**：
 - 短時間狀態快速跳動（例如 `offline → starting → online`）時合併為最新狀態。
 - 追蹤每個頻道的最近改名時間窗口；若達上限則排程延後執行，並在窗口恢復時套用「當下最新狀態」，確保最終一致性且絕不浪費請求。
 
@@ -110,4 +110,4 @@ Discord 限制單一頻道每 **10 分鐘最多改名 2 次**。舊版只要短�
 - 備份時將指定目錄（如 `world/`）壓縮為帶時間戳記的 `.zip` 存至 `backupDir`，並依 `maxKeep` 自動刪除最舊備份。
 
 ### 5.4 未來擴充點（Plugin Hooks）
-目前刻意保持核心純淨、不含 AI 模組；所有外部擴充（例如未來的離線語音控制、WebHook 通知、或 AI 客服）只要訂閱 `EventBus` 並呼叫 `ServerManager` 公開 API 即可零侵入接入。
+目前刻意保持核心純淨、不含 AI 或語音模組；所有外部擴充（例如 WebHook 通知或外部監控整合）只要訂閱 `EventBus` 並呼叫 `ServerManager` 公開 API 即可零侵入接入。

@@ -35,7 +35,7 @@
     "rcon": {
       "enabled": false,
       "port": 25575,
-      "passwordSecretRef": "SECRET_COBBLEMON_RCON_PASSWORD"
+      "passwordSecretRef": "SECRET_MC_RCON_PASSWORD"
     },
     "defaultShutdownCountdownSec": 30,
     "defaultShutdownMessage": "伺服器即將關閉，請盡快整理背包並下線保存進度"

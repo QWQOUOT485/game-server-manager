@@ -98,14 +98,22 @@ export class DiscordBotService {
 
     client.on(Events.InteractionCreate, async (interaction) => {
       if (!interaction.isChatInputCommand()) return;
-      await this.handleSlashCommand(interaction);
+      try {
+        await this.handleSlashCommand(interaction);
+      } catch (err) {
+        console.error('[DiscordBot] 處理 Slash 指令時發生錯誤:', err);
+      }
     });
 
     client.on(Events.MessageCreate, async (message) => {
       if (message.author.bot || !client.user) return;
       if (!message.mentions.has(client.user.id)) return;
-      const embeds = this.buildStatusEmbeds();
-      await message.reply({ embeds });
+      try {
+        const embeds = this.buildStatusEmbeds();
+        await message.reply({ embeds });
+      } catch (err) {
+        console.error('[DiscordBot] 回覆 @mention 訊息時發生錯誤:', err);
+      }
     });
 
     this.subscribeCoreEvents();

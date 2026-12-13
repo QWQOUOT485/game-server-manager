@@ -14,7 +14,7 @@
     "electron": "^34.2.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs'); fs.copyFileSync('src/preload.cjs','dist/preload.cjs'); fs.cpSync('src/renderer','dist/renderer',{recursive:true});\"",
+    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs'); fs.copyFileSync('src/preload.cjs','dist/preload.cjs'); fs.rmSync('dist/renderer',{recursive:true,force:true}); fs.cpSync('src/renderer','dist/renderer',{recursive:true});\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "electron ."
   }

@@ -45,7 +45,7 @@ export interface GsmEventMap {
 
 /**
  * 強型別核心事件匯流排：串接 Core <-> Desktop IPC <-> Discord Bot <-> Status Web
- * 未來任何外掛（如語音控制、WebHook 等）皆可透過訂閱此匯流排零侵入接入。
+ * 未來任何外掛（如 WebHook、外部監控整合等）皆可透過訂閱此匯流排零侵入接入。
  */
 export class TypedEventBus {
   private readonly emitter = new EventEmitter();

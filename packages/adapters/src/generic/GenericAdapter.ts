@@ -1,60 +1,20 @@
-import { exec } from 'node:child_process';
-import net from 'node:net';
-import type {
-  CommandChannel,
-  ConsoleSignal,
-  GameAdapter,
-  LaunchSpec,
-  ProbeResult,
-  ServerProfile,
-  ShutdownRequest,
+import {
+  sleep,
+  type CommandChannel,
+  type ConsoleSignal,
+  type GameAdapter,
+  type LaunchSpec,
+  type ProbeResult,
+  type ServerProfile,
+  type ShutdownRequest,
 } from '@gsm/core';
+import { probeTcpPort, probeUdpPortLocal } from '../common/networkProbe.js';
 
 interface GenericAdapterOptions {
   stopCommand?: string;
   saveCommand?: string;
   broadcastCommandPrefix?: string;
   readyPattern?: string;
-}
-
-function probeTcpPort(host: string, port: number, timeoutMs = 2500): Promise<ProbeResult> {
-  return new Promise((resolve) => {
-    const start = Date.now();
-    const socket = net.createConnection({ host, port });
-    let settled = false;
-    const finish = (reachable: boolean) => {
-      if (settled) return;
-      settled = true;
-      socket.destroy();
-      resolve(reachable ? { reachable: true, latencyMs: Math.max(1, Date.now() - start) } : { reachable: false });
-    };
-    socket.setTimeout(timeoutMs);
-    socket.on('connect', () => finish(true));
-    socket.on('timeout', () => finish(false));
-    socket.on('error', () => finish(false));
-  });
-}
-
-function probeUdpPortLocal(port: number): Promise<ProbeResult> {
-  return new Promise((resolve) => {
-    const cmd =
-      process.platform === 'win32'
-        ? `netstat -ano -p UDP | findstr :${port}`
-        : `ss -uln | grep :${port}`;
-
-    exec(cmd, { windowsHide: true }, (error, stdout) => {
-      if (error || !stdout) {
-        resolve({ reachable: false });
-        return;
-      }
-      const matched = stdout
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean)
-        .some((line) => line.split(/\s+/).some((p) => p.endsWith(`:${port}`)));
-      resolve({ reachable: matched });
-    });
-  });
 }
 
 export class GenericAdapter implements GameAdapter {
@@ -117,11 +77,11 @@ export class GenericAdapter implements GameAdapter {
     const opts = profile.adapterOptions as GenericAdapterOptions;
     if (request.countdownSec > 0) {
       await this.broadcast(profile, channel, `${request.message} (${request.countdownSec}s)`);
-      await new Promise((r) => setTimeout(r, request.countdownSec * 1000));
+      await sleep(request.countdownSec * 1000);
     }
     if (opts.saveCommand) {
       channel.writeStdin(opts.saveCommand);
-      await new Promise((r) => setTimeout(r, 1500));
+      await sleep(1500);
     }
     const stopCmd = opts.stopCommand || 'stop';
     if (!channel.writeStdin(stopCmd)) {

@@ -1,11 +1,12 @@
-import type {
-  CommandChannel,
-  ConsoleSignal,
-  GameAdapter,
-  LaunchSpec,
-  ProbeResult,
-  ServerProfile,
-  ShutdownRequest,
+import {
+  sleep,
+  type CommandChannel,
+  type ConsoleSignal,
+  type GameAdapter,
+  type LaunchSpec,
+  type ProbeResult,
+  type ServerProfile,
+  type ShutdownRequest,
 } from '@gsm/core';
 import { pingMinecraftServer } from './mcPing.js';
 import { sendRconCommand } from './rconClient.js';
@@ -168,8 +169,4 @@ function safeRegex(pattern: string, fallback: RegExp): RegExp {
   } catch {
     return fallback;
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }

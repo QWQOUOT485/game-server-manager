@@ -25,9 +25,6 @@ backups/
 *.log
 shutdown-state.json
 
-# Optional plugin assets
-vosk-model-*/
-
 # OS / Editor
 .DS_Store
 Thumbs.db

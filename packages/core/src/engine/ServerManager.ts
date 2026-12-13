@@ -19,6 +19,7 @@ import { BackupManager } from './BackupManager.js';
 import { writeCrashLog } from './CrashGuard.js';
 import { clearProcessMetricSample, probeProcessMetrics } from './MetricsProbe.js';
 import { ProcessRunner } from './ProcessRunner.js';
+import { sleep } from '../utils/time.js';
 
 interface ManagedServerRuntime {
   profile: ServerProfile;
@@ -455,8 +456,9 @@ export class ServerManager {
       if (!probe.reachable && !rt.runner.isRunning) {
         nextState = 'offline';
         rt.closing = undefined;
-      } else if (!rt.runner.isRunning && closingExpired && !probe.reachable) {
-        nextState = 'offline';
+      } else if (!rt.runner.isRunning && closingExpired && probe.reachable) {
+        // 外部伺服器關服倒數逾時但仍在線，回復為 online 避免永遠卡在 closing
+        nextState = 'online';
         rt.closing = undefined;
       }
     } else if (rt.runner.isRunning) {
@@ -664,8 +666,4 @@ export class ServerManager {
       rt.closingTimer = undefined;
     }
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }

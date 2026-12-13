@@ -191,6 +191,19 @@ export class RemoteNodeManager {
     return this.getNodeStatuses().find((s) => s.id === nodeId)!;
   }
 
+  disconnectNode(nodeId: string): boolean {
+    const rt = this.nodes.get(nodeId);
+    if (!rt) return false;
+    this.stopSingle(rt);
+    rt.state = 'offline';
+    rt.lastError = '已手動斷開連線';
+    rt.latencyMs = undefined;
+    rt.profiles.clear();
+    rt.snapshots.clear();
+    this.emitNodesChanged();
+    return true;
+  }
+
   removeNode(nodeId: string): boolean {
     const rt = this.nodes.get(nodeId);
     if (!rt) return false;
@@ -430,15 +443,24 @@ export class RemoteNodeManager {
     const rt = this.nodes.get(nodeId);
     if (rt) {
       rt.profiles.set(res.profile.id, res.profile);
+      this.emitNodesChanged();
     }
     return { ...res.profile, id: buildRemoteServerId(nodeId, res.profile.id) };
   }
 
-  async deleteProfile(nodeId: string, profileId: string): Promise<boolean> {
+  async deleteProfile(
+    nodeId: string,
+    profileId: string,
+    options?: { deleteFiles?: boolean }
+  ): Promise<boolean> {
+    const deleteFiles = options?.deleteFiles === true;
+    const qs = deleteFiles ? '?deleteFiles=1' : '';
     const res = await this.request<{ ok: boolean }>(
       nodeId,
       'DELETE',
-      `/api/v1/servers/${encodeURIComponent(profileId)}`
+      `/api/v1/servers/${encodeURIComponent(profileId)}${qs}`,
+      undefined,
+      deleteFiles ? 60_000 : 15_000
     );
     const rt = this.nodes.get(nodeId);
     if (rt && res.ok) {
@@ -461,7 +483,8 @@ export class RemoteNodeManager {
     nodeId: string,
     method: string,
     urlPath: string,
-    body?: unknown
+    body?: unknown,
+    timeoutMs = 15_000
   ): Promise<T> {
     const rt = this.nodes.get(nodeId);
     if (!rt) throw new Error(`找不到遠端機台: ${nodeId}`);
@@ -473,7 +496,7 @@ export class RemoteNodeManager {
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     rt.latencyMs = Math.max(1, Date.now() - start);
     const data = (await res.json().catch(() => ({}))) as T & { error?: string };

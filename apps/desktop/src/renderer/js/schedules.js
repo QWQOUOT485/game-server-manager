@@ -74,8 +74,10 @@
         if (cron && message) broadcasts.push({ cron, message });
       });
 
+      const base = { ...p };
+      delete base._remoteNode;
       const updated = {
-        ...p,
+        ...base,
         backup: {
           ...p.backup,
           cronSchedule: document.getElementById('sc-backup-cron').value.trim(),
@@ -98,8 +100,7 @@
 
       try {
         const saved = await window.gsm.upsertProfile(updated);
-        const idx = G.state.profiles.findIndex((x) => x.id === saved.id);
-        if (idx >= 0) G.state.profiles[idx] = saved;
+        G.syncUpsertedProfile(saved);
         populateScheduleForm(saved);
         G.showToast('排程設定已儲存並立即生效', 'success');
       } catch (err) {

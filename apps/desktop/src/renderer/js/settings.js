@@ -124,10 +124,13 @@
 
   async function saveProfileFromForm() {
     const id = document.getElementById('pf-id').value.trim();
-    if (!id || !/^[a-zA-Z0-9_-]+$/.test(id)) {
+    const isValidLocalId = /^[a-zA-Z0-9_-]+$/.test(id);
+    const isValidRemoteId = /^node::[a-zA-Z0-9_-]+::[a-zA-Z0-9_-]+$/.test(id);
+    if (!id || (!isValidLocalId && !isValidRemoteId)) {
       G.showToast('設定檔 ID 只能包含英數字、底線 (_) 與連字號 (-)', 'error');
       return null;
     }
+    const shortId = G.isRemoteServerId(id) ? id.split('::')[2] || id : id;
     const name = document.getElementById('pf-name').value.trim();
     if (!name) {
       G.showToast('請輸入伺服器顯示名稱', 'error');
@@ -142,7 +145,7 @@
       return null;
     }
 
-    const existing = G.state.profiles.find((p) => p.id === id);
+    const existing = G.getAllProfiles().find((p) => p.id === id);
     const argsText = document.getElementById('pf-args').value.trim();
     const args = argsText
       ? argsText
@@ -190,10 +193,10 @@
         statusChannelId: document.getElementById('pf-dc-status-ch').value.trim(),
         announceChannelId: document.getElementById('pf-dc-announce-ch').value.trim(),
         channelNames: {
-          online: document.getElementById('pf-dc-name-online').value.trim() || `🟢開-${id}`,
-          starting: document.getElementById('pf-dc-name-starting').value.trim() || `🟠啟動中-${id}`,
-          closing: document.getElementById('pf-dc-name-closing').value.trim() || `🟡關閉中-${id}`,
-          offline: document.getElementById('pf-dc-name-offline').value.trim() || `🔴關-${id}`,
+          online: document.getElementById('pf-dc-name-online').value.trim() || `🟢開-${shortId}`,
+          starting: document.getElementById('pf-dc-name-starting').value.trim() || `🟠啟動中-${shortId}`,
+          closing: document.getElementById('pf-dc-name-closing').value.trim() || `🟡關閉中-${shortId}`,
+          offline: document.getElementById('pf-dc-name-offline').value.trim() || `🔴關-${shortId}`,
         },
         notifyOnStart: existing?.discord?.notifyOnStart ?? true,
         notifyOnShutdown: existing?.discord?.notifyOnShutdown ?? true,
@@ -228,9 +231,7 @@
 
     try {
       const saved = await window.gsm.upsertProfile(payload);
-      const idx = G.state.profiles.findIndex((p) => p.id === saved.id);
-      if (idx >= 0) G.state.profiles[idx] = saved;
-      else G.state.profiles.push(saved);
+      G.syncUpsertedProfile(saved);
 
       G.showToast(`設定檔「${saved.name}」已儲存`, 'success');
       await G.selectProfile(saved.id);
@@ -473,14 +474,9 @@
       if (!p) return;
       if (!confirm(`確定要刪除伺服器設定檔「${p.name}」嗎？（不會刪除伺服器本體檔案）`)) return;
       try {
-        await window.gsm.deleteProfile(p.id);
-        G.state.profiles = G.state.profiles.filter((x) => x.id !== p.id);
-        G.state.snapshots.delete(p.id);
-        G.state.activeProfileId = G.state.profiles[0]?.id || null;
+        await window.gsm.deleteProfile(p.id, { deleteFiles: false });
         G.showToast(`已刪除設定檔「${p.name}」`, 'success');
-        G.renderSidebar();
-        G.renderHeaderAndMetrics();
-        if (G.state.activeProfileId) await G.selectProfile(G.state.activeProfileId);
+        await G.afterProfileRemoved(p.id);
       } catch (err) {
         G.showToast(err.message, 'error');
       }

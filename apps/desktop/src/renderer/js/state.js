@@ -44,6 +44,21 @@ window.GSM_APP = {
     return typeof id === 'string' && id.startsWith('node::');
   },
 
+  syncUpsertedProfile(saved) {
+    if (!saved || !saved.id) return;
+    const { state, isRemoteServerId } = window.GSM_APP;
+    if (isRemoteServerId(saved.id)) {
+      const idx = (state.remoteServers || []).findIndex((r) => r.remoteId === saved.id);
+      if (idx >= 0) {
+        state.remoteServers[idx] = { ...state.remoteServers[idx], profile: saved };
+      }
+      return;
+    }
+    const idx = state.profiles.findIndex((p) => p.id === saved.id);
+    if (idx >= 0) state.profiles[idx] = saved;
+    else state.profiles.push(saved);
+  },
+
   getAllProfiles() {
     const { profiles, remoteServers } = window.GSM_APP.state;
     return [

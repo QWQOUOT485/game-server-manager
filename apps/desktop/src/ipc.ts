@@ -290,23 +290,34 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   ipcMain.handle('gsm:upsertProfile', (_evt, profile: ServerProfile) => {
     const remote = parseRemoteServerId(profile.id);
     if (remote) {
-      return remoteNodes.upsertProfile(remote.nodeId, { ...profile, id: remote.profileId });
+      const cleaned = { ...(profile as ServerProfile & { _remoteNode?: unknown }) };
+      delete cleaned._remoteNode;
+      return remoteNodes.upsertProfile(remote.nodeId, { ...cleaned, id: remote.profileId });
     }
     const saved = manager.upsertProfile(profile);
     scheduler.reloadProfiles();
     void deps.getDiscordBot()?.syncProfileChannel(saved.id, false);
     deps.refreshTray();
+    if (saved.enabled) {
+      void manager.pollAllServers();
+    }
     return saved;
   });
 
-  ipcMain.handle('gsm:deleteProfile', (_evt, profileId: string) => {
-    const remote = parseRemoteServerId(profileId);
-    if (remote) return remoteNodes.deleteProfile(remote.nodeId, remote.profileId);
-    const ok = manager.removeProfile(profileId);
-    scheduler.reloadProfiles();
-    deps.refreshTray();
-    return ok;
-  });
+  ipcMain.handle(
+    'gsm:deleteProfile',
+    (_evt, profileId: string, options?: { deleteFiles?: boolean }) => {
+      const deleteFiles = Boolean(options?.deleteFiles);
+      const remote = parseRemoteServerId(profileId);
+      if (remote) {
+        return remoteNodes.deleteProfile(remote.nodeId, remote.profileId, { deleteFiles });
+      }
+      const ok = manager.removeProfile(profileId, { deleteFiles });
+      scheduler.reloadProfiles();
+      deps.refreshTray();
+      return ok;
+    }
+  );
 
   ipcMain.handle('gsm:testDiscordChannelSync', async (_evt, profileId: string) => {
     const bot = deps.getDiscordBot();
@@ -692,6 +703,8 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     (_evt, payload: { name?: string; host: string; port?: number; pairingKey: string }) =>
       remoteNodes.addNode(payload)
   );
+
+  ipcMain.handle('gsm:disconnectNode', (_evt, nodeId: string) => remoteNodes.disconnectNode(nodeId));
 
   ipcMain.handle('gsm:removeNode', (_evt, nodeId: string) => remoteNodes.removeNode(nodeId));
 

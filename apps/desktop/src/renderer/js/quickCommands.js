@@ -377,12 +377,13 @@
       const profile = G.getActiveProfile();
       if (!profile) return;
       try {
+        const base = { ...profile };
+        delete base._remoteNode;
         const saved = await window.gsm.upsertProfile({
-          ...profile,
+          ...base,
           quickCommands: draftCommands,
         });
-        const idx = G.state.profiles.findIndex((p) => p.id === saved.id);
-        if (idx >= 0) G.state.profiles[idx] = saved;
+        G.syncUpsertedProfile(saved);
         document.getElementById('modal-quickcmd-mgr').classList.add('hidden');
         renderQuickCommands();
         G.showToast('快捷指令清單已儲存', 'success');

@@ -1,6 +1,336 @@
 (() => {
   const G = window.GSM_APP;
 
+  let openMenuTargetId = null;
+  let pendingServerAction = null;
+
+  function closeProfileMenu() {
+    const menu = document.getElementById('profile-context-menu');
+    if (menu) {
+      menu.classList.add('hidden');
+      menu.innerHTML = '';
+    }
+    if (openMenuTargetId) {
+      openMenuTargetId = null;
+      document.querySelectorAll('.profile-menu-btn.menu-open').forEach((el) => {
+        el.classList.remove('menu-open');
+      });
+    }
+  }
+
+  function closeServerActionModal() {
+    pendingServerAction = null;
+    document.getElementById('modal-server-action')?.classList.add('hidden');
+  }
+
+  function openServerActionModal(cfg) {
+    const modal = document.getElementById('modal-server-action');
+    if (!modal) return;
+    pendingServerAction = cfg.onConfirm;
+    document.getElementById('sa-title').textContent = cfg.title;
+    document.getElementById('sa-desc').textContent = cfg.desc;
+
+    const pathBox = document.getElementById('sa-path-box');
+    if (cfg.pathText) {
+      pathBox.textContent = cfg.pathText;
+      pathBox.classList.remove('hidden');
+    } else {
+      pathBox.textContent = '';
+      pathBox.classList.add('hidden');
+    }
+
+    const checkWrap = document.getElementById('sa-danger-check-wrap');
+    const checkInput = document.getElementById('sa-danger-check');
+    const confirmBtn = document.getElementById('sa-confirm');
+
+    checkInput.checked = false;
+    if (cfg.requireCheck) {
+      checkWrap.classList.remove('hidden');
+      confirmBtn.disabled = true;
+    } else {
+      checkWrap.classList.add('hidden');
+      confirmBtn.disabled = false;
+    }
+
+    confirmBtn.textContent = cfg.confirmLabel || '確認執行';
+    confirmBtn.className = `btn ${cfg.confirmClass || 'btn-danger'}`;
+    modal.classList.remove('hidden');
+  }
+
+  async function afterProfileRemoved(removedId) {
+    G.state.profiles = G.state.profiles.filter((x) => x.id !== removedId);
+    G.state.remoteServers = (G.state.remoteServers || []).filter((r) => r.remoteId !== removedId);
+    G.state.snapshots.delete(removedId);
+    G.state.logs.delete(removedId);
+
+    if (G.state.activeProfileId === removedId) {
+      G.state.activeProfileId =
+        G.state.profiles[0]?.id || G.state.remoteServers[0]?.remoteId || null;
+    }
+
+    G.renderSidebar();
+    G.renderHeaderAndMetrics();
+    if (G.state.activeProfileId) {
+      await G.selectProfile(G.state.activeProfileId);
+    } else {
+      G.populateProfileForm(null);
+      G.populateScheduleForm(null);
+      G.renderConsole();
+      G.renderQuickCommands();
+    }
+  }
+
+  function buildMenuItems(item, isRemote) {
+    const p = isRemote ? item.profile : item;
+    const snap = G.state.snapshots.get(p.id) || (isRemote ? item.snapshot : undefined);
+    const st = snap?.state || 'offline';
+    const workingDir = (p.launch?.workingDir || '').trim();
+    const items = [];
+
+    if (isRemote) {
+      items.push({
+        label: '🔌 斷開機台連線',
+        sub: `暫停連線「${item.nodeName}」，保留配對可隨時重連`,
+        onClick: async () => {
+          try {
+            await window.gsm.disconnectNode(item.nodeId);
+            G.showToast(`已斷開機台「${item.nodeName}」連線`, 'info');
+          } catch (err) {
+            G.showToast(`斷開失敗：${err.message}`, 'error');
+          }
+        },
+      });
+      items.push({
+        label: '🔗 解除配對機台',
+        sub: `斷開並從機台看板移除「${item.nodeName}」`,
+        onClick: () => {
+          openServerActionModal({
+            title: `解除配對機台「${item.nodeName}」？`,
+            desc: '將斷開連線並從機台看板移除此電腦，不會影響對方電腦上的任何伺服器與檔案。',
+            confirmLabel: '確認解除配對',
+            confirmClass: 'btn-warning',
+            onConfirm: async () => {
+              await window.gsm.removeNode(item.nodeId);
+              G.showToast(`已解除配對「${item.nodeName}」`, 'info');
+            },
+          });
+        },
+      });
+      items.push({ divider: true });
+      items.push({
+        label: '📋 刪除託管',
+        sub: '移除遠端設定檔，保留伺服器本體檔案',
+        onClick: () => {
+          openServerActionModal({
+            title: `刪除遠端託管「${p.name}」？`,
+            desc: `將移除遠端機台「${item.nodeName}」上的此伺服器設定檔，但不會刪除伺服器資料夾與世界存檔。`,
+            confirmLabel: '確認刪除託管',
+            confirmClass: 'btn-warning',
+            onConfirm: async () => {
+              await window.gsm.deleteProfile(item.remoteId, { deleteFiles: false });
+              G.showToast(`已刪除遠端託管「${p.name}」`, 'success');
+              await afterProfileRemoved(item.remoteId);
+            },
+          });
+        },
+      });
+      items.push({
+        label: '🗑️ 刪除伺服器檔案',
+        sub: workingDir ? '永久刪除遠端伺服器資料夾與設定' : '未設定遠端工作目錄，無法刪除檔案',
+        danger: true,
+        disabled: !workingDir,
+        onClick: () => {
+          openServerActionModal({
+            title: `永久刪除遠端伺服器檔案「${p.name}」？`,
+            desc: `此操作將永久刪除遠端電腦「${item.nodeName}」上的整個伺服器資料夾與設定檔，且無法復原！`,
+            pathText: `目標機台：${item.nodeName} (${item.nodeHost}:${item.nodePort})\n刪除路徑：${workingDir}`,
+            requireCheck: true,
+            confirmLabel: '永久刪除檔案',
+            confirmClass: 'btn-danger',
+            onConfirm: async () => {
+              await window.gsm.deleteProfile(item.remoteId, { deleteFiles: true });
+              G.showToast(`已刪除遠端伺服器檔案「${p.name}」`, 'success');
+              await afterProfileRemoved(item.remoteId);
+            },
+          });
+        },
+      });
+      return items;
+    }
+
+    if (workingDir) {
+      const isEnabled = p.enabled !== false;
+      items.push(
+        isEnabled
+          ? {
+              label: '🔌 斷開連線',
+              sub: '暫停監控與自動連線，保留設定與檔案',
+              onClick: async () => {
+                if (snap?.managedByApp && st !== 'offline') {
+                  G.showToast('伺服器正在由 App 託管運行中，請先安全關服再斷開連線', 'error');
+                  return;
+                }
+                try {
+                  const saved = await window.gsm.upsertProfile({ ...p, enabled: false });
+                  G.syncUpsertedProfile(saved);
+                  G.renderSidebar();
+                  G.renderHeaderAndMetrics();
+                  G.showToast(`已斷開「${p.name}」連線`, 'info');
+                } catch (err) {
+                  G.showToast(`斷開失敗：${err.message}`, 'error');
+                }
+              },
+            }
+          : {
+              label: '🔌 重新連線',
+              sub: '恢復監控與狀態探測',
+              onClick: async () => {
+                try {
+                  const saved = await window.gsm.upsertProfile({ ...p, enabled: true });
+                  G.syncUpsertedProfile(saved);
+                  G.renderSidebar();
+                  G.renderHeaderAndMetrics();
+                  G.showToast(`已重新連線「${p.name}」`, 'success');
+                } catch (err) {
+                  G.showToast(`重新連線失敗：${err.message}`, 'error');
+                }
+              },
+            }
+      );
+      items.push({
+        label: '📋 刪除託管',
+        sub: '僅移除清單設定檔，保留本機檔案',
+        onClick: () => {
+          openServerActionModal({
+            title: `刪除託管「${p.name}」？`,
+            desc: '將從左側清單移除此伺服器設定檔，但不會刪除本機上的伺服器資料夾與世界存檔。',
+            confirmLabel: '確認刪除託管',
+            confirmClass: 'btn-warning',
+            onConfirm: async () => {
+              await window.gsm.deleteProfile(p.id, { deleteFiles: false });
+              G.showToast(`已刪除託管「${p.name}」`, 'success');
+              await afterProfileRemoved(p.id);
+            },
+          });
+        },
+      });
+      items.push({ divider: true });
+      items.push({
+        label: '🗑️ 刪除伺服器檔案',
+        sub: '永久刪除本機伺服器資料夾與設定檔',
+        danger: true,
+        onClick: () => {
+          openServerActionModal({
+            title: `永久刪除伺服器檔案「${p.name}」？`,
+            desc: '此操作將永久刪除整個伺服器資料夾（包含世界存檔、模組與設定檔），且無法復原！',
+            pathText: `目標主機：本機電腦\n刪除路徑：${workingDir}`,
+            requireCheck: true,
+            confirmLabel: '永久刪除檔案',
+            confirmClass: 'btn-danger',
+            onConfirm: async () => {
+              await window.gsm.deleteProfile(p.id, { deleteFiles: true });
+              G.showToast(`已刪除伺服器檔案與託管「${p.name}」`, 'success');
+              await afterProfileRemoved(p.id);
+            },
+          });
+        },
+      });
+      return items;
+    }
+
+    // 本機純遠端監控檔（例如 LAN 掃描匯入，無 workingDir）
+    items.push({
+      label: '🔌 斷開連線',
+      sub: '移除此遠端監控項目，不影響對方主機',
+      onClick: () => {
+        openServerActionModal({
+          title: `斷開並移除遠端監控「${p.name}」？`,
+          desc: '將移除此本機遠端監控設定檔，不會影響對方電腦上的伺服器或檔案。',
+          confirmLabel: '確認斷開',
+          confirmClass: 'btn-warning',
+          onConfirm: async () => {
+            await window.gsm.deleteProfile(p.id, { deleteFiles: false });
+            G.showToast(`已斷開遠端監控「${p.name}」`, 'info');
+            await afterProfileRemoved(p.id);
+          },
+        });
+      },
+    });
+    items.push({
+      label: '🗑️ 刪除伺服器檔案',
+      sub: '純遠端監控，無本機伺服器資料夾',
+      danger: true,
+      disabled: true,
+    });
+    return items;
+  }
+
+  function openProfileMenu(anchorRect, item, isRemote, triggerBtn) {
+    const p = isRemote ? item.profile : item;
+    if (openMenuTargetId === p.id) {
+      closeProfileMenu();
+      return;
+    }
+    closeProfileMenu();
+
+    const menu = document.getElementById('profile-context-menu');
+    if (!menu) return;
+
+    const actions = buildMenuItems(item, isRemote);
+    menu.innerHTML = '';
+    for (const act of actions) {
+      if (act.divider) {
+        const div = document.createElement('div');
+        div.className = 'context-menu-divider';
+        menu.appendChild(div);
+        continue;
+      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `context-menu-item ${act.danger ? 'danger' : ''}`;
+      btn.setAttribute('role', 'menuitem');
+      btn.disabled = Boolean(act.disabled);
+
+      const title = document.createElement('span');
+      title.className = 'context-menu-item-title';
+      title.textContent = act.label;
+      btn.appendChild(title);
+
+      if (act.sub) {
+        const sub = document.createElement('span');
+        sub.className = 'context-menu-item-sub';
+        sub.textContent = act.sub;
+        btn.appendChild(sub);
+      }
+
+      if (!act.disabled && act.onClick) {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          closeProfileMenu();
+          void act.onClick();
+        });
+      }
+      menu.appendChild(btn);
+    }
+
+    menu.classList.remove('hidden');
+    openMenuTargetId = p.id;
+    triggerBtn?.classList.add('menu-open');
+
+    const pad = 8;
+    const menuRect = menu.getBoundingClientRect();
+    let left = anchorRect.left;
+    let top = anchorRect.bottom + 4;
+    if (left + menuRect.width + pad > window.innerWidth) {
+      left = Math.max(pad, window.innerWidth - menuRect.width - pad);
+    }
+    if (top + menuRect.height + pad > window.innerHeight) {
+      top = Math.max(pad, anchorRect.top - menuRect.height - 4);
+    }
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+  }
+
   function renderSidebarGroup(container, title, items, isRemote) {
     if (items.length === 0) return;
     const header = document.createElement('div');
@@ -12,28 +342,70 @@
       const p = isRemote ? item.profile : item;
       const snap = G.state.snapshots.get(p.id) || (isRemote ? item.snapshot : undefined);
       const st = snap?.state || 'offline';
-      const btn = document.createElement('button');
-      btn.className = `profile-item ${p.id === G.state.activeProfileId && !G.state.isNewDraft ? 'active' : ''}`;
-      btn.onclick = () => void G.selectProfile(p.id);
+      const isDisabled = !isRemote && p.enabled === false;
 
-      const playerInfo =
-        st === 'online' || st === 'closing'
+      const row = document.createElement('div');
+      row.className = `profile-item ${p.id === G.state.activeProfileId && !G.state.isNewDraft ? 'active' : ''} ${isDisabled ? 'is-disabled' : ''}`;
+      row.setAttribute('role', 'button');
+      row.setAttribute('tabindex', '0');
+
+      const menuBtn = document.createElement('button');
+      menuBtn.type = 'button';
+      menuBtn.className = `profile-menu-btn ${openMenuTargetId === p.id ? 'menu-open' : ''}`;
+      menuBtn.title = '更多操作';
+      menuBtn.setAttribute('aria-label', '更多操作');
+      menuBtn.textContent = '⋮';
+      menuBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openProfileMenu(menuBtn.getBoundingClientRect(), item, isRemote, menuBtn);
+      });
+
+      const dot = document.createElement('span');
+      dot.className = `dot ${isDisabled ? 'offline' : st}`;
+
+      const meta = document.createElement('div');
+      meta.className = 'profile-item-meta';
+
+      const nameEl = document.createElement('div');
+      nameEl.className = 'profile-item-name';
+      nameEl.textContent = p.name;
+
+      const subEl = document.createElement('div');
+      subEl.className = 'profile-item-sub';
+      const playerInfo = isDisabled
+        ? '已斷開連線'
+        : st === 'online' || st === 'closing'
           ? `${snap?.playerCount ?? 0} 人線上`
           : G.STATE_LABEL[st];
+      subEl.textContent = isRemote
+        ? `${item.nodeName} · ${playerInfo}`
+        : `${snap?.version || p.adapter.toUpperCase()} · ${playerInfo}`;
 
-      btn.innerHTML = `
-        <span class="dot ${st}"></span>
-        <div class="profile-item-meta">
-          <div class="profile-item-name"></div>
-          <div class="profile-item-sub"></div>
-        </div>
-      `;
-      btn.querySelector('.profile-item-name').textContent = p.name;
-      btn.querySelector('.profile-item-sub').textContent =
-        isRemote
-          ? `${item.nodeName} · ${playerInfo}`
-          : `${snap?.version || p.adapter.toUpperCase()} · ${playerInfo}`;
-      container.appendChild(btn);
+      meta.append(nameEl, subEl);
+      row.append(menuBtn, dot, meta);
+
+      row.addEventListener('click', () => {
+        closeProfileMenu();
+        void G.selectProfile(p.id);
+      });
+      row.addEventListener('keydown', (e) => {
+        if (e.target !== row) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          void G.selectProfile(p.id);
+        }
+      });
+      row.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        openProfileMenu(
+          { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY },
+          item,
+          isRemote,
+          menuBtn
+        );
+      });
+
+      container.appendChild(row);
     }
   }
 
@@ -368,6 +740,48 @@
         G.showToast(err.message, 'error');
       }
     });
+
+    // Sidebar context menu close listeners
+    document.addEventListener('click', (e) => {
+      const menu = document.getElementById('profile-context-menu');
+      if (menu && !menu.classList.contains('hidden') && !menu.contains(e.target)) {
+        closeProfileMenu();
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeProfileMenu();
+        closeServerActionModal();
+      }
+    });
+    document.getElementById('profile-list')?.addEventListener('scroll', closeProfileMenu);
+    window.addEventListener('resize', closeProfileMenu);
+
+    // Server action confirm modal listeners
+    document.getElementById('sa-danger-check')?.addEventListener('change', (e) => {
+      const confirmBtn = document.getElementById('sa-confirm');
+      if (confirmBtn) confirmBtn.disabled = !e.target.checked;
+    });
+    document.getElementById('sa-cancel')?.addEventListener('click', closeServerActionModal);
+    document.getElementById('modal-server-action')?.querySelector('.modal-backdrop')?.addEventListener('click', closeServerActionModal);
+    document.getElementById('sa-confirm')?.addEventListener('click', async () => {
+      const fn = pendingServerAction;
+      if (!fn) return;
+      const btn = document.getElementById('sa-confirm');
+      if (btn) btn.disabled = true;
+      try {
+        await fn();
+        closeServerActionModal();
+      } catch (err) {
+        G.showToast(err.message, 'error');
+        if (btn) {
+          const checkWrap = document.getElementById('sa-danger-check-wrap');
+          const checkInput = document.getElementById('sa-danger-check');
+          const needCheck = checkWrap && !checkWrap.classList.contains('hidden');
+          btn.disabled = needCheck ? !checkInput?.checked : false;
+        }
+      }
+    });
   }
 
   Object.assign(G, {
@@ -376,6 +790,7 @@
     renderConsole,
     appendConsoleLine,
     openShutdownModal,
+    afterProfileRemoved,
     wireDashboardEvents,
   });
 })();

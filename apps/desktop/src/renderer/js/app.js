@@ -237,6 +237,25 @@
           G.state.snapshots.set(rs.snapshot.profileId, rs.snapshot);
         }
       }
+      if (
+        G.isRemoteServerId(G.state.activeProfileId) &&
+        !G.state.remoteServers.some((r) => r.remoteId === G.state.activeProfileId)
+      ) {
+        const nextId = G.state.profiles[0]?.id || G.state.remoteServers[0]?.remoteId || null;
+        G.state.activeProfileId = nextId;
+        if (nextId) {
+          void selectProfile(nextId);
+        } else {
+          G.renderSidebar();
+          G.renderHeaderAndMetrics();
+          G.populateProfileForm(null);
+          G.populateScheduleForm(null);
+          G.renderConsole();
+          G.renderQuickCommands();
+        }
+        G.renderPairedNodes?.();
+        return;
+      }
       G.renderSidebar();
       G.renderHeaderAndMetrics();
       G.renderPairedNodes?.();

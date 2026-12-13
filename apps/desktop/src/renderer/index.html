@@ -1110,6 +1110,27 @@
     </div>
   </div>
 
+  <!-- 伺服器清單三點功能浮動選單 -->
+  <div id="profile-context-menu" class="context-menu hidden" role="menu"></div>
+
+  <!-- 伺服器高風險操作確認對話框（刪除託管 / 刪除檔案 / 斷開連線） -->
+  <div id="modal-server-action" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <h3 id="sa-title">確認操作</h3>
+      <p id="sa-desc" class="muted" style="margin: 0;"></p>
+      <div id="sa-path-box" class="sa-path-box hidden"></div>
+      <label id="sa-danger-check-wrap" class="sa-danger-check hidden">
+        <input type="checkbox" id="sa-danger-check" />
+        <span>我已確認路徑無誤，了解資料夾內所有檔案與世界存檔將被永久刪除且無法復原</span>
+      </label>
+      <div class="modal-actions">
+        <button type="button" id="sa-cancel" class="btn btn-secondary">取消</button>
+        <button type="button" id="sa-confirm" class="btn btn-danger">確認執行</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast 通知容器 -->
   <div id="toast-container" class="toast-container"></div>
 

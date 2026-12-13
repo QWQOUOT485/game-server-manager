@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { CommandChannel, GameAdapter } from '../adapters/GameAdapter.js';
 import {
@@ -48,6 +50,90 @@ export interface StopOptions {
   message?: string;
   isRestart?: boolean;
   skipPreShutdownBackup?: boolean;
+}
+
+export interface RemoveProfileOptions {
+  deleteFiles?: boolean;
+}
+
+function normalizeForCompare(p: string): string {
+  const resolved = path.resolve(p);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function isSameOrParent(candidate: string, target: string): boolean {
+  const cand = normalizeForCompare(candidate);
+  const tgt = normalizeForCompare(target);
+  if (cand === tgt) return true;
+  const rel = path.relative(cand, tgt);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+export function validateDeletableWorkingDir(
+  workingDir: string,
+  rootDir: string,
+  allProfiles: ServerProfile[],
+  targetProfileId: string
+): string {
+  const trimmed = String(workingDir || '').trim();
+  if (!trimmed) {
+    throw new Error('此伺服器設定檔未設定工作目錄路徑，無法刪除伺服器檔案');
+  }
+
+  const resolved = path.resolve(trimmed);
+  if (!fs.existsSync(resolved)) {
+    throw new Error(`找不到伺服器資料夾：${resolved}`);
+  }
+  const stat = fs.statSync(resolved);
+  if (!stat.isDirectory()) {
+    throw new Error(`指定的工作目錄不是資料夾：${resolved}`);
+  }
+
+  const root = path.parse(resolved).root;
+  if (normalizeForCompare(resolved) === normalizeForCompare(root)) {
+    throw new Error(`拒絕刪除磁碟根目錄：${resolved}`);
+  }
+
+  const protectedDirs = [os.homedir(), os.tmpdir(), process.cwd(), rootDir].filter(Boolean);
+  for (const pd of protectedDirs) {
+    if (isSameOrParent(resolved, pd)) {
+      throw new Error(`安全防護已拒絕刪除系統或程式重要目錄：${resolved}`);
+    }
+  }
+
+  const systemDirs =
+    process.platform === 'win32'
+      ? [
+          path.join(root, 'Windows'),
+          path.join(root, 'Windows', 'System32'),
+          path.join(root, 'Program Files'),
+          path.join(root, 'Program Files (x86)'),
+          path.join(root, 'ProgramData'),
+          path.join(root, 'Users'),
+          path.join(root, 'Boot'),
+          path.join(root, 'Recovery'),
+        ]
+      : ['/usr', '/etc', '/var', '/bin', '/sbin', '/home', '/root'];
+
+  for (const sd of systemDirs) {
+    if (normalizeForCompare(resolved) === normalizeForCompare(sd)) {
+      throw new Error(`安全防護已拒絕刪除系統目錄：${resolved}`);
+    }
+  }
+
+  for (const p of allProfiles) {
+    if (p.id === targetProfileId) continue;
+    const otherDir = p.launch?.workingDir?.trim();
+    if (!otherDir) continue;
+    const otherResolved = path.resolve(otherDir);
+    if (isSameOrParent(resolved, otherResolved) || isSameOrParent(otherResolved, resolved)) {
+      throw new Error(
+        `此資料夾與其他伺服器「${p.name}」共用或互為上下層目錄，已拒絕刪除以避免誤刪`
+      );
+    }
+  }
+
+  return resolved;
 }
 
 export class ServerManager {
@@ -126,16 +212,38 @@ export class ServerManager {
       if (portChanged) {
         existing.detectedPort = undefined;
       }
-      const detectedVersion =
-        existing.snapshot.version || this.adapters.get(saved.adapter)?.detectInstalledVersion?.(saved);
-      existing.snapshot = {
-        ...existing.snapshot,
-        name: saved.name,
-        adapter: saved.adapter,
-        version: detectedVersion,
-        port: existing.detectedPort ?? saved.network.port,
-      };
-      this.events.emit('server:snapshotUpdated', existing.snapshot);
+      if (!saved.enabled && !existing.runner.isRunning) {
+        this.clearTimers(existing);
+        existing.closing = undefined;
+        existing.trackedPlayers.clear();
+        existing.lastProbeError = undefined;
+        this.updateSnapshot(existing, {
+          name: saved.name,
+          adapter: saved.adapter,
+          state: 'offline',
+          managedByApp: false,
+          pid: undefined,
+          players: [],
+          playerCount: 0,
+          latencyMs: undefined,
+          probeError: undefined,
+          metrics: undefined,
+          closing: undefined,
+          port: saved.network.port,
+        });
+        this.transitionState(existing, 'offline');
+      } else {
+        const detectedVersion =
+          existing.snapshot.version || this.adapters.get(saved.adapter)?.detectInstalledVersion?.(saved);
+        existing.snapshot = {
+          ...existing.snapshot,
+          name: saved.name,
+          adapter: saved.adapter,
+          version: detectedVersion,
+          port: existing.detectedPort ?? saved.network.port,
+        };
+        this.events.emit('server:snapshotUpdated', existing.snapshot);
+      }
     } else {
       const rt = this.createRuntime(saved);
       this.servers.set(saved.id, rt);
@@ -144,10 +252,23 @@ export class ServerManager {
     return saved;
   }
 
-  removeProfile(profileId: string): boolean {
+  removeProfile(profileId: string, options?: RemoveProfileOptions): boolean {
     const rt = this.servers.get(profileId);
     if (rt && rt.runner.isRunning) {
       throw new Error('伺服器仍在執行中，請先安全關服再刪除設定檔');
+    }
+    if (options?.deleteFiles === true) {
+      if (rt && (rt.state === 'online' || rt.state === 'starting' || rt.state === 'closing')) {
+        throw new Error('偵測到伺服器仍在運行中，請先完全關服再刪除伺服器檔案');
+      }
+      const workingDir = rt?.profile.launch.workingDir ?? '';
+      const resolvedDir = validateDeletableWorkingDir(
+        workingDir,
+        this.config.rootDir,
+        this.getProfiles(),
+        profileId
+      );
+      fs.rmSync(resolvedDir, { recursive: true, force: true, maxRetries: 2, retryDelay: 200 });
     }
     this.clearTimers(rt);
     this.servers.delete(profileId);

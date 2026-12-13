@@ -272,8 +272,8 @@ body.perf-eco .cursor-glow {
 .profile-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 9px 10px 9px 6px;
   border-radius: 12px;
   border: 1px solid transparent;
   background: transparent;
@@ -281,7 +281,37 @@ body.perf-eco .cursor-glow {
   cursor: pointer;
   text-align: left;
   width: 100%;
+  box-sizing: border-box;
   transition: background 0.18s ease, border-color 0.18s ease, transform 0.12s ease;
+}
+
+.profile-item.is-disabled {
+  opacity: 0.62;
+}
+
+.profile-menu-btn {
+  width: 22px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.profile-menu-btn:hover,
+.profile-menu-btn.menu-open {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #fff;
 }
 
 .profile-item:hover {
@@ -1941,4 +1971,103 @@ body[data-theme="cyber"] .orb-3 {
 .node-station-card {
   border-color: rgba(52, 211, 153, 0.25);
   background: rgba(16, 185, 129, 0.05);
+}
+
+/* Sidebar Profile Context Menu & Action Modal */
+.context-menu {
+  position: fixed;
+  z-index: 1200;
+  min-width: 220px;
+  max-width: 300px;
+  padding: 6px;
+  border-radius: 13px;
+  background: rgba(14, 20, 34, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(18px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.context-menu-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.context-menu-item:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.context-menu-item.danger {
+  color: #fca5a5;
+}
+
+.context-menu-item.danger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.4);
+  color: #fee2e2;
+}
+
+.context-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.context-menu-item-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.context-menu-item-sub {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+.context-menu-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.sa-path-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(248, 113, 113, 0.42);
+  color: #fecaca;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-all;
+  white-space: pre-wrap;
+}
+
+.sa-danger-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #fecaca;
+  cursor: pointer;
+}
+
+.sa-danger-check input {
+  margin-top: 3px;
+  flex-shrink: 0;
 }

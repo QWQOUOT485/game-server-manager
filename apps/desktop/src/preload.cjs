@@ -33,7 +33,7 @@ contextBridge.exposeInMainWorld('gsm', {
 
   // Config & Discord actions
   upsertProfile: (profile) => ipcRenderer.invoke('gsm:upsertProfile', profile),
-  deleteProfile: (profileId) => ipcRenderer.invoke('gsm:deleteProfile', profileId),
+  deleteProfile: (profileId, options) => ipcRenderer.invoke('gsm:deleteProfile', profileId, options),
   testDiscordChannelSync: (profileId) => ipcRenderer.invoke('gsm:testDiscordChannelSync', profileId),
   updateGlobalSettings: (settings) => ipcRenderer.invoke('gsm:updateGlobalSettings', settings),
   setLoginItemSetting: (enabled) => ipcRenderer.invoke('gsm:setLoginItemSetting', enabled),
@@ -80,6 +80,7 @@ contextBridge.exposeInMainWorld('gsm', {
   importLanServer: (target) => ipcRenderer.invoke('gsm:importLanServer', target),
   getNodes: () => ipcRenderer.invoke('gsm:getNodes'),
   addNode: (payload) => ipcRenderer.invoke('gsm:addNode', payload),
+  disconnectNode: (nodeId) => ipcRenderer.invoke('gsm:disconnectNode', nodeId),
   removeNode: (nodeId) => ipcRenderer.invoke('gsm:removeNode', nodeId),
   reconnectNode: (nodeId) => ipcRenderer.invoke('gsm:reconnectNode', nodeId),
   shutdownAllOnNode: (nodeId, countdownSec) =>

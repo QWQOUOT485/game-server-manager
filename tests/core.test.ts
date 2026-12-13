@@ -9,6 +9,7 @@ import {
   saveProfile,
   ServerManager,
   TypedEventBus,
+  validateDeletableWorkingDir,
   validateProfile,
   type GameAdapter,
   type ServerLifecycleState,
@@ -240,6 +241,94 @@ describe('ServerManager 4-state lifecycle', () => {
     }
 
     expect(manager.getSnapshot('ext-srv')?.state).toBe('online');
+  });
+
+  it('removes profile with deleteFiles: true for safe standalone directory and rejects unsafe/shared/online targets', async () => {
+    const rootDir = makeTempDir('gsm-del-root-');
+    const safeSrvDir = makeTempDir('gsm-del-srv-');
+    const sharedDir = makeTempDir('gsm-del-shared-');
+    fs.writeFileSync(path.join(safeSrvDir, 'server.jar'), 'dummy');
+
+    const cfg = loadGlobalConfig(rootDir);
+    const manager = new ServerManager(cfg);
+    let onlineIds = new Set<string>(['online-srv']);
+    const adapter: GameAdapter = {
+      kind: 'generic',
+      displayName: 'Mock',
+      buildLaunchSpec: () => ({ command: process.execPath, args: [], cwd: safeSrvDir }),
+      parseConsoleLine: () => ({}),
+      probeStatus: async (profile) => ({
+        reachable: onlineIds.has(profile.id),
+        latencyMs: 5,
+      }),
+      saveWorld: async () => {},
+      gracefulShutdown: async () => {},
+    };
+    manager.registerAdapter(adapter);
+
+    manager.upsertProfile(
+      validateProfile({
+        id: 'safe-srv',
+        name: 'Safe Server',
+        adapter: 'generic',
+        launch: { workingDir: safeSrvDir, executable: process.execPath, args: [] },
+      })
+    );
+    manager.upsertProfile(
+      validateProfile({
+        id: 'online-srv',
+        name: 'Online Server',
+        adapter: 'generic',
+        launch: { workingDir: rootDir, executable: process.execPath, args: [] },
+      })
+    );
+    manager.upsertProfile(
+      validateProfile({
+        id: 'shared-a',
+        name: 'Shared A',
+        adapter: 'generic',
+        launch: { workingDir: sharedDir, executable: process.execPath, args: [] },
+      })
+    );
+    manager.upsertProfile(
+      validateProfile({
+        id: 'shared-b',
+        name: 'Shared B',
+        adapter: 'generic',
+        launch: { workingDir: path.join(sharedDir, 'sub'), executable: process.execPath, args: [] },
+      })
+    );
+
+    // Reject rootDir and filesystem root
+    expect(() =>
+      validateDeletableWorkingDir(rootDir, rootDir, manager.getProfiles(), 'safe-srv')
+    ).toThrow();
+    expect(() =>
+      validateDeletableWorkingDir(path.parse(rootDir).root, rootDir, manager.getProfiles(), 'safe-srv')
+    ).toThrow();
+    // Reject shared parent directory
+    expect(() =>
+      validateDeletableWorkingDir(sharedDir, rootDir, manager.getProfiles(), 'shared-a')
+    ).toThrow();
+
+    // Reject online server when deleteFiles: true
+    await manager.pollAllServers();
+    expect(manager.getSnapshot('online-srv')?.state).toBe('online');
+    expect(() => manager.removeProfile('online-srv', { deleteFiles: true })).toThrow();
+
+    // Disabling an online external server via upsertProfile immediately resets state to offline
+    const onlineProfile = manager.getProfile('online-srv')!;
+    manager.upsertProfile({ ...onlineProfile, enabled: false });
+    expect(manager.getSnapshot('online-srv')?.state).toBe('offline');
+    onlineIds.clear();
+
+    // Safe standalone directory + profile JSON deleted cleanly
+    expect(fs.existsSync(safeSrvDir)).toBe(true);
+    expect(fs.existsSync(path.join(cfg.profilesDir, 'safe-srv.json'))).toBe(true);
+    const removed = manager.removeProfile('safe-srv', { deleteFiles: true });
+    expect(removed).toBe(true);
+    expect(fs.existsSync(safeSrvDir)).toBe(false);
+    expect(fs.existsSync(path.join(cfg.profilesDir, 'safe-srv.json'))).toBe(false);
   });
 });
 

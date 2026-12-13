@@ -121,4 +121,97 @@ describe('agent-protocol (AgentServer + RemoteNodeManager)', () => {
       fs.rmSync(masterRoot, { recursive: true, force: true });
     }
   });
+
+  it('supports disconnectNode, remote upsertProfile args update, and deleteProfile with deleteFiles: true', async () => {
+    const agentRoot = makeTempDir('gsm-agent-ops-');
+    const remoteSrvDir = makeTempDir('gsm-agent-srvdir-');
+    const masterRoot = makeTempDir('gsm-master-ops-');
+    fs.writeFileSync(path.join(remoteSrvDir, 'world.dat'), 'remote-data');
+
+    const cfg = loadGlobalConfig(agentRoot);
+    fs.mkdirSync(cfg.profilesDir, { recursive: true });
+    const manager = new ServerManager(cfg);
+    for (const a of createDefaultAdapters()) manager.registerAdapter(a);
+    manager.upsertProfile(
+      validateProfile({
+        id: 'mc-ops',
+        name: 'MC Ops Node',
+        adapter: 'minecraft',
+        launch: { workingDir: remoteSrvDir, executable: 'java', args: ['-Xmx4G'] },
+        network: { host: '127.0.0.1', port: 25566, protocol: 'tcp' },
+      })
+    );
+
+    const server = new AgentServer(manager, {
+      host: '127.0.0.1',
+      port: 0,
+      pairingKey: 'OPS-5678',
+      role: 'agent',
+      appVersion: '0.5.0',
+    });
+    await server.start();
+    const { port } = server.getStatus();
+
+    const remoteMgr = new RemoteNodeManager(path.join(masterRoot, 'nodes.json'));
+    try {
+      remoteMgr.start();
+      const added = await remoteMgr.addNode({
+        name: 'OPS-NODE',
+        host: '127.0.0.1',
+        port,
+        pairingKey: 'OPS-5678',
+      });
+
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline && remoteMgr.getRemoteServers().length === 0) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      expect(remoteMgr.getRemoteServers()).toHaveLength(1);
+
+      // Update launch args remotely via upsertProfile
+      const current = remoteMgr.getRemoteServers()[0]!.profile;
+      const updated = await remoteMgr.upsertProfile(added.id, {
+        ...current,
+        id: 'mc-ops',
+        launch: { ...current.launch, args: ['-Xms2G', '-Xmx8G', '-jar', 'server.jar', 'nogui'] },
+      });
+      expect(updated.id).toBe(`node::${added.id}::mc-ops`);
+      expect(updated.launch.args).toEqual(['-Xms2G', '-Xmx8G', '-jar', 'server.jar', 'nogui']);
+      expect(manager.getProfile('mc-ops')?.launch.args).toEqual([
+        '-Xms2G',
+        '-Xmx8G',
+        '-jar',
+        'server.jar',
+        'nogui',
+      ]);
+
+      // Manual disconnect pauses SSE & clears remote server list while keeping paired node
+      expect(remoteMgr.disconnectNode(added.id)).toBe(true);
+      expect(remoteMgr.getRemoteServers()).toHaveLength(0);
+      expect(remoteMgr.getNodeStatuses()).toHaveLength(1);
+      expect(remoteMgr.getNodeStatuses()[0]?.state).toBe('offline');
+
+      // Reconnect restores remote server list
+      remoteMgr.reconnectNode(added.id);
+      const deadline2 = Date.now() + 5000;
+      while (Date.now() < deadline2 && remoteMgr.getRemoteServers().length === 0) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      expect(remoteMgr.getRemoteServers()).toHaveLength(1);
+
+      // Delete remote server files & profile
+      expect(fs.existsSync(remoteSrvDir)).toBe(true);
+      const deleted = await remoteMgr.deleteProfile(added.id, 'mc-ops', { deleteFiles: true });
+      expect(deleted).toBe(true);
+      expect(fs.existsSync(remoteSrvDir)).toBe(false);
+      expect(fs.existsSync(path.join(cfg.profilesDir, 'mc-ops.json'))).toBe(false);
+      expect(remoteMgr.getRemoteServers()).toHaveLength(0);
+    } finally {
+      remoteMgr.stop();
+      await server.stop();
+      fs.rmSync(agentRoot, { recursive: true, force: true });
+      fs.rmSync(remoteSrvDir, { recursive: true, force: true });
+      fs.rmSync(masterRoot, { recursive: true, force: true });
+    }
+  });
 });

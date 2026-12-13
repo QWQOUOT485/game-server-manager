@@ -403,8 +403,11 @@ export class AgentServer {
     const sub = match[2] || '';
 
     if (method === 'DELETE' && !sub) {
-      const removed = this.manager.removeProfile(profileId);
-      sendJson(res, 200, { ok: removed });
+      const deleteFiles =
+        reqUrl.searchParams.get('deleteFiles') === '1' ||
+        reqUrl.searchParams.get('deleteFiles') === 'true';
+      const removed = this.manager.removeProfile(profileId, { deleteFiles });
+      sendJson(res, 200, { ok: removed, deletedFiles: deleteFiles });
       return;
     }
 

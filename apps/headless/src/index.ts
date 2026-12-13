@@ -1,0 +1,55 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createDefaultAdapters } from '@gsm/adapters';
+import { loadGlobalConfig, registerCrashGuard, ServerManager } from '@gsm/core';
+import { DiscordBotService } from '@gsm/discord-bot';
+import { StatusWebServer } from '@gsm/status-web';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = process.env.GSM_ROOT_DIR || path.resolve(__dirname, '../../..');
+
+const config = loadGlobalConfig(rootDir);
+registerCrashGuard({ logDir: config.crashLogsDir, exitOnFatal: true });
+
+const manager = new ServerManager(config);
+for (const adapter of createDefaultAdapters()) {
+  manager.registerAdapter(adapter);
+}
+
+const profiles = manager.loadAllProfiles();
+console.log(`[Headless] 已載入 ${profiles.length} 個伺服器設定檔 (${config.profilesDir})`);
+
+manager.startMonitoring();
+
+let statusWeb: StatusWebServer | null = null;
+if (config.enableStatusWeb) {
+  statusWeb = new StatusWebServer(manager, {
+    host: config.statusWebHost,
+    port: config.statusWebPort,
+  });
+  await statusWeb.start();
+}
+
+let discordBot: DiscordBotService | null = null;
+if (config.enableDiscordBot && config.discordToken) {
+  discordBot = new DiscordBotService(manager, config);
+  await discordBot.start();
+}
+
+let shuttingDown = false;
+async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`\n[Headless] 收到 ${signal}，正在安全停止服務...`);
+  manager.stopMonitoring();
+  if (discordBot) await discordBot.stop();
+  if (statusWeb) await statusWeb.stop();
+  if (manager.hasRunningManagedServers()) {
+    console.log('[Headless] 偵測到有運行中的託管伺服器，正在執行安全存檔與關服...');
+    await manager.shutdownAllManaged(10);
+  }
+  process.exit(0);
+}
+
+process.on('SIGINT', () => void shutdown('SIGINT'));
+process.on('SIGTERM', () => void shutdown('SIGTERM'));

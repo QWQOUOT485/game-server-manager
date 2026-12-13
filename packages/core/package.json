@@ -5,6 +5,13 @@
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "dependencies": {
+    "archiver": "^7.0.1",
+    "dotenv": "^16.4.7"
+  },
+  "devDependencies": {
+    "@types/archiver": "^6.0.2"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"

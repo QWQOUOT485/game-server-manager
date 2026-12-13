@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>遊戲伺服器即時狀態</title>
+  <style>
+    :root {
+      --bg: #0c0f16;
+      --card: #151a24;
+      --border: #252c3d;
+      --text: #e7ecf5;
+      --muted: #8b95a8;
+      --online: #34d399;
+      --starting: #fb923c;
+      --closing: #facc15;
+      --offline: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(circle at top, #171e2e 0%, var(--bg) 60%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft JhengHei", sans-serif;
+      padding: 32px 16px;
+    }
+    .container {
+      max-width: 880px;
+      margin: 0 auto;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+    }
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--muted);
+      background: var(--card);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 999px;
+    }
+    .live-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--online);
+      box-shadow: 0 0 8px var(--online);
+    }
+    .live-dot.disconnected {
+      background: var(--offline);
+      box-shadow: none;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.3);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .server-name {
+      font-size: 18px;
+      font-weight: 700;
+      margin: 0 0 4px 0;
+    }
+    .server-meta {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      white-space: nowrap;
+      border: 1px solid transparent;
+    }
+    .badge .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+    }
+    .badge.online { color: var(--online); background: rgba(52, 211, 153, 0.12); border-color: rgba(52, 211, 153, 0.3); }
+    .badge.online .dot { background: var(--online); box-shadow: 0 0 10px var(--online); }
+
+    .badge.starting { color: var(--starting); background: rgba(251, 146, 60, 0.12); border-color: rgba(251, 146, 60, 0.3); }
+    .badge.starting .dot { background: var(--starting); animation: pulse 1.2s infinite; }
+
+    .badge.closing { color: var(--closing); background: rgba(250, 204, 21, 0.12); border-color: rgba(250, 204, 21, 0.3); }
+    .badge.closing .dot { background: var(--closing); animation: pulse 1s infinite; }
+
+    .badge.offline { color: var(--offline); background: rgba(248, 113, 113, 0.12); border-color: rgba(248, 113, 113, 0.25); }
+    .badge.offline .dot { background: var(--offline); }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.85); }
+    }
+
+    .closing-banner {
+      background: rgba(250, 204, 21, 0.1);
+      border: 1px solid rgba(250, 204, 21, 0.35);
+      color: #fde68a;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .stats {
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .stats strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+    .players-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .player-chip {
+      background: #1d2332;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 4px 9px;
+      font-size: 12px;
+      color: var(--text);
+    }
+    .empty {
+      text-align: center;
+      color: var(--muted);
+      padding: 48px 16px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+    }
+    footer {
+      margin-top: 24px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>遊戲伺服器即時狀態</h1>
+      <div class="live-pill">
+        <span class="live-dot" id="conn-dot"></span>
+        <span id="conn-text">即時連線中</span>
+      </div>
+    </header>
+
+    <main id="list" class="grid">
+      <div class="empty">正在載入伺服器狀態...</div>
+    </main>
+
+    <footer id="updated-at"></footer>
+  </div>
+
+  <script>
+    const STATE_TEXT = {
+      online: '運行中',
+      starting: '啟動載入中',
+      closing: '關閉倒數中',
+      offline: '離線',
+    };
+
+    let latestServers = [];
+    let lastUpdatedAt = null;
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function render() {
+      const listEl = document.getElementById('list');
+      const updatedEl = document.getElementById('updated-at');
+
+      if (!latestServers || latestServers.length === 0) {
+        listEl.innerHTML = '<div class="empty">目前沒有公開顯示的伺服器</div>';
+        return;
+      }
+
+      listEl.innerHTML = latestServers.map((s) => {
+        const state = STATE_TEXT[s.state] ? s.state : 'offline';
+        const playerLabel = s.maxPlayers != null ? `${s.playerCount} / ${s.maxPlayers}` : `${s.playerCount}`;
+        const versionText = s.version ? `版本 ${escapeHtml(s.version)}` : s.adapter.toUpperCase();
+        const latencyText = s.latencyMs != null ? `${s.latencyMs} ms` : '—';
+
+        let closingHtml = '';
+        if (state === 'closing' && s.closing) {
+          const secs = Math.max(0, Math.ceil((new Date(s.closing.until).getTime() - Date.now()) / 1000));
+          const action = s.closing.isRestart ? '重啟' : '關閉';
+          closingHtml = `
+            <div class="closing-banner">
+              <strong>預計 ${secs} 秒後${action}</strong>
+              ${s.closing.message ? `<br/>公告：${escapeHtml(s.closing.message)}` : ''}
+            </div>
+          `;
+        }
+
+        const playersHtml = Array.isArray(s.players) && s.players.length > 0
+          ? `<div class="players-wrap">${s.players.map((p) => `<span class="player-chip">${escapeHtml(p.name)}${p.level != null ? ` Lv.${p.level}` : ''}</span>`).join('')}</div>`
+          : '';
+
+        return `
+          <article class="card">
+            <div class="card-top">
+              <div>
+                <h2 class="server-name">${escapeHtml(s.name)}</h2>
+                <div class="server-meta">${versionText}${s.motd ? ` · ${escapeHtml(s.motd)}` : ''}</div>
+              </div>
+              <span class="badge ${state}">
+                <span class="dot"></span>
+                ${STATE_TEXT[state]}
+              </span>
+            </div>
+            ${closingHtml}
+            <div class="stats">
+              <span>線上人數：<strong>${playerLabel}</strong></span>
+              <span>延遲：<strong>${latencyText}</strong></span>
+            </div>
+            ${playersHtml}
+          </article>
+        `;
+      }).join('');
+
+      if (lastUpdatedAt) {
+        updatedEl.textContent = '最後更新：' + new Date(lastUpdatedAt).toLocaleString('zh-TW');
+      }
+    }
+
+    async function fetchOnce() {
+      try {
+        const res = await fetch('/api/servers');
+        const data = await res.json();
+        latestServers = data.servers || [];
+        lastUpdatedAt = data.updatedAt || new Date().toISOString();
+        render();
+      } catch {
+        // ignore
+      }
+    }
+
+    function connectSSE() {
+      const dot = document.getElementById('conn-dot');
+      const text = document.getElementById('conn-text');
+      const es = new EventSource('/api/events');
+
+      es.onopen = () => {
+        dot.classList.remove('disconnected');
+        text.textContent = '即時推送連線中';
+      };
+
+      es.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (Array.isArray(data.servers)) {
+            latestServers = data.servers;
+            lastUpdatedAt = data.updatedAt || new Date().toISOString();
+            render();
+          }
+        } catch {
+          // ignore
+        }
+      };
+
+      es.onerror = () => {
+        dot.classList.add('disconnected');
+        text.textContent = '重新連線中...';
+      };
+    }
+
+    fetchOnce();
+    connectSSE();
+    // 若處於倒數關服狀態，每秒刷新倒數秒數顯示
+    setInterval(() => {
+      if (latestServers.some((s) => s.state === 'closing')) {
+        render();
+      }
+    }, 1000);
+  </script>
+</body>
+</html>

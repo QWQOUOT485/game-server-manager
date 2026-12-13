@@ -6,7 +6,8 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "dependencies": {
-    "@gsm/core": "0.1.0"
+    "@gsm/core": "0.1.0",
+    "discord.js": "^14.18.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

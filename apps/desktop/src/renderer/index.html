@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <title>Game Server Manager - 通用遊戲伺服器管理中心</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 左側邊欄 -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">GSM</div>
+        <div>
+          <div class="brand-title">Server Manager</div>
+          <div class="brand-sub">通用伺服器管理中心</div>
+        </div>
+      </div>
+
+      <div class="sidebar-section-head">
+        <span>伺服器清單</span>
+        <button id="btn-new-profile" class="btn-ghost-sm" title="新增伺服器設定檔">＋ 新增</button>
+      </div>
+
+      <div id="profile-list" class="profile-list"></div>
+
+      <div class="sidebar-footer">
+        <div class="service-pill" id="pill-web" title="點擊在瀏覽器開啟狀態查詢網頁">
+          <span class="dot offline" id="web-dot"></span>
+          <div class="service-info">
+            <div class="service-name">對外狀態網頁</div>
+            <div class="service-detail" id="web-detail">未啟動</div>
+          </div>
+        </div>
+        <div class="service-pill" id="pill-discord">
+          <span class="dot offline" id="discord-dot"></span>
+          <div class="service-info">
+            <div class="service-name">Discord 機器人</div>
+            <div class="service-detail" id="discord-detail">未啟用</div>
+          </div>
+        </div>
+        <button id="btn-open-integrations" class="btn-secondary full-width">全域整合設定</button>
+      </div>
+    </aside>
+
+    <!-- 主工作區 -->
+    <main class="workspace">
+      <!-- 頂部控制列 -->
+      <header class="topbar" id="server-topbar">
+        <div class="topbar-left">
+          <div class="title-row">
+            <h1 id="active-name">請選擇或新增伺服器</h1>
+            <span class="state-pill offline" id="active-state-pill">
+              <span class="dot"></span>
+              <span id="active-state-text">離線</span>
+            </span>
+            <span class="tag-pill hidden" id="active-managed-tag">外部啟動</span>
+          </div>
+          <div class="subtitle-row" id="active-subtitle">—</div>
+        </div>
+
+        <div class="topbar-actions" id="action-buttons">
+          <button id="btn-start" class="btn btn-success">開啟伺服器</button>
+          <button id="btn-save" class="btn btn-info">立即存檔</button>
+          <button id="btn-backup" class="btn btn-secondary">立即備份</button>
+          <button id="btn-restart" class="btn btn-warning">重啟</button>
+          <button id="btn-stop" class="btn btn-danger">安全關服</button>
+        </div>
+      </header>
+
+      <!-- 頁籤切換 -->
+      <nav class="tabs" id="main-tabs">
+        <button class="tab active" data-tab="overview">總覽 & 主控台</button>
+        <button class="tab" data-tab="backups">世界備份</button>
+        <button class="tab" data-tab="settings">伺服器設定</button>
+        <button class="tab" data-tab="integrations">全域整合設定</button>
+      </nav>
+
+      <!-- Tab 1: 總覽 & 主控台 -->
+      <section class="tab-panel active" id="tab-overview">
+        <div class="metrics-grid">
+          <div class="metric-card">
+            <div class="metric-label">狀態與倒數</div>
+            <div class="metric-value" id="metric-state">離線</div>
+            <div class="metric-sub" id="metric-state-sub">等待操作</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-label">線上玩家</div>
+            <div class="metric-value" id="metric-players">0</div>
+            <div class="metric-sub" id="metric-players-list">無人上線</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-label">資源使用 / 運行時間</div>
+            <div class="metric-value" id="metric-resources">—</div>
+            <div class="metric-sub" id="metric-uptime">尚未啟動</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-label">版本與延遲</div>
+            <div class="metric-value" id="metric-version">—</div>
+            <div class="metric-sub" id="metric-latency">Port —</div>
+          </div>
+        </div>
+
+        <div class="console-card">
+          <div class="console-toolbar">
+            <div class="console-title">即時主控台 (Console)</div>
+            <div class="console-controls">
+              <input type="text" id="console-filter" class="input-sm" placeholder="過濾日誌關鍵字..." />
+              <label class="checkbox-inline">
+                <input type="checkbox" id="console-autoscroll" checked /> 自動捲動
+              </label>
+              <button id="btn-console-clear" class="btn-ghost-sm">清空畫面</button>
+            </div>
+          </div>
+
+          <div id="console-output" class="console-output"></div>
+
+          <div class="console-quick">
+            <span class="quick-label">快捷指令：</span>
+            <button class="chip" data-cmd="list">list</button>
+            <button class="chip" data-cmd="save-all flush">save-all flush</button>
+            <button class="chip" data-cmd="say ">say 廣播...</button>
+          </div>
+
+          <form id="console-form" class="console-input-row">
+            <input
+              type="text"
+              id="console-input"
+              class="input"
+              placeholder="輸入伺服器指令（例如 list、save-all flush、say 大家好）按 Enter 送出..."
+              autocomplete="off"
+            />
+            <button type="submit" class="btn btn-primary">送出指令</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- Tab 2: 世界備份 -->
+      <section class="tab-panel" id="tab-backups">
+        <div class="panel-card">
+          <div class="panel-head">
+            <div>
+              <h2>世界備份管理</h2>
+              <p id="backup-summary" class="muted">備份路徑與規則</p>
+            </div>
+            <div class="btn-group">
+              <button id="btn-backup-open-dir" class="btn btn-secondary">開啟備份資料夾</button>
+              <button id="btn-backup-now" class="btn btn-primary">立即建立備份</button>
+            </div>
+          </div>
+
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>備份檔案</th>
+                <th>觸發方式</th>
+                <th>檔案大小</th>
+                <th>建立時間</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="backup-tbody">
+              <tr><td colspan="5" class="empty-cell">尚無備份紀錄</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Tab 3: 伺服器設定 -->
+      <section class="tab-panel" id="tab-settings">
+        <form id="profile-form" class="panel-card form-grid">
+          <div class="panel-head span-2">
+            <div>
+              <h2>伺服器設定檔</h2>
+              <p class="muted">修改後請點選儲存；若變更啟動參數，需重啟伺服器才會生效。</p>
+            </div>
+            <div class="btn-group">
+              <button type="button" id="btn-delete-profile" class="btn btn-danger-outline">刪除此設定</button>
+              <button type="submit" class="btn btn-primary">儲存設定檔</button>
+            </div>
+          </div>
+
+          <label class="field">
+            <span>設定檔 ID (不可含空白)</span>
+            <input type="text" id="pf-id" required pattern="[a-zA-Z0-9_-]+" />
+          </label>
+          <label class="field">
+            <span>顯示名稱</span>
+            <input type="text" id="pf-name" required />
+          </label>
+          <label class="field">
+            <span>遊戲適配器 (Adapter)</span>
+            <select id="pf-adapter">
+              <option value="minecraft">Minecraft (Java / Fabric / Forge / Cobblemon)</option>
+              <option value="palworld">Palworld (幻獸帕魯)</option>
+              <option value="generic">Generic (通用自訂遊戲)</option>
+            </select>
+          </label>
+          <div class="field row-checks">
+            <label class="checkbox-inline"><input type="checkbox" id="pf-enabled" /> 啟用監控</label>
+            <label class="checkbox-inline"><input type="checkbox" id="pf-public" /> 公開顯示於網頁 & Discord</label>
+          </div>
+
+          <label class="field span-2">
+            <span>伺服器工作目錄 (workingDir)</span>
+            <input type="text" id="pf-workdir" placeholder="例如 D:\pokemone\sever" required />
+          </label>
+          <label class="field span-2">
+            <span>執行檔路徑 (executable)</span>
+            <input type="text" id="pf-exe" placeholder="例如 D:\pokemone\sever\jre\bin\java.exe" required />
+          </label>
+          <label class="field span-2">
+            <span>啟動參數 (每行一個或空白分隔，例如 -Xms4G -Xmx10G -jar server.jar nogui)</span>
+            <textarea id="pf-args" rows="3"></textarea>
+          </label>
+
+          <label class="field">
+            <span>連線位址 (Host)</span>
+            <input type="text" id="pf-host" value="127.0.0.1" />
+          </label>
+          <label class="field">
+            <span>偵測連接埠 (Port) & 協定</span>
+            <div class="inline-pair">
+              <input type="number" id="pf-port" value="25565" min="1" max="65535" />
+              <select id="pf-protocol">
+                <option value="tcp">TCP</option>
+                <option value="udp">UDP</option>
+              </select>
+            </div>
+          </label>
+
+          <label class="field">
+            <span>預設關服倒數秒數</span>
+            <input type="number" id="pf-countdown" value="30" min="0" max="600" />
+          </label>
+          <label class="field">
+            <span>預設關服廣播訊息</span>
+            <input type="text" id="pf-shutdown-msg" />
+          </label>
+
+          <div class="section-divider span-2">備份設定</div>
+          <label class="field">
+            <span>備份來源目錄 (逗號分隔，相對於工作目錄)</span>
+            <input type="text" id="pf-backup-sources" placeholder="world" />
+          </label>
+          <label class="field">
+            <span>備份輸出資料夾</span>
+            <input type="text" id="pf-backup-dir" placeholder="D:\pokemone\backups\cobblemon-602" />
+          </label>
+          <label class="field">
+            <span>最多保留備份份數</span>
+            <input type="number" id="pf-backup-keep" value="10" min="1" max="100" />
+          </label>
+          <div class="field row-checks">
+            <label class="checkbox-inline"><input type="checkbox" id="pf-backup-enabled" /> 啟用備份</label>
+            <label class="checkbox-inline"><input type="checkbox" id="pf-backup-prestop" /> 關服前自動備份</label>
+          </div>
+
+          <div class="section-divider span-2">Discord 頻道同步設定</div>
+          <label class="field">
+            <span>狀態同步頻道 ID (statusChannelId)</span>
+            <input type="text" id="pf-dc-status-ch" placeholder="留空則不改名頻道" />
+          </label>
+          <label class="field">
+            <span>開關服公告頻道 ID (announceChannelId)</span>
+            <input type="text" id="pf-dc-announce-ch" placeholder="留空則不發公告" />
+          </label>
+          <label class="field">
+            <span>運行中頻道名稱</span>
+            <input type="text" id="pf-dc-name-online" />
+          </label>
+          <label class="field">
+            <span>啟動中頻道名稱</span>
+            <input type="text" id="pf-dc-name-starting" />
+          </label>
+          <label class="field">
+            <span>關閉中頻道名稱</span>
+            <input type="text" id="pf-dc-name-closing" />
+          </label>
+          <label class="field">
+            <span>離線頻道名稱</span>
+            <input type="text" id="pf-dc-name-offline" />
+          </label>
+        </form>
+      </section>
+
+      <!-- Tab 4: 全域整合設定 -->
+      <section class="tab-panel" id="tab-integrations">
+        <form id="global-form" class="panel-card form-grid">
+          <div class="panel-head span-2">
+            <div>
+              <h2>全域整合與安全設定</h2>
+              <p class="muted">機密資料會加密存在本機 `.env`，儲存後會立即套用至狀態網頁與 Discord 機器人。</p>
+            </div>
+            <button type="submit" class="btn btn-primary">儲存並套用設定</button>
+          </div>
+
+          <div class="section-divider span-2">Windows 系統整合</div>
+          <div class="field span-2">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="gl-autostart" />
+              登入 Windows 時自動啟動桌面管理中心（常駐系統匣）
+            </label>
+          </div>
+
+          <div class="section-divider span-2">對外唯讀狀態查詢網頁</div>
+          <div class="field row-checks">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="gl-web-enabled" /> 啟用對外狀態查詢網頁
+            </label>
+          </div>
+          <label class="field">
+            <span>網頁連接埠 (STATUS_WEB_PORT)</span>
+            <input type="number" id="gl-web-port" value="3000" min="1" max="65535" />
+          </label>
+
+          <div class="section-divider span-2">Discord 機器人</div>
+          <div class="field row-checks">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="gl-dc-enabled" /> 啟用 Discord 機器人
+            </label>
+          </div>
+          <label class="field">
+            <span>Discord Bot Token</span>
+            <input type="password" id="gl-dc-token" placeholder="填入 Bot Token（不會上傳 Git）" />
+          </label>
+          <label class="field">
+            <span>允許遠端指令的管理員 User IDs (逗號分隔)</span>
+            <input type="text" id="gl-dc-admins" placeholder="例如 123456789012345678" />
+          </label>
+          <label class="field">
+            <span>允許遠端指令的管理員 Role IDs (逗號分隔)</span>
+            <input type="text" id="gl-dc-roles" placeholder="可留空" />
+          </label>
+
+          <div class="section-divider span-2">進階控制密碼（選填）</div>
+          <label class="field">
+            <span>Cobblemon RCON 密碼 (SECRET_COBBLEMON_RCON_PASSWORD)</span>
+            <input type="password" id="gl-secret-rcon" />
+          </label>
+          <label class="field">
+            <span>Palworld REST API 密碼 (SECRET_PALWORLD_REST_PASSWORD)</span>
+            <input type="password" id="gl-secret-pal" />
+          </label>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <!-- 關服 / 重啟倒數確認對話框 -->
+  <div id="modal-shutdown" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <h3 id="modal-shutdown-title">安全倒數關服</h3>
+      <p class="muted">系統會先向伺服器玩家廣播提醒，接著強制存檔再安全停止，不會直接殺程序。</p>
+      <label class="field">
+        <span>倒數秒數</span>
+        <input type="number" id="sd-seconds" value="30" min="0" max="600" />
+      </label>
+      <label class="field">
+        <span>廣播公告訊息</span>
+        <input type="text" id="sd-message" value="伺服器即將關閉，請盡快下線保存進度" />
+      </label>
+      <div class="modal-actions">
+        <button type="button" id="sd-cancel" class="btn btn-secondary">取消</button>
+        <button type="button" id="sd-confirm" class="btn btn-danger">確認執行</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast 通知容器 -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

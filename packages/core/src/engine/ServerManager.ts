@@ -1,0 +1,671 @@
+import type { CommandChannel, GameAdapter } from '../adapters/GameAdapter.js';
+import {
+  deleteProfileFile,
+  loadProfiles,
+  saveProfile,
+  type GlobalRuntimeConfig,
+} from '../config/ConfigLoader.js';
+import { TypedEventBus, type ConsoleLogEvent } from '../events/EventBus.js';
+import type {
+  AdapterKind,
+  BackupRecord,
+  ClosingInfo,
+  PlayerInfo,
+  ServerLifecycleState,
+  ServerProfile,
+  ServerSnapshot,
+} from '../types/server.js';
+import { BackupManager } from './BackupManager.js';
+import { writeCrashLog } from './CrashGuard.js';
+import { clearProcessMetricSample, probeProcessMetrics } from './MetricsProbe.js';
+import { ProcessRunner } from './ProcessRunner.js';
+
+interface ManagedServerRuntime {
+  profile: ServerProfile;
+  runner: ProcessRunner;
+  state: ServerLifecycleState;
+  snapshot: ServerSnapshot;
+  closing?: ClosingInfo;
+  trackedPlayers: Map<string, PlayerInfo>;
+  startupTimer?: NodeJS.Timeout;
+  closingTimer?: NodeJS.Timeout;
+  isOperationBusy: boolean;
+}
+
+export interface StopOptions {
+  countdownSec?: number;
+  message?: string;
+  isRestart?: boolean;
+  skipPreShutdownBackup?: boolean;
+}
+
+export class ServerManager {
+  public readonly events = new TypedEventBus();
+  public readonly backups = new BackupManager();
+
+  private readonly adapters = new Map<AdapterKind, GameAdapter>();
+  private readonly servers = new Map<string, ManagedServerRuntime>();
+  private pollTimer: NodeJS.Timeout | null = null;
+  private isPolling = false;
+
+  constructor(private readonly config: GlobalRuntimeConfig) {}
+
+  registerAdapter(adapter: GameAdapter): void {
+    this.adapters.set(adapter.kind, adapter);
+  }
+
+  getAdapter(kind: AdapterKind): GameAdapter {
+    const adapter = this.adapters.get(kind);
+    if (!adapter) {
+      throw new Error(`找不到適配器: ${kind}`);
+    }
+    return adapter;
+  }
+
+  loadAllProfiles(): ServerProfile[] {
+    const profiles = loadProfiles(this.config.profilesDir);
+    const loadedIds = new Set<string>();
+
+    for (const profile of profiles) {
+      loadedIds.add(profile.id);
+      const existing = this.servers.get(profile.id);
+      if (existing) {
+        existing.profile = profile;
+        existing.snapshot = {
+          ...existing.snapshot,
+          name: profile.name,
+          adapter: profile.adapter,
+        };
+      } else {
+        this.servers.set(profile.id, this.createRuntime(profile));
+      }
+    }
+
+    // 只移除未在執行中的已刪除 profile
+    for (const [id, rt] of this.servers.entries()) {
+      if (!loadedIds.has(id) && !rt.runner.isRunning) {
+        this.servers.delete(id);
+      }
+    }
+
+    return profiles;
+  }
+
+  getProfiles(): ServerProfile[] {
+    return Array.from(this.servers.values()).map((rt) => rt.profile);
+  }
+
+  getProfile(profileId: string): ServerProfile | undefined {
+    return this.servers.get(profileId)?.profile;
+  }
+
+  upsertProfile(profile: ServerProfile): ServerProfile {
+    const saved = saveProfile(this.config.profilesDir, profile);
+    const existing = this.servers.get(saved.id);
+    if (existing) {
+      existing.profile = saved;
+      existing.snapshot = {
+        ...existing.snapshot,
+        name: saved.name,
+        adapter: saved.adapter,
+      };
+      this.events.emit('server:snapshotUpdated', existing.snapshot);
+    } else {
+      const rt = this.createRuntime(saved);
+      this.servers.set(saved.id, rt);
+      this.events.emit('server:snapshotUpdated', rt.snapshot);
+    }
+    return saved;
+  }
+
+  removeProfile(profileId: string): boolean {
+    const rt = this.servers.get(profileId);
+    if (rt && rt.runner.isRunning) {
+      throw new Error('伺服器仍在執行中，請先安全關服再刪除設定檔');
+    }
+    this.clearTimers(rt);
+    this.servers.delete(profileId);
+    return deleteProfileFile(this.config.profilesDir, profileId);
+  }
+
+  getSnapshots(publicOnly = false): ServerSnapshot[] {
+    const list: ServerSnapshot[] = [];
+    for (const rt of this.servers.values()) {
+      if (publicOnly && !rt.profile.publicVisible) continue;
+      list.push(rt.snapshot);
+    }
+    return list;
+  }
+
+  getSnapshot(profileId: string): ServerSnapshot | undefined {
+    return this.servers.get(profileId)?.snapshot;
+  }
+
+  getConsoleHistory(profileId: string): ConsoleLogEvent[] {
+    return this.servers.get(profileId)?.runner.getHistory() ?? [];
+  }
+
+  hasRunningManagedServers(): boolean {
+    for (const rt of this.servers.values()) {
+      if (rt.runner.isRunning) return true;
+    }
+    return false;
+  }
+
+  startMonitoring(): void {
+    if (this.pollTimer) return;
+    void this.pollAllServers();
+    this.pollTimer = setInterval(() => {
+      void this.pollAllServers();
+    }, this.config.pollIntervalMs);
+  }
+
+  stopMonitoring(): void {
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  async startServer(profileId: string): Promise<ServerSnapshot> {
+    const rt = this.requireRuntime(profileId);
+    if (rt.runner.isRunning || rt.state === 'starting' || rt.state === 'closing') {
+      throw new Error(`伺服器「${rt.profile.name}」目前狀態為 ${rt.state}，無法重複啟動`);
+    }
+
+    const adapter = this.getAdapter(rt.profile.adapter);
+    const channel = this.makeCommandChannel(rt);
+
+    // 啟動前先確認是不是已經被外部手動啟動了
+    const preProbe = await adapter.probeStatus(rt.profile, channel);
+    if (preProbe.reachable) {
+      this.updateSnapshot(rt, {
+        managedByApp: false,
+        version: preProbe.version,
+        motd: preProbe.motd,
+        players: preProbe.players ?? [],
+        playerCount: preProbe.playerCount ?? (preProbe.players?.length ?? 0),
+        maxPlayers: preProbe.maxPlayers,
+        latencyMs: preProbe.latencyMs,
+      });
+      this.transitionState(rt, 'online');
+      throw new Error(`偵測到伺服器「${rt.profile.name}」已在 Port ${rt.profile.network.port} 運行中（外部啟動），不重複啟動`);
+    }
+
+    const spec = adapter.buildLaunchSpec(rt.profile);
+    rt.trackedPlayers.clear();
+    rt.closing = undefined;
+
+    this.pushSystemLog(rt, `正在啟動「${rt.profile.name}」(${spec.command})`);
+
+    const pid = rt.runner.start(spec, {
+      onLine: (evt) => {
+        this.events.emit('server:consoleLog', evt);
+        this.handleConsoleLine(rt, adapter, evt.line);
+      },
+      onSpawnError: (err) => {
+        this.pushSystemLog(rt, `啟動失敗: ${err.message}`, 'error');
+        this.clearTimers(rt);
+        rt.closing = undefined;
+        this.updateSnapshot(rt, { managedByApp: false, pid: undefined, metrics: undefined, closing: undefined });
+        this.transitionState(rt, 'offline');
+      },
+      onExit: (code, signal) => {
+        this.handleProcessExit(rt, code, signal);
+      },
+    });
+
+    this.updateSnapshot(rt, {
+      managedByApp: true,
+      pid,
+      players: [],
+      playerCount: 0,
+      closing: undefined,
+    });
+    this.transitionState(rt, 'starting');
+
+    // 啟動逾時防護
+    rt.startupTimer = setTimeout(() => {
+      if (rt.state === 'starting') {
+        this.pushSystemLog(
+          rt,
+          `啟動等待已超過 ${rt.profile.launch.startupTimeoutSec} 秒，將持續透過網路探測確認狀態`,
+          'warn'
+        );
+      }
+    }, rt.profile.launch.startupTimeoutSec * 1000);
+
+    return rt.snapshot;
+  }
+
+  async stopServer(profileId: string, options: StopOptions = {}): Promise<ServerSnapshot> {
+    const rt = this.requireRuntime(profileId);
+    if (rt.isOperationBusy) {
+      throw new Error(`伺服器「${rt.profile.name}」正在執行其他關服/重啟作業中`);
+    }
+    if (rt.state === 'offline' && !rt.runner.isRunning) {
+      return rt.snapshot;
+    }
+
+    const adapter = this.getAdapter(rt.profile.adapter);
+    const channel = this.makeCommandChannel(rt);
+
+    const defaultCountdown = Number(rt.profile.adapterOptions.defaultShutdownCountdownSec ?? 30);
+    const defaultMessage = String(
+      rt.profile.adapterOptions.defaultShutdownMessage ??
+        (options.isRestart ? '伺服器即將重啟，請注意保存進度' : '伺服器即將關閉，請注意保存進度')
+    );
+
+    const countdownSec = Math.max(0, Math.floor(options.countdownSec ?? defaultCountdown));
+    const message = (options.message ?? defaultMessage).trim() || defaultMessage;
+    const isRestart = options.isRestart === true;
+
+    rt.isOperationBusy = true;
+    try {
+      const until = new Date(Date.now() + countdownSec * 1000).toISOString();
+      rt.closing = { until, message, isRestart };
+      this.updateSnapshot(rt, { closing: rt.closing });
+      this.transitionState(rt, 'closing');
+
+      this.pushSystemLog(
+        rt,
+        `${isRestart ? '重啟' : '關閉'}流程已啟動（倒數 ${countdownSec} 秒）：${message}`
+      );
+
+      if (!options.skipPreShutdownBackup && rt.profile.backup.enabled && rt.profile.backup.backupBeforeShutdown) {
+        this.pushSystemLog(rt, '正在執行關服前自動備份...');
+        try {
+          await this.createBackup(profileId, 'pre-shutdown');
+        } catch (backupErr) {
+          this.pushSystemLog(
+            rt,
+            `關服前自動備份失敗，仍繼續安全關服: ${backupErr instanceof Error ? backupErr.message : String(backupErr)}`,
+            'warn'
+          );
+        }
+      }
+
+      await adapter.gracefulShutdown(rt.profile, channel, {
+        countdownSec,
+        message,
+        isRestart,
+      });
+
+      if (rt.runner.isRunning) {
+        const waitMs = rt.profile.launch.shutdownTimeoutSec * 1000;
+        const result = await rt.runner.waitForExit(waitMs);
+        if (!result.exited) {
+          this.pushSystemLog(
+            rt,
+            `警告：等待程序自然結束超過 ${rt.profile.launch.shutdownTimeoutSec} 秒，請從控制台確認狀態（不會自動強制殺程序以防損檔）`,
+            'warn'
+          );
+        }
+      } else {
+        // 外部啟動的伺服器：設定倒數自動清除保護
+        rt.closingTimer = setTimeout(() => {
+          void this.pollSingleServer(rt);
+        }, (countdownSec + 15) * 1000);
+      }
+
+      return rt.snapshot;
+    } finally {
+      rt.isOperationBusy = false;
+    }
+  }
+
+  async restartServer(profileId: string, options: Omit<StopOptions, 'isRestart'> = {}): Promise<ServerSnapshot> {
+    const rt = this.requireRuntime(profileId);
+    if (rt.state !== 'offline' || rt.runner.isRunning) {
+      await this.stopServer(profileId, { ...options, isRestart: true });
+    }
+
+    // 確認真的已經完全關閉才重啟
+    if (rt.runner.isRunning) {
+      throw new Error('舊程序尚未完全結束，已中止自動重啟以確保安全');
+    }
+
+    // 等待一下讓 Port 釋放
+    await sleep(2000);
+    return this.startServer(profileId);
+  }
+
+  async saveWorld(profileId: string): Promise<void> {
+    const rt = this.requireRuntime(profileId);
+    if (rt.state === 'offline') {
+      throw new Error(`伺服器「${rt.profile.name}」目前為離線狀態，無法執行存檔`);
+    }
+    const adapter = this.getAdapter(rt.profile.adapter);
+    const channel = this.makeCommandChannel(rt);
+    await adapter.saveWorld(rt.profile, channel);
+    this.pushSystemLog(rt, '已送出世界存檔指令');
+  }
+
+  async sendCommand(profileId: string, command: string): Promise<void> {
+    const trimmed = command.trim();
+    if (!trimmed) return;
+    const rt = this.requireRuntime(profileId);
+    const adapter = this.getAdapter(rt.profile.adapter);
+    const channel = this.makeCommandChannel(rt);
+    this.pushSystemLog(rt, `> ${trimmed}`);
+    await adapter.sendCommand(rt.profile, channel, trimmed);
+  }
+
+  async broadcast(profileId: string, message: string): Promise<void> {
+    const trimmed = message.trim();
+    if (!trimmed) return;
+    const rt = this.requireRuntime(profileId);
+    const adapter = this.getAdapter(rt.profile.adapter);
+    const channel = this.makeCommandChannel(rt);
+    await adapter.broadcast(rt.profile, channel, trimmed);
+    this.pushSystemLog(rt, `[廣播] ${trimmed}`);
+  }
+
+  async createBackup(
+    profileId: string,
+    trigger: BackupRecord['trigger'] = 'manual'
+  ): Promise<BackupRecord> {
+    const rt = this.requireRuntime(profileId);
+    const adapter = this.getAdapter(rt.profile.adapter);
+    const channel = this.makeCommandChannel(rt);
+    const isLive = rt.state === 'online' || rt.state === 'closing';
+
+    this.pushSystemLog(rt, `開始建立世界備份 (${trigger})...`);
+    try {
+      const record = await this.backups.createBackup(rt.profile, {
+        trigger,
+        beforeArchive: isLive && adapter.beforeBackup ? () => adapter.beforeBackup!(rt.profile, channel) : undefined,
+        afterArchive: isLive && adapter.afterBackup ? () => adapter.afterBackup!(rt.profile, channel) : undefined,
+      });
+      this.pushSystemLog(
+        rt,
+        `備份完成：${record.fileName} (${(record.sizeBytes / (1024 * 1024)).toFixed(1)} MB)`
+      );
+      this.events.emit('backup:completed', record);
+      return record;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.pushSystemLog(rt, `備份失敗：${message}`, 'error');
+      this.events.emit('backup:failed', {
+        profileId,
+        error: message,
+        occurredAt: new Date().toISOString(),
+      });
+      throw err;
+    }
+  }
+
+  listBackups(profileId: string): BackupRecord[] {
+    const rt = this.requireRuntime(profileId);
+    return this.backups.listBackups(rt.profile);
+  }
+
+  deleteBackup(profileId: string, fileName: string): boolean {
+    const rt = this.requireRuntime(profileId);
+    return this.backups.deleteBackup(rt.profile, fileName);
+  }
+
+  /**
+   * 關閉應用程式前呼叫：依序安全關閉所有由 App 託管的伺服器
+   */
+  async shutdownAllManaged(countdownSec = 10): Promise<void> {
+    const running = Array.from(this.servers.values()).filter((rt) => rt.runner.isRunning);
+    await Promise.allSettled(
+      running.map((rt) =>
+        this.stopServer(rt.profile.id, {
+          countdownSec,
+          message: '管理程式即將關閉，伺服器正在安全存檔與關機',
+          isRestart: false,
+        })
+      )
+    );
+  }
+
+  async pollAllServers(): Promise<void> {
+    if (this.isPolling) return;
+    this.isPolling = true;
+    try {
+      const runtimes = Array.from(this.servers.values()).filter((rt) => rt.profile.enabled);
+      await Promise.allSettled(runtimes.map((rt) => this.pollSingleServer(rt)));
+    } finally {
+      this.isPolling = false;
+    }
+  }
+
+  private async pollSingleServer(rt: ManagedServerRuntime): Promise<void> {
+    const adapter = this.adapters.get(rt.profile.adapter);
+    if (!adapter) return;
+
+    const channel = this.makeCommandChannel(rt);
+    const probe = await adapter.probeStatus(rt.profile, channel);
+
+    const pid = rt.runner.pid;
+    const metrics = pid ? await probeProcessMetrics(pid, rt.runner.uptimeSec) : undefined;
+
+    // 合併玩家列表：若探測有回傳玩家名單優先採用，否則保留主控台即時追蹤的名單
+    const trackedList = Array.from(rt.trackedPlayers.values());
+    const players = probe.players && probe.players.length > 0 ? probe.players : trackedList;
+    const playerCount = probe.playerCount ?? players.length;
+
+    // 計算目標狀態
+    let nextState: ServerLifecycleState = rt.state;
+    if (rt.state === 'closing') {
+      const closingExpired =
+        rt.closing && new Date(rt.closing.until).getTime() + 15_000 < Date.now();
+      if (!probe.reachable && !rt.runner.isRunning) {
+        nextState = 'offline';
+        rt.closing = undefined;
+      } else if (!rt.runner.isRunning && closingExpired && !probe.reachable) {
+        nextState = 'offline';
+        rt.closing = undefined;
+      }
+    } else if (rt.runner.isRunning) {
+      if (probe.reachable) {
+        nextState = 'online';
+      } else if (rt.state === 'offline') {
+        nextState = 'starting';
+      }
+    } else {
+      // 未由 App 託管：依據網路探測判定是否為外部啟動
+      if (probe.reachable) {
+        nextState = 'online';
+      } else {
+        nextState = 'offline';
+        rt.trackedPlayers.clear();
+        rt.closing = undefined;
+      }
+    }
+
+    this.updateSnapshot(rt, {
+      managedByApp: rt.runner.isRunning,
+      pid,
+      version: probe.version ?? rt.snapshot.version,
+      motd: probe.motd ?? rt.snapshot.motd,
+      players: nextState === 'offline' ? [] : players,
+      playerCount: nextState === 'offline' ? 0 : playerCount,
+      maxPlayers: probe.maxPlayers ?? rt.snapshot.maxPlayers,
+      latencyMs: probe.reachable ? probe.latencyMs : undefined,
+      metrics,
+      closing: rt.closing,
+    });
+
+    if (nextState !== rt.state) {
+      this.transitionState(rt, nextState);
+    } else {
+      this.events.emit('server:snapshotUpdated', rt.snapshot);
+    }
+  }
+
+  private handleConsoleLine(rt: ManagedServerRuntime, adapter: GameAdapter, line: string): void {
+    const signal = adapter.parseConsoleLine(rt.profile, line);
+    switch (signal.type) {
+      case 'ready':
+        if (rt.state === 'starting') {
+          this.clearTimers(rt);
+          this.pushSystemLog(rt, `伺服器「${rt.profile.name}」啟動完成！`);
+          this.transitionState(rt, 'online');
+          void this.pollSingleServer(rt);
+        }
+        break;
+      case 'saved':
+        this.pushSystemLog(rt, '世界存檔已完成');
+        break;
+      case 'player_join':
+        rt.trackedPlayers.set(signal.playerName, { name: signal.playerName });
+        this.updateSnapshot(rt, {
+          players: Array.from(rt.trackedPlayers.values()),
+          playerCount: rt.trackedPlayers.size,
+        });
+        this.events.emit('server:snapshotUpdated', rt.snapshot);
+        break;
+      case 'player_leave':
+        rt.trackedPlayers.delete(signal.playerName);
+        this.updateSnapshot(rt, {
+          players: Array.from(rt.trackedPlayers.values()),
+          playerCount: rt.trackedPlayers.size,
+        });
+        this.events.emit('server:snapshotUpdated', rt.snapshot);
+        break;
+      case 'fatal':
+        this.pushSystemLog(rt, `偵測到伺服器嚴重錯誤：${signal.detail}`, 'error');
+        break;
+      case 'none':
+        break;
+    }
+  }
+
+  private handleProcessExit(
+    rt: ManagedServerRuntime,
+    code: number | null,
+    signal: NodeJS.Signals | null
+  ): void {
+    const prevPid = rt.snapshot.pid;
+    if (prevPid) clearProcessMetricSample(prevPid);
+
+    const wasExpected = rt.state === 'closing' || code === 0;
+    this.clearTimers(rt);
+    rt.trackedPlayers.clear();
+    rt.closing = undefined;
+
+    this.updateSnapshot(rt, {
+      managedByApp: false,
+      pid: undefined,
+      players: [],
+      playerCount: 0,
+      latencyMs: undefined,
+      metrics: undefined,
+      closing: undefined,
+    });
+
+    if (!wasExpected) {
+      const tailLogs = rt.runner
+        .getHistory()
+        .slice(-30)
+        .map((e) => `[${e.timestamp}] ${e.line}`)
+        .join('\n');
+      const crashLogPath = writeCrashLog(
+        this.config.crashLogsDir,
+        `server-crash:${rt.profile.id} (code=${code}, signal=${signal})`,
+        tailLogs || 'No console output captured'
+      );
+      this.pushSystemLog(
+        rt,
+        `伺服器異常終止 (exit code: ${code ?? 'null'}, signal: ${signal ?? 'null'})，已寫入崩潰日誌`,
+        'error'
+      );
+      this.transitionState(rt, 'offline');
+      this.events.emit('server:crashed', {
+        profileId: rt.profile.id,
+        exitCode: code,
+        signal,
+        crashLogPath,
+        occurredAt: new Date().toISOString(),
+      });
+    } else {
+      this.pushSystemLog(rt, '伺服器已安全關閉');
+      this.transitionState(rt, 'offline');
+    }
+  }
+
+  private createRuntime(profile: ServerProfile): ManagedServerRuntime {
+    return {
+      profile,
+      runner: new ProcessRunner(profile.id),
+      state: 'offline',
+      trackedPlayers: new Map(),
+      isOperationBusy: false,
+      snapshot: {
+        profileId: profile.id,
+        name: profile.name,
+        adapter: profile.adapter,
+        state: 'offline',
+        managedByApp: false,
+        players: [],
+        playerCount: 0,
+        checkedAt: new Date().toISOString(),
+      },
+    };
+  }
+
+  private requireRuntime(profileId: string): ManagedServerRuntime {
+    const rt = this.servers.get(profileId);
+    if (!rt) {
+      throw new Error(`找不到伺服器設定檔: ${profileId}`);
+    }
+    return rt;
+  }
+
+  private makeCommandChannel(rt: ManagedServerRuntime): CommandChannel {
+    return {
+      writeStdin: (cmd) => rt.runner.writeStdin(cmd),
+      getSecret: (ref) => (ref ? process.env[ref] : undefined),
+    };
+  }
+
+  private updateSnapshot(rt: ManagedServerRuntime, patch: Partial<ServerSnapshot>): void {
+    rt.snapshot = {
+      ...rt.snapshot,
+      ...patch,
+      checkedAt: new Date().toISOString(),
+    };
+  }
+
+  private transitionState(rt: ManagedServerRuntime, nextState: ServerLifecycleState): void {
+    const previousState = rt.state;
+    rt.state = nextState;
+    rt.snapshot = {
+      ...rt.snapshot,
+      state: nextState,
+      checkedAt: new Date().toISOString(),
+    };
+    this.events.emit('server:stateChanged', {
+      profileId: rt.profile.id,
+      previousState,
+      currentState: nextState,
+      snapshot: rt.snapshot,
+    });
+    this.events.emit('server:snapshotUpdated', rt.snapshot);
+  }
+
+  private pushSystemLog(rt: ManagedServerRuntime, message: string, level: 'system' | 'warn' | 'error' = 'system'): void {
+    rt.runner.pushSystemLog(message, level, (evt) => {
+      this.events.emit('server:consoleLog', evt);
+    });
+  }
+
+  private clearTimers(rt?: ManagedServerRuntime): void {
+    if (!rt) return;
+    if (rt.startupTimer) {
+      clearTimeout(rt.startupTimer);
+      rt.startupTimer = undefined;
+    }
+    if (rt.closingTimer) {
+      clearTimeout(rt.closingTimer);
+      rt.closingTimer = undefined;
+    }
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

@@ -1,6 +1,6 @@
 {
   "name": "game-server-manager",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Universal Game Server Desktop Manager, Live Status Web & Discord Bot",
   "engines": {
@@ -11,10 +11,15 @@
     "apps/*"
   ],
   "scripts": {
-    "dev:desktop": "npm --workspace=@gsm/desktop run dev",
-    "dev:headless": "npm --workspace=@gsm/headless run dev",
-    "build": "npm run build --workspaces --if-present",
+    "dev:desktop": "npm run build && npm --workspace=@gsm/desktop run start",
+    "dev:headless": "npm run build && npm --workspace=@gsm/headless run start",
+    "build": "npm run build --workspace=@gsm/core && npm run build --workspace=@gsm/adapters && npm run build --workspace=@gsm/status-web && npm run build --workspace=@gsm/discord-bot && npm run build --workspace=@gsm/headless && npm run build --workspace=@gsm/desktop",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present"
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2",
+    "vitest": "^3.0.5"
   }
 }

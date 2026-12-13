@@ -2,10 +2,20 @@
   "name": "@gsm/desktop",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
+  "main": "./dist/main.js",
   "dependencies": {
     "@gsm/core": "0.1.0",
     "@gsm/adapters": "0.1.0",
     "@gsm/discord-bot": "0.1.0",
     "@gsm/status-web": "0.1.0"
+  },
+  "devDependencies": {
+    "electron": "^34.2.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs'); fs.copyFileSync('src/preload.cjs','dist/preload.cjs'); fs.cpSync('src/renderer','dist/renderer',{recursive:true});\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "electron ."
   }
 }

@@ -20,14 +20,14 @@
       <div class="brand">
         <div class="brand-logo">GSM</div>
         <div>
-          <div class="brand-title">Server Manager</div>
-          <div class="brand-sub">通用伺服器管理中心</div>
+          <div class="brand-title" data-i18n="brand.title">Server Manager</div>
+          <div class="brand-sub" data-i18n="brand.sub">通用伺服器管理中心</div>
         </div>
       </div>
 
       <div class="sidebar-section-head">
-        <span>伺服器清單</span>
-        <button id="btn-new-profile" class="btn-ghost-sm" title="新增伺服器設定檔">＋ 新增</button>
+        <span data-i18n="sidebar.servers">伺服器清單</span>
+        <button id="btn-new-profile" class="btn-ghost-sm" data-i18n="sidebar.new">＋ 新增</button>
       </div>
 
       <div id="profile-list" class="profile-list"></div>
@@ -36,31 +36,32 @@
         <div class="service-pill" id="pill-agent" title="點擊開啟機台看板">
           <span class="dot offline" id="agent-dot"></span>
           <div class="service-info">
-            <div class="service-name">跨電腦機台連線</div>
-            <div class="service-detail" id="agent-detail">未配對</div>
+            <div class="service-name" data-i18n="sidebar.agent">跨電腦機台連線</div>
+            <div class="service-detail" id="agent-detail" data-i18n="sidebar.agent.unpaired">未配對</div>
           </div>
         </div>
         <div class="service-pill" id="pill-discord">
           <span class="dot offline" id="discord-dot"></span>
           <div class="service-info">
-            <div class="service-name">Discord 機器人</div>
-            <div class="service-detail" id="discord-detail">未啟用</div>
+            <div class="service-name" data-i18n="sidebar.discord">Discord 機器人</div>
+            <div class="service-detail" id="discord-detail" data-i18n="sidebar.discord.disabled">未啟用</div>
           </div>
         </div>
         <div class="service-pill update-pill hidden" id="pill-update-available" title="點擊查看並更新到最新版本">
           <span class="dot online"></span>
           <div class="service-info">
-            <div class="service-name">有新版本可更新</div>
+            <div class="service-name" data-i18n="sidebar.update.title">有新版本可更新</div>
             <div class="service-detail" id="pill-update-version">—</div>
           </div>
         </div>
-        <button id="btn-open-integrations" class="btn-secondary full-width">全域整合設定</button>
+        <button id="btn-open-integrations" class="btn-secondary full-width" data-i18n="sidebar.integrations">全域整合設定</button>
         <div class="sidebar-version-row">
           <span id="app-version-label" class="muted">v0.5.4</span>
           <div class="btn-group">
+            <button type="button" id="btn-toggle-lang" class="btn-ghost-sm" title="Switch Language">EN</button>
             <button type="button" id="btn-toggle-theme" class="btn-ghost-sm" title="切換背景琉璃主題配色">極光</button>
             <button type="button" id="btn-toggle-eco" class="btn-ghost-sm" title="切換動態流光與靜態省電模式">流光: 開</button>
-            <button type="button" id="btn-check-update" class="btn-ghost-sm">檢查更新</button>
+            <button type="button" id="btn-check-update" class="btn-ghost-sm" data-i18n="sidebar.checkUpdate">檢查更新</button>
           </div>
         </div>
       </div>
@@ -83,47 +84,47 @@
         </div>
 
         <div class="topbar-actions" id="action-buttons">
-          <button id="btn-start" class="btn btn-success">開啟伺服器</button>
-          <button id="btn-save" class="btn btn-info">立即存檔</button>
-          <button id="btn-backup" class="btn btn-secondary">立即備份</button>
-          <button id="btn-restart" class="btn btn-warning">重啟</button>
-          <button id="btn-stop" class="btn btn-danger">安全關服</button>
+          <button id="btn-start" class="btn btn-success" data-i18n="btn.start">開啟伺服器</button>
+          <button id="btn-save" class="btn btn-info" data-i18n="btn.save">立即存檔</button>
+          <button id="btn-backup" class="btn btn-secondary" data-i18n="btn.backup">立即備份</button>
+          <button id="btn-restart" class="btn btn-warning" data-i18n="btn.restart">重啟</button>
+          <button id="btn-stop" class="btn btn-danger" data-i18n="btn.stop">安全關服</button>
         </div>
       </header>
 
       <!-- 頁籤切換 -->
       <nav class="tabs" id="main-tabs">
-        <button class="tab active" data-tab="overview">總覽 & 主控台</button>
-        <button class="tab" data-tab="players">玩家管理</button>
-        <button class="tab" data-tab="backups">世界備份</button>
-        <button class="tab" data-tab="schedules">排程自動化</button>
-        <button class="tab" data-tab="files">設定與模組</button>
-        <button class="tab" data-tab="telemetry">監控與統計</button>
-        <button class="tab" data-tab="lan">機台看板</button>
-        <button class="tab" data-tab="settings">伺服器設定</button>
-        <button class="tab" data-tab="integrations">全域整合設定</button>
+        <button class="tab active" data-tab="overview" data-i18n="tab.overview">總覽 & 主控台</button>
+        <button class="tab" data-tab="players" data-i18n="tab.players">玩家管理</button>
+        <button class="tab" data-tab="backups" data-i18n="tab.backups">世界備份</button>
+        <button class="tab" data-tab="schedules" data-i18n="tab.schedules">排程自動化</button>
+        <button class="tab" data-tab="files" data-i18n="tab.files">設定與模組</button>
+        <button class="tab" data-tab="telemetry" data-i18n="tab.telemetry">監控與統計</button>
+        <button class="tab" data-tab="lan" data-i18n="tab.lan">機台看板</button>
+        <button class="tab" data-tab="settings" data-i18n="tab.settings">伺服器設定</button>
+        <button class="tab" data-tab="integrations" data-i18n="tab.integrations">全域整合設定</button>
       </nav>
 
       <!-- Tab 1: 總覽 & 主控台 -->
       <section class="tab-panel active" id="tab-overview">
         <div class="metrics-grid">
           <div class="metric-card">
-            <div class="metric-label">狀態與倒數</div>
+            <div class="metric-label" data-i18n="metric.state">狀態與倒數</div>
             <div class="metric-value" id="metric-state">離線</div>
-            <div class="metric-sub" id="metric-state-sub">等待操作</div>
+            <div class="metric-sub" id="metric-state-sub" data-i18n="metric.waiting">等待操作</div>
           </div>
           <div class="metric-card">
-            <div class="metric-label">線上玩家</div>
+            <div class="metric-label" data-i18n="metric.players">線上玩家</div>
             <div class="metric-value" id="metric-players">0</div>
-            <div class="metric-sub" id="metric-players-list">無人上線</div>
+            <div class="metric-sub" id="metric-players-list" data-i18n="metric.noPlayers">無人上線</div>
           </div>
           <div class="metric-card">
-            <div class="metric-label">資源使用 / 運行時間</div>
+            <div class="metric-label" data-i18n="metric.resources">資源使用 / 運行時間</div>
             <div class="metric-value" id="metric-resources">—</div>
-            <div class="metric-sub" id="metric-uptime">尚未啟動</div>
+            <div class="metric-sub" id="metric-uptime" data-i18n="metric.noProc">尚未啟動</div>
           </div>
           <div class="metric-card">
-            <div class="metric-label">版本與延遲</div>
+            <div class="metric-label" data-i18n="metric.versionLatency">版本與延遲</div>
             <div class="metric-value" id="metric-version">—</div>
             <div class="metric-sub" id="metric-latency">Port —</div>
           </div>
@@ -131,13 +132,13 @@
 
         <div class="console-card">
           <div class="console-toolbar">
-            <div class="console-title">即時主控台 (Console)</div>
+            <div class="console-title" data-i18n="console.title">即時主控台 (Console)</div>
             <div class="console-controls">
-              <input type="text" id="console-filter" class="input-sm" placeholder="過濾日誌關鍵字..." />
+              <input type="text" id="console-filter" class="input-sm" data-i18n-placeholder="console.filter" placeholder="過濾日誌關鍵字..." />
               <label class="checkbox-inline">
-                <input type="checkbox" id="console-autoscroll" checked /> 自動捲動
+                <input type="checkbox" id="console-autoscroll" checked /> <span data-i18n="console.autoscroll">自動捲動</span>
               </label>
-              <button id="btn-console-clear" class="btn-ghost-sm">清空畫面</button>
+              <button id="btn-console-clear" class="btn-ghost-sm" data-i18n="console.clear">清空畫面</button>
             </div>
           </div>
 
@@ -146,10 +147,10 @@
           <div class="console-quick">
             <div class="console-quick-header">
               <div class="quick-left">
-                <span class="quick-label">快捷指令：</span>
+                <span class="quick-label" data-i18n="console.quickLabel">快捷指令：</span>
                 <div id="quick-categories" class="quick-cats"></div>
               </div>
-              <button type="button" id="btn-manage-quickcmds" class="btn-ghost-sm">⚙ 管理快捷指令</button>
+              <button type="button" id="btn-manage-quickcmds" class="btn-ghost-sm" data-i18n="console.manageQuick">⚙ 管理快捷指令</button>
             </div>
             <div id="quick-cmd-list" class="quick-cmd-list"></div>
           </div>
@@ -159,10 +160,11 @@
               type="text"
               id="console-input"
               class="input"
+              data-i18n-placeholder="console.inputPlaceholder"
               placeholder="輸入伺服器指令（例如 list、save-all flush、say 大家好）按 Enter 送出..."
               autocomplete="off"
             />
-            <button type="submit" class="btn btn-primary">送出指令</button>
+            <button type="submit" class="btn btn-primary" data-i18n="console.send">送出指令</button>
           </form>
         </div>
       </section>
@@ -773,6 +775,14 @@
             </label>
           </div>
           <label class="field">
+            <span data-i18n="gl.dcLocale">Discord 機器人顯示語言 (DISCORD_LOCALE)</span>
+            <select id="gl-dc-locale">
+              <option value="auto" data-i18n="gl.locale.auto">自動偵測 (Auto)</option>
+              <option value="zh-TW" data-i18n="gl.locale.zh">繁體中文 (zh-TW)</option>
+              <option value="en" data-i18n="gl.locale.en">English (en)</option>
+            </select>
+          </label>
+          <label class="field">
             <span>Discord Bot Token</span>
             <input type="password" id="gl-dc-token" placeholder="填入 Bot Token（不會上傳 Git）" />
           </label>
@@ -1122,6 +1132,9 @@
   <div id="toast-container" class="toast-container"></div>
 
   <script src="./js/state.js" charset="UTF-8"></script>
+  <script src="./js/locales/zh-TW.js" charset="UTF-8"></script>
+  <script src="./js/locales/en.js" charset="UTF-8"></script>
+  <script src="./js/i18n.js" charset="UTF-8"></script>
   <script src="./js/dashboard.js" charset="UTF-8"></script>
   <script src="./js/quickCommands.js" charset="UTF-8"></script>
   <script src="./js/players.js" charset="UTF-8"></script>

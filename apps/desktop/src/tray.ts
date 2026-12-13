@@ -6,7 +6,7 @@ import {
   type MenuItemConstructorOptions,
 } from 'electron';
 import type { AgentRuntimeInfo } from '@gsm/agent-protocol';
-import type { ServerLifecycleState, ServerManager } from '@gsm/core';
+import type { Locale, ServerLifecycleState, ServerManager } from '@gsm/core';
 import { getTrayIconForState } from './trayIcon.js';
 
 export interface TrayDeps {
@@ -14,7 +14,51 @@ export interface TrayDeps {
   getWindow: () => BrowserWindow | null;
   showWindow: () => void;
   getAgentStatus: () => AgentRuntimeInfo;
+  getLocale: () => Locale;
   onQuit: () => Promise<void>;
+}
+
+const TRAY_I18N: Record<Locale, Record<string, string>> = {
+  'zh-TW': {
+    tooltip: 'Game Server Manager ({online}/{total} 運行中)',
+    playerUnit: '人',
+    start: '開啟伺服器',
+    save: '立即存檔',
+    stop: '安全倒數關服 (30秒)',
+    openWindow: '打開桌面主控視窗',
+    noServers: '尚未設定任何本機伺服器',
+    agentRunning: '節點服務運行中 (Port {port} · {clients} 連線)',
+    agentStopped: '節點服務未啟用',
+    quit: '安全離開管理中心',
+    bgTitle: 'Game Server Manager 仍在背景運作',
+    bgContent: '視窗已縮小至右下角系統匣，遊戲伺服器與機器人不會中斷。右鍵圖示可隨時操作或安全離開。',
+    errTitle: '操作失敗',
+  },
+  en: {
+    tooltip: 'Game Server Manager ({online}/{total} running)',
+    playerUnit: ' online',
+    start: 'Start Server',
+    save: 'Save World Now',
+    stop: 'Safe Shutdown (30s)',
+    openWindow: 'Open Control Center',
+    noServers: 'No local servers configured',
+    agentRunning: 'Agent Service Running (Port {port} · {clients} client(s))',
+    agentStopped: 'Agent Service Stopped',
+    quit: 'Safely Exit',
+    bgTitle: 'Game Server Manager is still running',
+    bgContent: 'Minimized to system tray. Servers and bots keep running. Right-click tray icon to manage or exit.',
+    errTitle: 'Action Failed',
+  },
+};
+
+function fmt(locale: Locale, key: string, params?: Record<string, string | number>): string {
+  let text = TRAY_I18N[locale]?.[key] ?? TRAY_I18N['zh-TW'][key] ?? key;
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      text = text.replace(`{${k}}`, String(v));
+    }
+  }
+  return text;
 }
 
 function stateEmoji(state: ServerLifecycleState): string {
@@ -45,32 +89,33 @@ export class TrayController {
 
   refresh(): void {
     if (!this.tray) return;
+    const locale = this.deps.getLocale();
     const agg = this.computeAggregateState();
     this.tray.setImage(getTrayIconForState(agg));
 
     const snaps = this.deps.manager.getSnapshots(false);
     const onlineCount = snaps.filter((s) => s.state === 'online').length;
-    this.tray.setToolTip(`Game Server Manager (${onlineCount}/${snaps.length} 運行中)`);
+    this.tray.setToolTip(fmt(locale, 'tooltip', { online: onlineCount, total: snaps.length }));
 
     const serverSubmenus: MenuItemConstructorOptions[] = snaps.map((s) => ({
-      label: `${stateEmoji(s.state)} ${s.name.replace(/&/g, '&&')} (${s.playerCount}人)`,
+      label: `${stateEmoji(s.state)} ${s.name.replace(/&/g, '&&')} (${s.playerCount}${fmt(locale, 'playerUnit')})`,
       submenu: [
         {
-          label: '開啟伺服器',
+          label: fmt(locale, 'start'),
           enabled: s.state === 'offline',
           click: () => {
             void this.deps.manager.startServer(s.profileId).catch((err) => this.showError(err));
           },
         },
         {
-          label: '立即存檔',
+          label: fmt(locale, 'save'),
           enabled: s.state === 'online' || s.state === 'closing',
           click: () => {
             void this.deps.manager.saveWorld(s.profileId).catch((err) => this.showError(err));
           },
         },
         {
-          label: '安全倒數關服 (30秒)',
+          label: fmt(locale, 'stop'),
           enabled: s.state === 'online' || s.state === 'starting',
           click: () => {
             void this.deps.manager
@@ -84,22 +129,22 @@ export class TrayController {
     const agentStatus = this.deps.getAgentStatus();
     const menu = Menu.buildFromTemplate([
       {
-        label: '打開桌面主控視窗',
+        label: fmt(locale, 'openWindow'),
         click: () => this.deps.showWindow(),
       },
       { type: 'separator' },
       ...(serverSubmenus.length > 0
         ? serverSubmenus
-        : [{ label: '尚未設定任何本機伺服器', enabled: false }]),
+        : [{ label: fmt(locale, 'noServers'), enabled: false }]),
       { type: 'separator' },
       {
         label: agentStatus.running
-          ? `節點服務運行中 (Port ${agentStatus.port} · ${agentStatus.connectedClients} 連線)`
-          : '節點服務未啟用',
+          ? fmt(locale, 'agentRunning', { port: agentStatus.port, clients: agentStatus.connectedClients })
+          : fmt(locale, 'agentStopped'),
         enabled: false,
       },
       {
-        label: '安全離開管理中心',
+        label: fmt(locale, 'quit'),
         click: () => void this.deps.onQuit(),
       },
     ]);
@@ -110,9 +155,10 @@ export class TrayController {
   showMinimizeHintOnce(): void {
     if (this.hasShownHint || !this.tray || process.platform !== 'win32') return;
     this.hasShownHint = true;
+    const locale = this.deps.getLocale();
     this.tray.displayBalloon({
-      title: 'Game Server Manager 仍在背景運作',
-      content: '視窗已縮小至右下角系統匣，遊戲伺服器與機器人不會中斷。右鍵圖示可隨時操作或安全離開。',
+      title: fmt(locale, 'bgTitle'),
+      content: fmt(locale, 'bgContent'),
     });
   }
 
@@ -131,6 +177,6 @@ export class TrayController {
 
   private showError(err: unknown): void {
     const msg = err instanceof Error ? err.message : String(err);
-    dialog.showErrorBox('操作失敗', msg);
+    dialog.showErrorBox(fmt(this.deps.getLocale(), 'errTitle'), msg);
   }
 }

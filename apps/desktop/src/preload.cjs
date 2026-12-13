@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('gsm', {
   getDefaultQuickCommands: (adapter) => ipcRenderer.invoke('gsm:getDefaultQuickCommands', adapter),
   getGlobalSettings: () => ipcRenderer.invoke('gsm:getGlobalSettings'),
   getLoginItemSetting: () => ipcRenderer.invoke('gsm:getLoginItemSetting'),
+  getLocale: () => ipcRenderer.invoke('gsm:getLocale'),
+  setLocale: (locale) => ipcRenderer.invoke('gsm:setLocale', locale),
 
   // Server actions
   startServer: (profileId) => ipcRenderer.invoke('gsm:startServer', profileId),

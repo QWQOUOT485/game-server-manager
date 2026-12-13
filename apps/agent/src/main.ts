@@ -11,7 +11,9 @@ import {
   ensureAgentPairingKey,
   ensureNodeIdentity,
   loadGlobalConfig,
+  normalizeLocaleSetting,
   registerCrashGuard,
+  resolveLocale,
   Scheduler,
   ServerManager,
   setGlobalSecretCipher,
@@ -19,6 +21,7 @@ import {
   updateEnvValues,
   type DownloadedUpdateInfo,
   type GlobalRuntimeConfig,
+  type Locale,
   type SecretCipher,
   type ServerLifecycleState,
   type ServerProfile,
@@ -105,6 +108,10 @@ function createElectronSecretCipher(): SecretCipher {
 
 let config: GlobalRuntimeConfig = loadGlobalConfig(rootDir);
 registerCrashGuard({ logDir: config.crashLogsDir, exitOnFatal: false });
+
+function getAgentLocale(): Locale {
+  return resolveLocale(config.appLocale, app.getLocale());
+}
 
 const updater = new AppUpdater({
   repo: config.updateRepo,
@@ -195,6 +202,7 @@ function getAgentUiState() {
     pairingKey: config.agentPairingKey,
     fingerprint: nodeIdentity.fingerprint,
     securityLock: config.agentSecurityLock,
+    locale: getAgentLocale(),
     profiles: manager.getProfiles(),
     snapshots: manager.getSnapshots(false),
     openAtLogin: app.getLoginItemSettings().openAtLogin,
@@ -250,17 +258,27 @@ function createWindow(): void {
 
 function refreshTray(): void {
   if (!tray) return;
+  const isEn = getAgentLocale() === 'en';
   const st = agentServer.getStatus();
   const snaps = manager.getSnapshots(false);
   const onlineCount = snaps.filter((s) => s.state === 'online').length;
-  tray.setToolTip(`GSM 接收器節點 (${onlineCount}/${snaps.length} 運行中 · ${st.connectedClients} 個主控連線)`);
+  tray.setToolTip(
+    isEn
+      ? `GSM Agent (${onlineCount}/${snaps.length} running · ${st.connectedClients} client(s))`
+      : `GSM 接收器節點 (${onlineCount}/${snaps.length} 運行中 · ${st.connectedClients} 個主控連線)`
+  );
 
   const menu = Menu.buildFromTemplate([
-    { label: '打開接收器視窗', click: () => showWindow() },
-    { label: `複製配對金鑰 (${config.agentPairingKey})`, click: () => clipboard.writeText(config.agentPairingKey) },
+    { label: isEn ? 'Open Agent Window' : '打開接收器視窗', click: () => showWindow() },
+    {
+      label: isEn
+        ? `Copy Pairing Key (${config.agentPairingKey})`
+        : `複製配對金鑰 (${config.agentPairingKey})`,
+      click: () => clipboard.writeText(config.agentPairingKey),
+    },
     { type: 'separator' },
     {
-      label: '安全離開節點',
+      label: isEn ? 'Safely Exit Agent' : '安全離開節點',
       click: () => void handleSafeQuit(),
     },
   ]);
@@ -468,6 +486,14 @@ function registerIpc(): void {
     agentServer.setSecurityLock(locked);
     sendToRenderer('agent:stateUpdated', getAgentUiState());
     return locked;
+  });
+  ipcMain.handle('agent:setLocale', (_evt, raw: string) => {
+    const setting = normalizeLocaleSetting(raw);
+    config.appLocale = setting;
+    updateEnvValues(rootDir, { APP_LOCALE: setting });
+    refreshTray();
+    sendToRenderer('agent:stateUpdated', getAgentUiState());
+    return getAgentLocale();
   });
   ipcMain.handle('agent:startServer', (_evt, id: string) => manager.startServer(id));
   ipcMain.handle('agent:stopServer', (_evt, id: string) => manager.stopServer(id, { countdownSec: 30 }));

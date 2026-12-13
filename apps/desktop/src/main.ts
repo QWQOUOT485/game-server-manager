@@ -11,6 +11,7 @@ import {
   ensureNodeIdentity,
   loadGlobalConfig,
   registerCrashGuard,
+  resolveLocale,
   Scheduler,
   ServerManager,
   setGlobalSecretCipher,
@@ -18,6 +19,7 @@ import {
   type DownloadedUpdateInfo,
   type GlobalRuntimeConfig,
   type InstallMode,
+  type Locale,
   type SecretCipher,
   type UpdateCheckResult,
 } from '@gsm/core';
@@ -132,6 +134,10 @@ function createElectronSecretCipher(): SecretCipher {
 
 let config: GlobalRuntimeConfig = loadGlobalConfig(rootDir);
 registerCrashGuard({ logDir: config.crashLogsDir, exitOnFatal: false });
+
+function getActiveLocale(): Locale {
+  return resolveLocale(config.appLocale, app.getLocale());
+}
 
 const updater = new AppUpdater({
   repo: config.updateRepo,
@@ -253,6 +259,7 @@ const trayController = new TrayController({
   getWindow: () => mainWindow,
   showWindow: showMainWindow,
   getAgentStatus,
+  getLocale: getActiveLocale,
   onQuit: handleSafeQuit,
 });
 
@@ -303,14 +310,21 @@ async function handleSafeQuit(): Promise<void> {
   try {
     if (manager.hasRunningManagedServers()) {
       showMainWindow();
+      const isEn = getActiveLocale() === 'en';
       const res = await dialog.showMessageBox(mainWindow!, {
         type: 'warning',
-        buttons: ['安全存檔並關服後離開', '縮小至系統匣繼續背景運作', '取消'],
+        buttons: isEn
+          ? ['Save & Shutdown Then Exit', 'Minimize to Tray', 'Cancel']
+          : ['安全存檔並關服後離開', '縮小至系統匣繼續背景運作', '取消'],
         defaultId: 0,
         cancelId: 2,
-        title: '尚有伺服器正在運行',
-        message: '偵測到仍有本機遊戲伺服器由本程式託管運行中。',
-        detail: '直接結束會中斷存檔保護！建議先安全倒數存檔關服，或縮小至系統匣在背景繼續運作。',
+        title: isEn ? 'Servers Still Running' : '尚有伺服器正在運行',
+        message: isEn
+          ? 'One or more managed game servers are still running.'
+          : '偵測到仍有本機遊戲伺服器由本程式託管運行中。',
+        detail: isEn
+          ? 'Closing directly may interrupt world saves. Choose safe shutdown or minimize to tray.'
+          : '直接結束會中斷存檔保護！建議先安全倒數存檔關服，或縮小至系統匣在背景繼續運作。',
       });
 
       if (res.response === 2) return;
@@ -654,6 +668,11 @@ void app.whenReady().then(async () => {
     getAgentServer: () => agentServer,
     getServiceStatusPayload,
     syncIntegrations,
+    getActiveLocale,
+    setLocaleSetting: (setting) => {
+      config.appLocale = setting;
+      trayController.refresh();
+    },
     refreshTray: () => trayController.refresh(),
   });
 

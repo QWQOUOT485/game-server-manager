@@ -9,13 +9,15 @@ import {
   type ChatInputCommandInteraction,
   type GuildMember,
 } from 'discord.js';
-import type {
-  GlobalRuntimeConfig,
-  ServerAlertEvent,
-  ServerLifecycleState,
-  ServerManager,
-  ServerProfile,
-  ServerSnapshot,
+import {
+  resolveLocale,
+  type GlobalRuntimeConfig,
+  type Locale,
+  type ServerAlertEvent,
+  type ServerLifecycleState,
+  type ServerManager,
+  type ServerProfile,
+  type ServerSnapshot,
 } from '@gsm/core';
 import { ChannelRenameQueue } from './ChannelRenameQueue.js';
 import {
@@ -28,6 +30,7 @@ import {
   REFRESH_BUTTON_PREFIX,
   resolveEmbedPalette,
 } from './embedBuilder.js';
+import { bt } from './i18n.js';
 
 export interface DiscordBotRuntimeInfo {
   running: boolean;
@@ -61,6 +64,7 @@ export class DiscordBotService {
   private renameQueue: ChannelRenameQueue | null = null;
   private unsubscribers: Array<() => void> = [];
   private readonly lastRemoteStates = new Map<string, ServerLifecycleState>();
+  private readonly locale: Locale;
   private botTag?: string;
   private lastError?: string;
 
@@ -68,7 +72,9 @@ export class DiscordBotService {
     private readonly manager: ServerManager,
     private readonly config: GlobalRuntimeConfig,
     private readonly options: DiscordBotOptions = {}
-  ) {}
+  ) {
+    this.locale = resolveLocale(config.discordLocale);
+  }
 
   getStatus(): DiscordBotRuntimeInfo {
     return {
@@ -81,7 +87,7 @@ export class DiscordBotService {
   async start(): Promise<DiscordBotRuntimeInfo> {
     if (this.client) return this.getStatus();
     if (!this.config.discordToken) {
-      this.lastError = '尚未設定 DISCORD_TOKEN';
+      this.lastError = bt(this.locale, 'missingToken');
       return this.getStatus();
     }
 
@@ -128,7 +134,7 @@ export class DiscordBotService {
           const embeds = this.buildStatusEmbeds(profileId);
           await interaction.update({
             embeds,
-            components: [buildStatusRefreshRow(profileId)],
+            components: [buildStatusRefreshRow(profileId, this.locale)],
           });
           return;
         }
@@ -139,9 +145,9 @@ export class DiscordBotService {
         console.error('[DiscordBot] 處理互動事件時發生錯誤:', err);
         try {
           if (interaction.isRepliable() && !interaction.replied && !interaction.deferred) {
-            await interaction.reply({ content: '處理指令時發生錯誤，請稍後再試。', ephemeral: true });
+            await interaction.reply({ content: bt(this.locale, 'interactionError'), ephemeral: true });
           } else if (interaction.isRepliable() && interaction.deferred) {
-            await interaction.editReply('處理指令時發生錯誤，請稍後再試。');
+            await interaction.editReply(bt(this.locale, 'interactionError'));
           }
         } catch {
           // ignore secondary reply failure
@@ -164,7 +170,7 @@ export class DiscordBotService {
         const embeds = this.buildStatusEmbeds();
         await message.reply({
           embeds,
-          components: [buildStatusRefreshRow()],
+          components: [buildStatusRefreshRow(undefined, this.locale)],
         });
       } catch (err) {
         console.error('[DiscordBot] 回覆 @mention 訊息時發生錯誤:', err);
@@ -221,12 +227,12 @@ export class DiscordBotService {
         if (evt.currentState === 'online' && evt.previousState !== 'online' && profile.discord.notifyOnStart) {
           void this.sendAnnouncement(
             profile.discord.announceChannelId,
-            buildAnnouncementEmbed('start', profile.name, evt.snapshot, undefined, this.config.discordEmbedTheme)
+            buildAnnouncementEmbed('start', profile.name, evt.snapshot, undefined, this.config.discordEmbedTheme, this.locale)
           );
         } else if (evt.currentState === 'closing' && profile.discord.notifyOnShutdown) {
           void this.sendAnnouncement(
             profile.discord.announceChannelId,
-            buildAnnouncementEmbed('closing', profile.name, evt.snapshot, undefined, this.config.discordEmbedTheme)
+            buildAnnouncementEmbed('closing', profile.name, evt.snapshot, undefined, this.config.discordEmbedTheme, this.locale)
           );
         } else if (
           evt.currentState === 'offline' &&
@@ -235,7 +241,7 @@ export class DiscordBotService {
         ) {
           void this.sendAnnouncement(
             profile.discord.announceChannelId,
-            buildAnnouncementEmbed('stopped', profile.name, evt.snapshot, undefined, this.config.discordEmbedTheme)
+            buildAnnouncementEmbed('stopped', profile.name, evt.snapshot, undefined, this.config.discordEmbedTheme, this.locale)
           );
         }
       }
@@ -246,7 +252,7 @@ export class DiscordBotService {
       if (!profile?.discord?.announceChannelId || !profile.discord.notifyOnCrash) return;
       void this.sendAnnouncement(
         profile.discord.announceChannelId,
-        buildAnnouncementEmbed('crashed', profile.name, undefined, { exitCode: evt.exitCode }, this.config.discordEmbedTheme)
+        buildAnnouncementEmbed('crashed', profile.name, undefined, { exitCode: evt.exitCode }, this.config.discordEmbedTheme, this.locale)
       );
     });
 
@@ -255,7 +261,7 @@ export class DiscordBotService {
       if (!profile?.discord?.announceChannelId) return;
       void this.sendAnnouncement(
         profile.discord.announceChannelId,
-        buildAlertEmbed(alert, this.config.discordEmbedTheme)
+        buildAlertEmbed(alert, this.config.discordEmbedTheme, this.locale)
       );
     });
 
@@ -294,17 +300,17 @@ export class DiscordBotService {
       if (snapshot.state === 'online' && profile.discord.notifyOnStart) {
         void this.sendAnnouncement(
           profile.discord.announceChannelId,
-          buildAnnouncementEmbed('start', profile.name, snapshot, undefined, this.config.discordEmbedTheme)
+          buildAnnouncementEmbed('start', profile.name, snapshot, undefined, this.config.discordEmbedTheme, this.locale)
         );
       } else if (snapshot.state === 'closing' && profile.discord.notifyOnShutdown) {
         void this.sendAnnouncement(
           profile.discord.announceChannelId,
-          buildAnnouncementEmbed('closing', profile.name, snapshot, undefined, this.config.discordEmbedTheme)
+          buildAnnouncementEmbed('closing', profile.name, snapshot, undefined, this.config.discordEmbedTheme, this.locale)
         );
       } else if (snapshot.state === 'offline' && prevState === 'closing' && profile.discord.notifyOnShutdown) {
         void this.sendAnnouncement(
           profile.discord.announceChannelId,
-          buildAnnouncementEmbed('stopped', profile.name, snapshot, undefined, this.config.discordEmbedTheme)
+          buildAnnouncementEmbed('stopped', profile.name, snapshot, undefined, this.config.discordEmbedTheme, this.locale)
         );
       }
     }
@@ -315,7 +321,7 @@ export class DiscordBotService {
     if (!profile?.discord?.announceChannelId) return;
     void this.sendAnnouncement(
       profile.discord.announceChannelId,
-      buildAlertEmbed(alert, this.config.discordEmbedTheme)
+      buildAlertEmbed(alert, this.config.discordEmbedTheme, this.locale)
     );
   }
 
@@ -336,20 +342,20 @@ export class DiscordBotService {
     const profile = this.findProfile(profileId);
     const snap = this.findSnapshot(profileId);
     if (!profile || !snap) {
-      return { ok: false, error: `找不到伺服器設定檔 (${profileId})` };
+      return { ok: false, error: bt(this.locale, 'syncMissingProfile', { id: profileId }) };
     }
     const channelId = profile.discord?.statusChannelId?.trim();
     if (!channelId) {
-      return { ok: false, error: '尚未填寫狀態同步頻道 ID (statusChannelId)' };
+      return { ok: false, error: bt(this.locale, 'syncMissingChannel') };
     }
     const targetName = profile.discord?.channelNames?.[snap.state];
     if (!targetName) {
-      return { ok: false, error: `狀態 ${snap.state} 尚未設定對應的頻道名稱` };
+      return { ok: false, error: bt(this.locale, 'syncMissingName', { state: snap.state }) };
     }
     if (!this.client?.isReady()) {
       return {
         ok: false,
-        error: this.lastError || 'Discord 機器人尚未連線就緒（請先在全域整合設定啟用並填入有效 Token）',
+        error: this.lastError || bt(this.locale, 'botNotReady'),
       };
     }
 
@@ -361,7 +367,7 @@ export class DiscordBotService {
     try {
       const ch = await this.client.channels.fetch(channelId);
       if (!ch || !('setName' in ch) || typeof ch.setName !== 'function') {
-        return { ok: false, error: '目標頻道不支援更改名稱（請確認為文字或語音頻道 ID）' };
+        return { ok: false, error: bt(this.locale, 'syncUnsupportedChannel') };
       }
       const currentName = 'name' in ch ? String(ch.name) : '';
       if (currentName !== targetName) {
@@ -393,31 +399,84 @@ export class DiscordBotService {
     const commands = [
       new SlashCommandBuilder()
         .setName('status')
-        .setDescription('查詢伺服器目前開關狀態與線上人數')
-        .addStringOption((opt) => opt.setName('server').setDescription('指定伺服器 ID（可留空）').setRequired(false)),
+        .setDescription('Check server status and online player count')
+        .setDescriptionLocalizations({ 'zh-TW': '查詢伺服器目前開關狀態與線上人數', 'en-US': 'Check server status and online player count' })
+        .addStringOption((opt) =>
+          opt
+            .setName('server')
+            .setDescription('Target server ID (optional)')
+            .setDescriptionLocalizations({ 'zh-TW': '指定伺服器 ID（可留空）', 'en-US': 'Target server ID (optional)' })
+            .setRequired(false)
+        ),
       new SlashCommandBuilder()
         .setName('players')
-        .setDescription('查詢目前線上玩家名單')
-        .addStringOption((opt) => opt.setName('server').setDescription('指定伺服器 ID（可留空）').setRequired(false)),
+        .setDescription('List currently online players')
+        .setDescriptionLocalizations({ 'zh-TW': '查詢目前線上玩家名單', 'en-US': 'List currently online players' })
+        .addStringOption((opt) =>
+          opt
+            .setName('server')
+            .setDescription('Target server ID (optional)')
+            .setDescriptionLocalizations({ 'zh-TW': '指定伺服器 ID（可留空）', 'en-US': 'Target server ID (optional)' })
+            .setRequired(false)
+        ),
       new SlashCommandBuilder()
         .setName('stats')
-        .setDescription('查詢伺服器玩家累計遊玩時間與活躍統計')
-        .addStringOption((opt) => opt.setName('server').setDescription('指定伺服器 ID（可留空）').setRequired(false))
-        .addStringOption((opt) => opt.setName('player').setDescription('指定玩家名稱（可留空查看排行榜）').setRequired(false)),
+        .setDescription('Show player playtime and activity statistics')
+        .setDescriptionLocalizations({ 'zh-TW': '查詢伺服器玩家累計遊玩時間與活躍統計', 'en-US': 'Show player playtime and activity statistics' })
+        .addStringOption((opt) =>
+          opt
+            .setName('server')
+            .setDescription('Target server ID (optional)')
+            .setDescriptionLocalizations({ 'zh-TW': '指定伺服器 ID（可留空）', 'en-US': 'Target server ID (optional)' })
+            .setRequired(false)
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName('player')
+            .setDescription('Specific player name (leave blank for leaderboard)')
+            .setDescriptionLocalizations({ 'zh-TW': '指定玩家名稱（可留空查看排行榜）', 'en-US': 'Specific player name (leave blank for leaderboard)' })
+            .setRequired(false)
+        ),
       new SlashCommandBuilder()
         .setName('start')
-        .setDescription('啟動伺服器（支援管理員或已開啟 Discord 喚醒開服的伺服器）')
-        .addStringOption((opt) => opt.setName('server').setDescription('目標伺服器 ID（可留空）').setRequired(false)),
+        .setDescription('Start a server (admin or wake-enabled server)')
+        .setDescriptionLocalizations({ 'zh-TW': '啟動伺服器（支援管理員或已開啟 Discord 喚醒開服的伺服器）', 'en-US': 'Start a server (admin or wake-enabled server)' })
+        .addStringOption((opt) =>
+          opt
+            .setName('server')
+            .setDescription('Target server ID (optional)')
+            .setDescriptionLocalizations({ 'zh-TW': '目標伺服器 ID（可留空）', 'en-US': 'Target server ID (optional)' })
+            .setRequired(false)
+        ),
       new SlashCommandBuilder()
         .setName('save')
-        .setDescription('[管理員] 立即執行遊戲世界存檔')
-        .addStringOption((opt) => opt.setName('server').setDescription('目標伺服器 ID').setRequired(true)),
+        .setDescription('[Admin] Save world data immediately')
+        .setDescriptionLocalizations({ 'zh-TW': '[管理員] 立即執行遊戲世界存檔', 'en-US': '[Admin] Save world data immediately' })
+        .addStringOption((opt) =>
+          opt
+            .setName('server')
+            .setDescription('Target server ID')
+            .setDescriptionLocalizations({ 'zh-TW': '目標伺服器 ID', 'en-US': 'Target server ID' })
+            .setRequired(true)
+        ),
       new SlashCommandBuilder()
         .setName('shutdown')
-        .setDescription('[管理員] 安全倒數關閉伺服器')
-        .addStringOption((opt) => opt.setName('server').setDescription('目標伺服器 ID').setRequired(true))
+        .setDescription('[Admin] Safely shut down server with countdown')
+        .setDescriptionLocalizations({ 'zh-TW': '[管理員] 安全倒數關閉伺服器', 'en-US': '[Admin] Safely shut down server with countdown' })
+        .addStringOption((opt) =>
+          opt
+            .setName('server')
+            .setDescription('Target server ID')
+            .setDescriptionLocalizations({ 'zh-TW': '目標伺服器 ID', 'en-US': 'Target server ID' })
+            .setRequired(true)
+        )
         .addIntegerOption((opt) =>
-          opt.setName('seconds').setDescription('倒數秒數（預設 30）').setMinValue(5).setMaxValue(300)
+          opt
+            .setName('seconds')
+            .setDescription('Countdown seconds (default 30)')
+            .setDescriptionLocalizations({ 'zh-TW': '倒數秒數（預設 30）', 'en-US': 'Countdown seconds (default 30)' })
+            .setMinValue(5)
+            .setMaxValue(300)
         ),
     ].map((c) => c.toJSON());
 
@@ -437,7 +496,7 @@ export class DiscordBotService {
       const matchedId = serverArg ? this.filterPublicSnapshots(serverArg)[0]?.profileId : undefined;
       await interaction.reply({
         embeds,
-        components: [buildStatusRefreshRow(matchedId)],
+        components: [buildStatusRefreshRow(matchedId, this.locale)],
       });
       return;
     }
@@ -445,17 +504,17 @@ export class DiscordBotService {
     if (interaction.commandName === 'players') {
       const snaps = this.filterPublicSnapshots(serverArg);
       if (snaps.length === 0) {
-        await interaction.reply({ content: '找不到公開的伺服器資料。', ephemeral: true });
+        await interaction.reply({ content: bt(this.locale, 'noPublicData'), ephemeral: true });
         return;
       }
-      await interaction.reply({ embeds: [buildPlayersEmbed(snaps, this.config.discordEmbedTheme)] });
+      await interaction.reply({ embeds: [buildPlayersEmbed(snaps, this.config.discordEmbedTheme, this.locale)] });
       return;
     }
 
     if (interaction.commandName === 'stats') {
       const snaps = this.filterPublicSnapshots(serverArg);
       if (snaps.length === 0) {
-        await interaction.reply({ content: '找不到公開的伺服器資料。', ephemeral: true });
+        await interaction.reply({ content: bt(this.locale, 'noPublicData'), ephemeral: true });
         return;
       }
       const targetSnap = snaps[0]!;
@@ -463,7 +522,7 @@ export class DiscordBotService {
       const limit = playerArg ? 500 : 20;
       const stats = this.manager.telemetry.getPlayerStats(targetSnap.profileId, limit);
       await interaction.reply({
-        embeds: [buildStatsEmbed(targetSnap.name, stats, playerArg, this.config.discordEmbedTheme)],
+        embeds: [buildStatsEmbed(targetSnap.name, stats, playerArg, this.config.discordEmbedTheme, this.locale)],
       });
       return;
     }
@@ -477,14 +536,14 @@ export class DiscordBotService {
           ? this.findProfile(serverArg)
           : undefined;
       if (!targetProfile) {
-        await interaction.reply({ content: '找不到目標伺服器設定檔。', ephemeral: true });
+        await interaction.reply({ content: bt(this.locale, 'noProfile'), ephemeral: true });
         return;
       }
 
       const allowWake = targetProfile.smartOps?.allowDiscordWakeStart === true;
       if (!isAdmin && !allowWake) {
         await interaction.reply({
-          content: '權限不足：此伺服器未開啟「允許 Discord 喚醒開服」，請聯繫管理員啟動。',
+          content: bt(this.locale, 'wakeDenied'),
           ephemeral: true,
         });
         return;
@@ -493,7 +552,7 @@ export class DiscordBotService {
       const snap = this.findSnapshot(targetProfile.id);
       if (snap && snap.state !== 'offline') {
         await interaction.reply({
-          content: `伺服器「${targetProfile.name}」目前狀態為 **${snap.state}**，無需重複啟動。`,
+          content: bt(this.locale, 'alreadyState', { name: targetProfile.name, state: snap.state }),
           ephemeral: true,
         });
         return;
@@ -506,28 +565,28 @@ export class DiscordBotService {
         } else if (this.options.remoteProvider) {
           await this.options.remoteProvider.startServer(targetProfile.id);
         } else {
-          throw new Error('找不到目標伺服器');
+          throw new Error(bt(this.locale, 'noProfile'));
         }
-        await interaction.editReply(`🚀 已啟動伺服器 **${targetProfile.name}**（\`${targetProfile.id}\`），請稍候伺服器載入完成！`);
+        await interaction.editReply(bt(this.locale, 'startedReply', { name: targetProfile.name, id: targetProfile.id }));
       } catch (err) {
-        await interaction.editReply(`啟動失敗：${err instanceof Error ? err.message : String(err)}`);
+        await interaction.editReply(bt(this.locale, 'startFailed', { err: err instanceof Error ? err.message : String(err) }));
       }
       return;
     }
 
     if (interaction.commandName === 'save' || interaction.commandName === 'shutdown') {
       if (!this.isAuthorizedAdmin(interaction)) {
-        await interaction.reply({ content: '權限不足：只有指定管理員可使用此指令。', ephemeral: true });
+        await interaction.reply({ content: bt(this.locale, 'adminOnly'), ephemeral: true });
         return;
       }
       if (!serverArg) {
-        await interaction.reply({ content: '請指定伺服器 ID。', ephemeral: true });
+        await interaction.reply({ content: bt(this.locale, 'specifyServerId'), ephemeral: true });
         return;
       }
       const isLocal = Boolean(this.manager.getProfile(serverArg));
       const isRemote = Boolean(!isLocal && this.options.remoteProvider?.getProfile(serverArg));
       if (!isLocal && !isRemote) {
-        await interaction.reply({ content: `找不到伺服器設定檔：\`${serverArg}\``, ephemeral: true });
+        await interaction.reply({ content: bt(this.locale, 'noProfileId', { id: serverArg }), ephemeral: true });
         return;
       }
 
@@ -536,27 +595,27 @@ export class DiscordBotService {
         if (interaction.commandName === 'save') {
           if (isLocal) await this.manager.saveWorld(serverArg);
           else await this.options.remoteProvider!.saveWorld(serverArg);
-          await interaction.editReply(`已送出 \`${serverArg}\` 存檔指令。`);
+          await interaction.editReply(bt(this.locale, 'saveSent', { id: serverArg }));
         } else {
           const seconds = interaction.options.getInteger('seconds') ?? 30;
           const stopPromise = isLocal
             ? this.manager.stopServer(serverArg, { countdownSec: seconds })
             : this.options.remoteProvider!.stopServer(serverArg, { countdownSec: seconds });
           void stopPromise.catch(async (err) => {
-            console.error(`[DiscordBot] /shutdown 執行失敗 (${serverArg}):`, err);
+            console.error(`[DiscordBot] /shutdown failed (${serverArg}):`, err);
             try {
               await interaction.followUp({
-                content: `關服失敗：${err instanceof Error ? err.message : String(err)}`,
+                content: bt(this.locale, 'shutdownFailed', { err: err instanceof Error ? err.message : String(err) }),
                 ephemeral: true,
               });
             } catch {
               // ignore
             }
           });
-          await interaction.editReply(`已啟動 \`${serverArg}\` 安全關服倒數（${seconds} 秒）。`);
+          await interaction.editReply(bt(this.locale, 'shutdownStarted', { id: serverArg, sec: seconds }));
         }
       } catch (err) {
-        await interaction.editReply(`操作失敗：${err instanceof Error ? err.message : String(err)}`);
+        await interaction.editReply(bt(this.locale, 'actionFailed', { err: err instanceof Error ? err.message : String(err) }));
       }
     }
   }
@@ -584,13 +643,13 @@ export class DiscordBotService {
       return [
         new EmbedBuilder()
           .setColor(resolveEmbedPalette(this.config.discordEmbedTheme).empty)
-          .setTitle('伺服器狀態')
-          .setDescription('目前沒有設定任何公開伺服器。')
+          .setTitle(bt(this.locale, 'emptyTitle'))
+          .setDescription(bt(this.locale, 'emptyDesc'))
           .setTimestamp(),
       ];
     }
 
-    return snaps.slice(0, 10).map((s) => buildStatusEmbed(s, this.config.discordEmbedTheme));
+    return snaps.slice(0, 10).map((s) => buildStatusEmbed(s, this.config.discordEmbedTheme, this.locale));
   }
 }
 

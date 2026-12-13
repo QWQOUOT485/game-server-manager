@@ -1,0 +1,201 @@
+(() => {
+  const DICTS = {
+    'zh-TW': {
+      'title': 'GSM 接收器節點',
+      'running': '● 接收器運行中 (Port {port})',
+      'stopped': '● 接收器已停止',
+      'autostart': '開機自啟',
+      'securityLock': '安全鎖定',
+      'securityLockTitle': '開啟後，遠端主控端不可新增設定檔、修改執行檔／工作目錄或遠端刪除伺服器檔案',
+      'checkUpdate': '檢查更新',
+      'checking': '檢查中...',
+      'langBtn': 'EN',
+      'pairingLabel': '主控端配對金鑰（請在主電腦「機台看板」輸入此金鑰）',
+      'copyKey': '複製金鑰',
+      'regenKey': '重設金鑰',
+      'clientCountLabel': '已連線主控端',
+      'localServers': '本機託管伺服器',
+      'addServer': '＋ 指定伺服器路徑',
+      'emptyServers': '尚未指定任何伺服器路徑，點擊右上角「＋ 指定伺服器路徑」新增。',
+      'editorAdd': '指定伺服器路徑',
+      'editorEdit': '編輯：{name}',
+      'close': '關閉',
+      'fieldId': 'ID（英文／數字）',
+      'fieldName': '顯示名稱',
+      'fieldAdapter': '遊戲核心',
+      'fieldPort': '伺服器連接埠 (Port)',
+      'fieldWorkdir': '伺服器資料夾 (Working Dir)',
+      'pickDir': '選擇資料夾',
+      'fieldExe': '啟動執行檔 (Executable)',
+      'pickFile': '選擇檔案',
+      'fieldArgs': '啟動參數 (Args)',
+      'delete': '刪除',
+      'saveServer': '儲存伺服器',
+      'btnEdit': '路徑',
+      'btnStart': '開啟',
+      'btnSave': '存檔',
+      'btnRestart': '重啟',
+      'btnStop': '關服',
+      'hostInfo': '{host} · 區網 IP：{ips}{fp}',
+      'fpPart': ' · 節點指紋：{fp}',
+      'noIp': '無',
+      'latMs': '延遲 {ms} ms',
+      'stOffline': '離線',
+      'stStarting': '啟動中',
+      'stClosing': '關服中',
+      'stMeasuring': '量測中',
+      'stErr': '無法量測 ({err})',
+      'updBannerTitle': '✨ 發現新版本 v{ver} 可更新',
+      'updBannerSub': '點擊查看更新內容並升級',
+      'updCurrent': '目前版本',
+      'updLatest': '最新版本',
+      'updNotesLabel': '更新內容說明',
+      'updSkip': '跳過此版本',
+      'updOpenGh': '前往 GitHub',
+      'updLater': '稍後提醒',
+      'updInstall': '立即下載並更新',
+      'updRetry': '重試更新',
+      'updRestarting': '正在關閉並重啟...',
+      'updOpenLog': '查看更新日誌',
+      'updLatestToast': '目前 v{ver} 已是最新版本',
+      'toastCopied': '已複製配對金鑰',
+      'toastRegen': '已產生新的配對金鑰',
+      'toastAutostartOn': '已開啟開機自動啟動',
+      'toastAutostartOff': '已關閉開機自動啟動',
+      'toastLockOn': '已開啟安全鎖定（禁止遠端改路徑／刪檔）',
+      'toastLockOff': '已關閉安全鎖定',
+      'toastStarted': '已送出開服指令',
+      'toastSaved': '已送出存檔指令',
+      'toastRestart': '已啟動重啟倒數',
+      'toastStop': '已啟動安全關服倒數',
+      'toastDeleted': '已刪除設定',
+      'toastPathSaved': '已儲存伺服器路徑',
+      'confirmRegen': '重設配對金鑰後，已連線的主控電腦需要重新輸入新金鑰配對，確定重設嗎？',
+      'confirmDelete': '確定要刪除此伺服器設定？（不會刪除伺服器本體檔案）',
+      'failed': '失敗：{err}',
+    },
+    en: {
+      'title': 'GSM Agent Node',
+      'running': '● Agent Running (Port {port})',
+      'stopped': '● Agent Stopped',
+      'autostart': 'Start at Login',
+      'securityLock': 'Security Lock',
+      'securityLockTitle': 'When enabled, remote masters cannot create profiles, change paths/executables, or delete server files.',
+      'checkUpdate': 'Check Updates',
+      'checking': 'Checking...',
+      'langBtn': '繁中',
+      'pairingLabel': 'Pairing Key (enter this in Master "Nodes Board")',
+      'copyKey': 'Copy Key',
+      'regenKey': 'Reset Key',
+      'clientCountLabel': 'Connected Masters',
+      'localServers': 'Managed Local Servers',
+      'addServer': '＋ Add Server Path',
+      'emptyServers': 'No servers configured yet. Click "＋ Add Server Path" to add one.',
+      'editorAdd': 'Add Server Path',
+      'editorEdit': 'Edit: {name}',
+      'close': 'Close',
+      'fieldId': 'ID (letters / digits)',
+      'fieldName': 'Display Name',
+      'fieldAdapter': 'Game Adapter',
+      'fieldPort': 'Server Port',
+      'fieldWorkdir': 'Working Directory',
+      'pickDir': 'Browse',
+      'fieldExe': 'Executable Path',
+      'pickFile': 'Browse',
+      'fieldArgs': 'Launch Args',
+      'delete': 'Delete',
+      'saveServer': 'Save Server',
+      'btnEdit': 'Path',
+      'btnStart': 'Start',
+      'btnSave': 'Save',
+      'btnRestart': 'Restart',
+      'btnStop': 'Stop',
+      'hostInfo': '{host} · LAN IP: {ips}{fp}',
+      'fpPart': ' · Fingerprint: {fp}',
+      'noIp': 'None',
+      'latMs': 'Ping {ms} ms',
+      'stOffline': 'Offline',
+      'stStarting': 'Starting',
+      'stClosing': 'Closing',
+      'stMeasuring': 'Probing',
+      'stErr': 'Probe failed ({err})',
+      'updBannerTitle': '✨ Update v{ver} Available',
+      'updBannerSub': 'Click to view release notes and upgrade',
+      'updCurrent': 'Current',
+      'updLatest': 'Latest',
+      'updNotesLabel': 'Release Notes',
+      'updSkip': 'Skip Version',
+      'updOpenGh': 'Open GitHub',
+      'updLater': 'Later',
+      'updInstall': 'Download & Update',
+      'updRetry': 'Retry Update',
+      'updRestarting': 'Closing & restarting...',
+      'updOpenLog': 'Open Log',
+      'updLatestToast': 'Already on latest version v{ver}',
+      'toastCopied': 'Pairing key copied',
+      'toastRegen': 'Generated a new pairing key',
+      'toastAutostartOn': 'Start at login enabled',
+      'toastAutostartOff': 'Start at login disabled',
+      'toastLockOn': 'Security Lock enabled (blocks remote path edits / file deletes)',
+      'toastLockOff': 'Security Lock disabled',
+      'toastStarted': 'Start command sent',
+      'toastSaved': 'Save command sent',
+      'toastRestart': 'Restart countdown started',
+      'toastStop': 'Safe shutdown countdown started',
+      'toastDeleted': 'Profile deleted',
+      'toastPathSaved': 'Server path saved',
+      'confirmRegen': 'Resetting the pairing key will require all connected Masters to re-pair. Continue?',
+      'confirmDelete': 'Delete this server profile? (Server files will NOT be deleted)',
+      'failed': 'Failed: {err}',
+    },
+  };
+
+  let locale = (() => {
+    const saved = localStorage.getItem('gsm_agent_locale');
+    if (saved === 'en' || saved === 'zh-TW') return saved;
+    return String(navigator.language || '').toLowerCase().startsWith('zh') ? 'zh-TW' : 'en';
+  })();
+
+  function t(key, params) {
+    const dict = DICTS[locale] || DICTS['zh-TW'];
+    let text = dict[key] !== undefined ? dict[key] : DICTS['zh-TW'][key] !== undefined ? DICTS['zh-TW'][key] : key;
+    if (params) {
+      text = String(text).replace(/\{([a-zA-Z0-9_]+)\}/g, (_m, k) =>
+        params[k] !== undefined ? String(params[k]) : `{${k}}`
+      );
+    }
+    return text;
+  }
+
+  function applyI18n() {
+    document.documentElement.lang = locale === 'en' ? 'en' : 'zh-Hant';
+    document.title = t('title');
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      const key = el.getAttribute('data-i18n');
+      if (key) el.textContent = t(key);
+    });
+    document.querySelectorAll('[data-i18n-title]').forEach((el) => {
+      const key = el.getAttribute('data-i18n-title');
+      if (key) el.setAttribute('title', t(key));
+    });
+    const btn = document.getElementById('btn-toggle-lang');
+    if (btn) btn.textContent = t('langBtn');
+  }
+
+  function setLocale(next, syncMain = true) {
+    locale = next === 'en' ? 'en' : 'zh-TW';
+    localStorage.setItem('gsm_agent_locale', locale);
+    applyI18n();
+    if (syncMain && window.gsmAgent?.setLocale) {
+      void window.gsmAgent.setLocale(locale).catch(() => undefined);
+    }
+  }
+
+  window.GSM_AGENT_I18N = {
+    t,
+    applyI18n,
+    getLocale: () => locale,
+    setLocale,
+    DICTS,
+  };
+})();

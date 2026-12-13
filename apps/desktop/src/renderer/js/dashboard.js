@@ -381,9 +381,9 @@
       const subEl = document.createElement('div');
       subEl.className = 'profile-item-sub';
       const playerInfo = isDisabled
-        ? '已斷開連線'
+        ? (G.t ? G.t('sidebar.disconnected') : '已斷開連線')
         : st === 'online' || st === 'closing'
-          ? `${snap?.playerCount ?? 0} 人線上`
+          ? (G.t ? G.t('sidebar.onlinePlayers', { count: snap?.playerCount ?? 0 }) : `${snap?.playerCount ?? 0} 人線上`)
           : G.STATE_LABEL[st];
       subEl.textContent = isRemote
         ? `${item.nodeName} · ${playerInfo}`
@@ -426,14 +426,14 @@
       const empty = document.createElement('div');
       empty.className = 'muted';
       empty.style.padding = '12px 4px';
-      empty.textContent = '尚未設定任何伺服器，請點上方「＋ 新增」或至「機台看板」配對遠端電腦。';
+      empty.textContent = G.t ? G.t('sidebar.empty') : '尚未設定任何伺服器，請點上方「＋ 新增」或至「機台看板」配對遠端電腦。';
       list.appendChild(empty);
     } else {
       if (G.state.profiles.length > 0) {
-        renderSidebarGroup(list, '本機伺服器', G.state.profiles, false);
+        renderSidebarGroup(list, G.t ? G.t('sidebar.group.local') : '本機伺服器', G.state.profiles, false);
       }
       if (remoteServers.length > 0) {
-        renderSidebarGroup(list, '遠端電腦機台', remoteServers, true);
+        renderSidebarGroup(list, G.t ? G.t('sidebar.group.remote') : '遠端電腦機台', remoteServers, true);
       }
     }
 
@@ -454,9 +454,10 @@
 
     const dc = G.state.services.discordBot || {};
     document.getElementById('discord-dot').className = `dot ${dc.running ? 'online' : 'offline'}`;
+    const isEn = G.getLocale?.() === 'en';
     document.getElementById('discord-detail').textContent = dc.running
-      ? dc.tag || '已上線'
-      : dc.error || '未啟用';
+      ? dc.tag || (isEn ? 'Online' : '已上線')
+      : dc.error || (G.t ? G.t('sidebar.discord.disabled') : '未啟用');
   }
 
   function renderHeaderAndMetrics() {
@@ -504,7 +505,7 @@
     let stateDisplay = G.STATE_LABEL[st];
     if (st === 'closing' && snap?.closing) {
       const secs = Math.max(0, Math.ceil((new Date(snap.closing.until).getTime() - Date.now()) / 1000));
-      stateDisplay = `關閉倒數 ${secs}s`;
+      stateDisplay = G.t ? G.t('state.closingCountdown', { sec: secs }) : `關閉倒數 ${secs}s`;
     }
     stateTextEl.textContent = stateDisplay;
 
@@ -532,10 +533,10 @@
       st === 'closing' && snap?.closing?.message
         ? snap.closing.message
         : snap?.managedByApp
-          ? `PID ${snap.pid || '—'} · App 託管中`
+          ? (G.t ? G.t('metric.managed', { pid: snap.pid || '—' }) : `PID ${snap.pid || '—'} · App 託管中`)
           : st === 'online'
-            ? '外部啟動偵測中'
-            : '準備就緒';
+            ? (G.t ? G.t('metric.external') : '外部啟動偵測中')
+            : (G.t ? G.t('metric.ready') : '準備就緒');
 
     const countText =
       snap?.maxPlayers != null
@@ -544,35 +545,35 @@
     document.getElementById('metric-players').textContent = countText;
     document.getElementById('metric-players-list').textContent =
       snap?.players?.length > 0
-        ? snap.players.map((p) => (p.level != null ? `${p.name}(Lv.${p.level})` : p.name)).join('、')
-        : '目前無人上線';
+        ? snap.players.map((p) => (p.level != null ? `${p.name}(Lv.${p.level})` : p.name)).join(', ')
+        : (G.t ? G.t('metric.noPlayers') : '目前無人上線');
 
     const mem = snap?.metrics?.memoryMB != null ? `${snap.metrics.memoryMB} MB` : '—';
     const cpu = snap?.metrics?.cpuPercent != null ? `${snap.metrics.cpuPercent}% CPU` : '';
     document.getElementById('metric-resources').textContent = cpu ? `${mem} · ${cpu}` : mem;
     document.getElementById('metric-uptime').textContent =
       snap?.metrics?.uptimeSec != null
-        ? `運行時間：${G.formatDuration(snap.metrics.uptimeSec)}`
-        : '尚未取得進程資訊';
+        ? (G.t ? G.t('metric.uptime', { dur: G.formatDuration(snap.metrics.uptimeSec) }) : `運行時間：${G.formatDuration(snap.metrics.uptimeSec)}`)
+        : (G.t ? G.t('metric.noProc') : '尚未取得進程資訊');
 
     const versionText = snap?.version
       ? snap.version
       : profile.adapter === 'minecraft'
-        ? '尚未取得核心版本'
-        : '尚未取得版本';
+        ? (G.t ? G.t('metric.noCoreVersion') : '尚未取得核心版本')
+        : (G.t ? G.t('metric.noVersion') : '尚未取得版本');
     document.getElementById('metric-version').textContent = versionText;
 
-    let latencyText = '離線（無延遲）';
+    let latencyText = G.t ? G.t('metric.latOffline') : '離線（無延遲）';
     if (st === 'online' || st === 'closing') {
       if (snap?.latencyMs != null) {
-        latencyText = `延遲 ${snap.latencyMs} ms`;
+        latencyText = G.t ? G.t('metric.latValue', { ms: snap.latencyMs }) : `延遲 ${snap.latencyMs} ms`;
       } else if (snap?.probeError) {
-        latencyText = `無法量測（${snap.probeError}）`;
+        latencyText = G.t ? G.t('metric.latErr', { err: snap.probeError }) : `無法量測（${snap.probeError}）`;
       } else {
-        latencyText = '延遲量測中...';
+        latencyText = G.t ? G.t('metric.latMeasuring') : '延遲量測中...';
       }
     } else if (st === 'starting') {
-      latencyText = '啟動中（等待量測）';
+      latencyText = G.t ? G.t('metric.latStarting') : '啟動中（等待量測）';
     }
     document.getElementById('metric-latency').textContent = latencyText;
   }

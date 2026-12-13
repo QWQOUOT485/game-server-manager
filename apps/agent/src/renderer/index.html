@@ -24,13 +24,14 @@
       <div class="hero-actions">
         <label class="toggle-inline">
           <input type="checkbox" id="chk-autostart" />
-          <span>開機自啟</span>
+          <span data-i18n="autostart">開機自啟</span>
         </label>
-        <label class="toggle-inline" title="開啟後，遠端主控端不可新增設定檔、修改執行檔／工作目錄或遠端刪除伺服器檔案">
+        <label class="toggle-inline" data-i18n-title="securityLockTitle" title="開啟後，遠端主控端不可新增設定檔、修改執行檔／工作目錄或遠端刪除伺服器檔案">
           <input type="checkbox" id="chk-security-lock" />
-          <span>安全鎖定</span>
+          <span data-i18n="securityLock">安全鎖定</span>
         </label>
-        <button type="button" id="btn-check-update" class="btn btn-secondary">檢查更新</button>
+        <button type="button" id="btn-toggle-lang" class="btn btn-secondary">EN</button>
+        <button type="button" id="btn-check-update" class="btn btn-secondary" data-i18n="checkUpdate">檢查更新</button>
       </div>
     </header>
 
@@ -47,23 +48,23 @@
 
     <section class="card pairing-card">
       <div class="pairing-left">
-        <div class="label">主控端配對金鑰（請在主電腦「機台看板」輸入此金鑰）</div>
+        <div class="label" data-i18n="pairingLabel">主控端配對金鑰（請在主電腦「機台看板」輸入此金鑰）</div>
         <div class="key-row">
           <code id="pairing-key" class="pairing-key">---- ----</code>
-          <button type="button" id="btn-copy-key" class="btn btn-primary">複製金鑰</button>
-          <button type="button" id="btn-regen-key" class="btn btn-secondary">重設金鑰</button>
+          <button type="button" id="btn-copy-key" class="btn btn-primary" data-i18n="copyKey">複製金鑰</button>
+          <button type="button" id="btn-regen-key" class="btn btn-secondary" data-i18n="regenKey">重設金鑰</button>
         </div>
       </div>
       <div class="pairing-right">
-        <div class="stat-label">已連線主控端</div>
+        <div class="stat-label" data-i18n="clientCountLabel">已連線主控端</div>
         <div class="stat-value" id="client-count">0</div>
       </div>
     </section>
 
     <section class="card">
       <div class="section-head">
-        <h2>本機託管伺服器</h2>
-        <button type="button" id="btn-add-server" class="btn btn-primary">＋ 指定伺服器路徑</button>
+        <h2 data-i18n="localServers">本機託管伺服器</h2>
+        <button type="button" id="btn-add-server" class="btn btn-primary" data-i18n="addServer">＋ 指定伺服器路徑</button>
       </div>
       <div id="server-list" class="server-list"></div>
     </section>
@@ -71,19 +72,19 @@
     <section id="editor-card" class="card hidden">
       <div class="section-head">
         <h2 id="editor-title">指定伺服器路徑</h2>
-        <button type="button" id="btn-close-editor" class="btn btn-secondary">關閉</button>
+        <button type="button" id="btn-close-editor" class="btn btn-secondary" data-i18n="close">關閉</button>
       </div>
       <form id="server-form" class="form-grid">
         <label class="field">
-          <span>ID（英文／數字）</span>
+          <span data-i18n="fieldId">ID（英文／數字）</span>
           <input id="f-id" required pattern="[a-zA-Z0-9_\-]+" placeholder="例如 cobblemon-602" />
         </label>
         <label class="field">
-          <span>顯示名稱</span>
+          <span data-i18n="fieldName">顯示名稱</span>
           <input id="f-name" required placeholder="例如 Cobblemon 科技服" />
         </label>
         <label class="field">
-          <span>遊戲核心</span>
+          <span data-i18n="fieldAdapter">遊戲核心</span>
           <select id="f-adapter">
             <option value="minecraft">Minecraft</option>
             <option value="palworld">Palworld</option>
@@ -96,30 +97,30 @@
           </select>
         </label>
         <label class="field">
-          <span>伺服器連接埠 (Port)</span>
+          <span data-i18n="fieldPort">伺服器連接埠 (Port)</span>
           <input id="f-port" type="number" value="25565" min="1" max="65535" />
         </label>
         <label class="field span-2">
-          <span>伺服器資料夾 (Working Dir)</span>
+          <span data-i18n="fieldWorkdir">伺服器資料夾 (Working Dir)</span>
           <div class="path-row">
             <input id="f-workdir" required placeholder="例如 D:\sever" />
-            <button type="button" id="btn-pick-dir" class="btn btn-secondary">選擇資料夾</button>
+            <button type="button" id="btn-pick-dir" class="btn btn-secondary" data-i18n="pickDir">選擇資料夾</button>
           </div>
         </label>
         <label class="field span-2">
-          <span>啟動執行檔 (Executable)</span>
+          <span data-i18n="fieldExe">啟動執行檔 (Executable)</span>
           <div class="path-row">
             <input id="f-exe" required placeholder="例如 D:\sever\jre\bin\java.exe" />
-            <button type="button" id="btn-pick-exe" class="btn btn-secondary">選擇檔案</button>
+            <button type="button" id="btn-pick-exe" class="btn btn-secondary" data-i18n="pickFile">選擇檔案</button>
           </div>
         </label>
         <label class="field span-2">
-          <span>啟動參數 (Args)</span>
+          <span data-i18n="fieldArgs">啟動參數 (Args)</span>
           <input id="f-args" placeholder="-Xms4G -Xmx8G -jar server.jar nogui" />
         </label>
         <div class="form-actions span-2">
-          <button type="button" id="btn-delete-srv" class="btn btn-danger hidden">刪除</button>
-          <button type="submit" class="btn btn-primary">儲存伺服器</button>
+          <button type="button" id="btn-delete-srv" class="btn btn-danger hidden" data-i18n="delete">刪除</button>
+          <button type="submit" class="btn btn-primary" data-i18n="saveServer">儲存伺服器</button>
         </div>
       </form>
     </section>
@@ -183,6 +184,7 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
+  <script src="./i18n.js"></script>
   <script src="./agent.js"></script>
 </body>
 </html>

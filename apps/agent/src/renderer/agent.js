@@ -1,4 +1,7 @@
 (() => {
+  const I18N = window.GSM_AGENT_I18N;
+  const t = (k, p) => (I18N ? I18N.t(k, p) : k);
+
   let state = null;
   let toastTimer = null;
   let currentUpdateCheck = null;
@@ -162,10 +165,14 @@
     state = s;
     document.getElementById('agent-version').textContent = `v${s.appVersion}`;
     document.getElementById('conn-pill').textContent = s.agentRunning
-      ? `● 接收器運行中 (Port ${s.agentPort})`
-      : '● 接收器已停止';
-    const fpText = s.fingerprint ? ` · 節點指紋：${s.fingerprint}` : '';
-    document.getElementById('host-info').textContent = `${s.hostname} · 區網 IP：${(s.localIps || []).join(' / ') || '無'}${fpText}`;
+      ? t('running', { port: s.agentPort })
+      : t('stopped');
+    const fpPart = s.fingerprint ? t('fpPart', { fp: s.fingerprint }) : '';
+    document.getElementById('host-info').textContent = t('hostInfo', {
+      host: s.hostname,
+      ips: (s.localIps || []).join(' / ') || t('noIp'),
+      fp: fpPart,
+    });
     document.getElementById('pairing-key').textContent = s.pairingKey || '未設定';
     document.getElementById('client-count').textContent = String(s.connectedClients || 0);
     document.getElementById('chk-autostart').checked = Boolean(s.openAtLogin);
@@ -207,11 +214,11 @@
         return b;
       };
       group.append(
-        mkBtn('路徑', 'btn-secondary', false, () => openEditor(p)),
-        mkBtn('開啟', 'btn-success', st !== 'offline', () => void act(() => window.gsmAgent.startServer(p.id), '已送出開服指令')),
-        mkBtn('存檔', 'btn-secondary', st === 'offline', () => void act(() => window.gsmAgent.saveWorld(p.id), '已送出存檔指令')),
-        mkBtn('重啟', 'btn-warning', st === 'offline' || st === 'closing', () => void act(() => window.gsmAgent.restartServer(p.id), '已啟動重啟倒數')),
-        mkBtn('關服', 'btn-danger', st === 'offline' || st === 'closing', () => void act(() => window.gsmAgent.stopServer(p.id), '已啟動安全關服倒數'))
+        mkBtn(t('btnEdit'), 'btn-secondary', false, () => openEditor(p)),
+        mkBtn(t('btnStart'), 'btn-success', st !== 'offline', () => void act(() => window.gsmAgent.startServer(p.id), t('toastStarted'))),
+        mkBtn(t('btnSave'), 'btn-secondary', st === 'offline', () => void act(() => window.gsmAgent.saveWorld(p.id), t('toastSaved'))),
+        mkBtn(t('btnRestart'), 'btn-warning', st === 'offline' || st === 'closing', () => void act(() => window.gsmAgent.restartServer(p.id), t('toastRestart'))),
+        mkBtn(t('btnStop'), 'btn-danger', st === 'offline' || st === 'closing', () => void act(() => window.gsmAgent.stopServer(p.id), t('toastStop')))
       );
       listEl.appendChild(row);
     }
@@ -229,6 +236,12 @@
   }
 
   function wire() {
+    document.getElementById('btn-toggle-lang')?.addEventListener('click', () => {
+      if (!I18N) return;
+      const next = I18N.getLocale() === 'en' ? 'zh-TW' : 'en';
+      I18N.setLocale(next, true);
+      if (state) render(state);
+    });
     document.getElementById('btn-copy-key').addEventListener('click', async () => {
       await window.gsmAgent.copyKey();
       showToast('已複製配對金鑰');
@@ -407,7 +420,11 @@
   });
 
   wire();
+  I18N?.applyI18n();
   void window.gsmAgent.getState().then((s) => {
+    if (!localStorage.getItem('gsm_agent_locale') && (s?.locale === 'en' || s?.locale === 'zh-TW')) {
+      I18N?.setLocale(s.locale, false);
+    }
     render(s);
     if (s?.updateCheck?.hasUpdate) updateBanner(s.updateCheck);
   });

@@ -17,8 +17,10 @@ import {
   listLogFiles,
   listMods,
   loadGlobalConfig,
+  normalizeLocaleSetting,
   readLogFile,
   readServerProperties,
+  resolveLocale,
   sanitizeDiscordEmbedTheme,
   sleep,
   toggleMod,
@@ -28,6 +30,8 @@ import {
   type DiscordEmbedTheme,
   type DownloadedUpdateInfo,
   type InstallMode,
+  type Locale,
+  type LocaleSetting,
   type Scheduler,
   type ServerManager,
   type ServerProfile,
@@ -57,11 +61,13 @@ export interface GlobalSettingsPayload {
   agentPairingKey?: string;
   enableDiscordBot: boolean;
   discordToken: string;
+  discordLocale?: LocaleSetting;
   discordAdminUserIds: string;
   discordAdminRoleIds: string;
   discordEmbedTheme?: Partial<DiscordEmbedTheme>;
   secretMcRcon: string;
   secretPalworldRest: string;
+  appLocale?: LocaleSetting;
   autoCheckUpdates?: boolean;
   updateRepo?: string;
   githubUpdateToken?: string;
@@ -84,6 +90,8 @@ export interface IpcDeps {
   getAgentServer: () => AgentServer | null;
   getServiceStatusPayload: () => unknown;
   syncIntegrations: () => Promise<void>;
+  getActiveLocale?: () => Locale;
+  setLocaleSetting?: (setting: LocaleSetting) => void;
   refreshTray: () => void;
 }
 
@@ -140,8 +148,20 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     nodes: remoteNodes.getNodeStatuses(),
     remoteServers: remoteNodes.getRemoteServers(),
     services: deps.getServiceStatusPayload(),
+    locale: deps.getActiveLocale ? deps.getActiveLocale() : resolveLocale(loadGlobalConfig(rootDir).appLocale, app.getLocale()),
     rootDir,
   }));
+
+  ipcMain.handle('gsm:getLocale', () =>
+    deps.getActiveLocale ? deps.getActiveLocale() : resolveLocale(loadGlobalConfig(rootDir).appLocale, app.getLocale())
+  );
+
+  ipcMain.handle('gsm:setLocale', (_evt, raw: string) => {
+    const setting = normalizeLocaleSetting(raw);
+    updateEnvValues(rootDir, { APP_LOCALE: setting });
+    deps.setLocaleSetting?.(setting);
+    return resolveLocale(setting, app.getLocale());
+  });
 
   ipcMain.handle('gsm:getConsoleHistory', (_evt, profileId: string) => {
     const remote = parseRemoteServerId(profileId);
@@ -184,12 +204,14 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       agentPairingKey: fresh.agentPairingKey || ensureAgentPairingKey(rootDir, false),
       enableDiscordBot: fresh.enableDiscordBot,
       discordToken: fresh.discordToken,
+      discordLocale: fresh.discordLocale,
       discordAdminUserIds: fresh.discordAdminUserIds.join(','),
       discordAdminRoleIds: fresh.discordAdminRoleIds.join(','),
       discordEmbedTheme: fresh.discordEmbedTheme,
       secretMcRcon:
         process.env.SECRET_MC_RCON_PASSWORD || process.env.SECRET_COBBLEMON_RCON_PASSWORD || '',
       secretPalworldRest: process.env.SECRET_PALWORLD_REST_PASSWORD || '',
+      appLocale: fresh.appLocale,
       autoCheckUpdates: fresh.autoCheckUpdates,
       updateRepo: fresh.updateRepo,
       githubUpdateToken: fresh.githubUpdateToken,
@@ -394,6 +416,14 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       updates.DISCORD_COLOR_PLAYERS = theme.players;
       updates.DISCORD_COLOR_CRASHED = theme.crashed;
       updates.DISCORD_COLOR_EMPTY = theme.empty;
+    }
+    if (settings.discordLocale !== undefined) {
+      updates.DISCORD_LOCALE = normalizeLocaleSetting(settings.discordLocale);
+    }
+    if (settings.appLocale !== undefined) {
+      const nextAppLocale = normalizeLocaleSetting(settings.appLocale);
+      updates.APP_LOCALE = nextAppLocale;
+      deps.setLocaleSetting?.(nextAppLocale);
     }
     if (settings.autoCheckUpdates !== undefined) {
       updates.AUTO_CHECK_UPDATES = settings.autoCheckUpdates ? 'true' : 'false';

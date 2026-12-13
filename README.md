@@ -1,101 +1,91 @@
-# Game Server Manager（通用遊戲伺服器桌面管理中心 & 狀態機器人）
+# Game Server Manager
+
+**English** | [繁體中文](./README.zh-TW.md)
 
 ![AI-Assisted](https://img.shields.io/badge/Developed%20with-AI%20Collaboration-6366f1?style=flat-square)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=flat-square)
 ![Stack](https://img.shields.io/badge/Electron-TypeScript-3178C6?style=flat-square)
+![i18n](https://img.shields.io/badge/Language-EN%20%7C%20%E7%B9%81%E4%B8%AD-10b981?style=flat-square)
 
-一套**不綁定特定遊戲**的通用伺服器管理平台，提供 **Electron 主控端 App、輕量接收器節點版（GSM Agent）、安全開關服/存檔/熱備份、自動排程、玩家管理、跨電腦原生遠端操控，以及通用 Discord 狀態機器人**。
+A **game-agnostic** universal server management platform featuring an **Electron Master Control App**, a lightweight **GSM Agent** receiver node, safe start/stop/save/hot-backup workflows, cron automation, player management, native cross-PC remote control, and a bilingual **Discord status bot**.
 
-> **設計核心**：核心引擎與遊戲邏輯完全解耦。透過 **Profile 設定檔 + Game Adapter（遊戲適配器）**，同一套工具與機器人可以無縫管理 **Minecraft（Vanilla / Fabric / Forge / Cobblemon 等整合包）**、**Palworld**、**Terraria**、**Valheim**、**Satisfactory**、**7 Days to Die**、**Factorio**，以及任意自訂遊戲伺服器。
-
----
-
-## 核心特色
-
-- **通用多遊戲架構（Adapter + Profile）**
-  - 內建 `minecraft`、`palworld`、`terraria`、`valheim`、`satisfactory`、`7dtd`、`factorio`、`generic` 共 8 種適配器。
-  - 透過 `profiles/*.json` 管理多個伺服器設定檔，換遊戲或換整合包只需新增 Profile，不需改程式碼。
-- **Master-Agent 原生跨電腦主控（免瀏覽器）**
-  - 主控端（`apps/desktop`）可透過「機台看板」配對並直接以原生主控台操控多台遠端電腦上的伺服器。
-  - 輕量接收器節點（`apps/agent`）提供極簡琉璃介面、配對金鑰驗證（Bearer Token + 防爆破限流）、指定伺服器路徑、開關服與系統匣常駐。
-- **桌面管理 App（Electron + Windows 系統匣常駐）**
-  - 一鍵**開服 / 倒數安全關服 / 重啟 / 立即存檔 / 世界備份**。
-  - 內嵌 **即時主控台（Console）**、**可自訂分類／參數化／多行巨集快捷指令**、CPU/RAM/延遲監控圖表、**Minecraft 白名單/OP/封禁與線上玩家管理**、**模組與 `server.properties` 管理**、**排程自動化**與圖形化設定中心。
-  - 關閉視窗自動縮小至系統匣背景執行；結束 App 時若伺服器仍在運行，會主動防護避免誤殺進程損檔。
-- **雙運行模式（Desktop / Headless）**
-  - 日常使用 `apps/desktop` 桌面介面與 `apps/agent` 接收器節點；若移至無螢幕主機或 Linux VPS，可直接跑 `apps/headless` 純背景模式。
-- **統一四態狀態機 + 即時推播**
-  - 精準區分 `offline`（離線）/ `starting`（啟動載入中）/ `online`（運行中）/ `closing`（倒數關服中），即時同步到桌面端、遠端機台與 Discord。
-- **通用 Discord 狀態機器人**
-  - 頻道名稱四態自動同步（同時支援本機與跨電腦遠端伺服器），內建 **Rate-Limit 冷卻合併與重試保護**（防止觸發 Discord 每 10 分鐘 2 次改名限制）。
-  - 支援 Slash 指令（`/status`、`/players`、`/stats`、`/start`、管理員 `/save` 與 `/shutdown`）、`@機器人` 狀態回覆，以及開服/關服/崩潰/資源異常自動公告卡片。
-- **安全熱備份與排程中心**
-  - 支援 Minecraft 熱備份流程（`save-off` → `save-all flush` → `.zip` 壓縮 → `save-on`）、關服前自動備份、份數輪替清理與定時存檔/備份/重啟/全服公告。未指定備份路徑時，會自動於 `gsm-data/backups/<profileId>` 建立專屬資料夾。
+> **Core Architecture**: The engine is completely decoupled from game-specific logic through **Profiles (`profiles/*.json`) + Game Adapters**. Manage **Minecraft (Vanilla / Fabric / Forge / Cobblemon)**, **Palworld**, **Terraria**, **Valheim**, **Satisfactory**, **7 Days to Die**, **Factorio**, and custom executables from one unified interface.
 
 ---
 
-## 快速開始
+## Key Features
 
-1. 安裝相依套件並編譯：
+- **Universal Multi-Game Architecture (8 Adapters)**
+  - Built-in `minecraft`, `palworld`, `terraria`, `valheim`, `satisfactory`, `7dtd`, `factorio`, and `generic` adapters.
+  - Switch games or modpacks simply by adding a JSON profile — no code changes required.
+- **Full-Stack Bilingual Support (`English / 繁體中文`)**
+  - Instant one-click `EN / 繁中` toggle in both **Master Desktop** and **GSM Agent** (syncs System Tray menus and dialogs without restarting).
+  - Native Discord Slash command localizations (`en-US` / `zh-TW`) and configurable `DISCORD_LOCALE=auto | zh-TW | en`.
+  - Structured backend error translation (`AppError` + `translateBackendError`).
+- **Master–Agent Native Cross-PC Control (No Browser Needed)**
+  - Pair and control multiple remote Windows hosts directly from the Master Desktop **Nodes Board** with native live console, player management, mods, properties, backups, and telemetry charts.
+  - Secured with **HMAC-SHA256 request signing + nonce replay protection**, **16-character pairing keys (80-bit entropy)**, **TOFU host fingerprint verification**, **Security Lock** (blocks remote path edits & file deletions), origin rejection, and rate limits.
+- **Security & Data Protection**
+  - **Child process env sanitization**: Strips `DISCORD_*`, `AGENT_*`, `SECRET_*`, and `GITHUB_UPDATE_TOKEN` before spawning game servers or SteamCMD.
+  - **Windows DPAPI encryption**: Sensitive `.env` fields and `nodes.json` pairing keys are encrypted at rest via Electron `safeStorage`.
+  - **Electron sandboxing**: `sandbox: true`, `webSecurity: true`, navigation/popup blocking, allowlisted `openFolder` IPC, and strict CSP on both apps.
+  - **Fail-closed Auto-Updater**: Enforces `SHA256SUMS.txt` verification, prevents Zip Slip during extraction, and stages updates in `userData/updates`.
+- **Hot Backups, Schedules & Smart Ops**
+  - Zero-corruption shutdown countdowns (`say` → `save-all flush` → `stop`), Minecraft hot backups (`save-off` → archive → `save-on`), automatic default backup folders (`gsm-data/backups/<profileId>`), crash auto-restart with cooldown, idle auto-shutdown, and Discord/desktop threshold alerts.
+
+---
+
+## Quick Start
+
+1. **Download Ready-to-Use Builds** from [GitHub Releases](https://github.com/QWQOUOT485/game-server-manager/releases/latest):
+   - `GameServerManager-<version>-win-x64.zip` — Master Desktop App
+   - `GSM-Agent-<version>-win-x64.zip` — Lightweight Receiver Node
+   - `SHA256SUMS.txt` — SHA-256 verification checksums
+2. **Or Build from Source**:
    ```powershell
    npm install
    npm run build
+   npm test
    ```
-   > 若使用的是較新版 npm 且阻擋 `electron` 安裝腳本，請補跑一次 `node node_modules/electron/install.js`。
-2. 複製 [`.env.example`](./.env.example) 為 `.env`（或啟動 App 後於「全域整合設定」填入 Discord Token 等設定）。
-3. 複製 [`profiles/minecraft-cobblemon.example.json`](./profiles/minecraft-cobblemon.example.json)（或其它範例）為 `profiles/<你的id>.json`，或啟動 App 後於介面「＋ 新增」。
-4. 雙擊專案根目錄的 [`啟動桌面管理中心.bat`](./啟動桌面管理中心.bat) 即可開啟桌面 App（或執行 `npm run dev:headless` 以無介面模式啟動）。
-5. 打包成 Windows 綠色免安裝版（免裝 Node.js 即可在其他電腦執行）：
+   Copy [`.env.example`](./.env.example) to `.env`, configure a profile in `profiles/`, and run `啟動桌面管理中心.bat` (or `npm run dev:headless` for headless daemon mode).
+3. **Package Both Windows Apps**:
    ```powershell
    npm run package:win
    ```
-   產出會放在 `release/master/win-unpacked/`（主控端）與 `release/agent/win-unpacked/`（接收器節點），並於 GitHub Releases 提供 `GameServerManager-<version>-win-x64.zip`、`GSM-Agent-<version>-win-x64.zip` 與 `SHA256SUMS.txt`。首次執行會於 `.exe` 同層建立 `gsm-data/` 存放 `.env`、`profiles/` 與預設 `backups/`（若同層已有 `.env` 或 `profiles/` 則直接沿用）。
 
 ---
 
-## Repo 結構（Monorepo）
+## Repository Structure (Monorepo)
 
 ```text
 game-server-manager/
 ├── apps/
-│   ├── desktop/                # Electron 主控端（含機台看板、主控台、模組/設定/日誌中心、監控圖表）
-│   ├── agent/                  # Electron 輕量接收器節點（配對金鑰、基本開關服、自動更新）
-│   └── headless/               # 無介面背景執行入口（Core + Scheduler + AgentServer + Discord）
+│   ├── desktop/                # Electron Master App (Console, Mods, Backups, Telemetry, Nodes Board)
+│   ├── agent/                  # Electron Lightweight Receiver Node (Pairing, Basic Control, Security Lock)
+│   └── headless/               # Headless CLI daemon (Core + Scheduler + AgentServer + Discord)
 ├── packages/
-│   ├── core/                   # 通用核心引擎（ServerManager, ProcessRunner, BackupManager, Scheduler, AppUpdater, EventBus）
-│   ├── adapters/               # 遊戲適配器（minecraft / palworld / steam / generic / lan 探索）
-│   ├── agent-protocol/         # Master-Agent HTTP JSON + SSE 控制協定與配對管理
-│   └── discord-bot/            # 通用 Discord 機器人（頻道同步 + Rate-limit 佇列 + Slash 指令）
-├── profiles/                   # 伺服器設定檔範本（實際本機設定檔不入版控）
-├── tests/                      # Vitest 單元與整合測試
-├── docs/
-│   ├── ARCHITECTURE.md         # 系統架構、四態狀態機、Adapter 契約與設計決策
-│   ├── MASTER_AGENT_ARCHITECTURE.md # 跨電腦 Master-Agent 控制協定與架構設計
-│   └── ROADMAP.md              # 開發里程碑與規劃
-├── scripts/                    # 雙版本封裝與 GitHub Release 自動化腳本
-├── 啟動桌面管理中心.bat         # Windows 一鍵啟動腳本
-├── .env.example                # 機密與節點設定範本（Discord Token、Agent 埠號、RCON/API 密碼等）
-├── tsconfig.base.json          # 共用 TypeScript 嚴格編譯設定
-└── package.json                # npm workspaces 根目錄設定
+│   ├── core/                   # Core engine (ServerManager, ProcessRunner, BackupManager, AppUpdater, i18n)
+│   ├── adapters/               # Game adapters (minecraft / palworld / steam / generic / lan discovery)
+│   ├── agent-protocol/         # Master-Agent HMAC-SHA256 HTTP + SSE protocol
+│   └── discord-bot/            # Bilingual Discord bot (Rate-limit rename queue + Slash commands)
+├── profiles/                   # Example server profile templates (*.example.json)
+├── scripts/                    # Packaging & automated GitHub Release scripts
+├── tests/                      # Vitest unit & integration test suites
+└── docs/                       # Bilingual architecture & roadmap docs (EN / zh-TW)
 ```
 
 ---
 
-## 文件導覽
+## Documentation
 
-- 系統架構與介面設計：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
-- 跨電腦 Master-Agent 架構：[docs/MASTER_AGENT_ARCHITECTURE.md](./docs/MASTER_AGENT_ARCHITECTURE.md)
-- 開發里程碑與進度：[docs/ROADMAP.md](./docs/ROADMAP.md)
-- 伺服器設定檔範本：
-  - [Minecraft 範例（含 Cobblemon 整合包參數）](./profiles/minecraft-cobblemon.example.json)
-  - [Palworld 範例](./profiles/palworld.example.json)
-  - [通用自訂遊戲範例](./profiles/generic.example.json)
+- Architecture: [English](./docs/ARCHITECTURE.md) | [繁體中文](./docs/ARCHITECTURE.zh-TW.md)
+- Master–Agent Protocol: [English](./docs/MASTER_AGENT_ARCHITECTURE.md) | [繁體中文](./docs/MASTER_AGENT_ARCHITECTURE.zh-TW.md)
+- Roadmap: [English](./docs/ROADMAP.md) | [繁體中文](./docs/ROADMAP.zh-TW.md)
 
 ---
 
-## AI 協作與開發聲明
+## AI Collaboration Disclosure
 
-本專案於開發過程中**搭配 AI 協作生成與輔助維護**：
-
-- **分工方式**：由開發者主導需求定義、架構方向、實機測試、問題回報與最終審查；AI 協助進行程式碼撰寫、重構、安全審查、測試案例補齊與文件整理。
-- **使用提醒**：雖然核心流程與功能均已通過自動化測試與實際環境驗證，但在正式部署前仍建議自行檢視本機設定檔（`profiles/*.json`）與機密設定（`.env`），並定期備份重要存檔資料。
+This project is developed and maintained in collaboration with AI:
+- **Workflow**: Requirements, architecture direction, real-world testing, bug reporting, and final review are directed by the human maintainer; AI assists with code generation, refactoring, security auditing, test coverage, and documentation.
+- **Note**: Always review your local configuration (`profiles/*.json`) and secrets (`.env`) before production deployment and keep regular backups of your game worlds.

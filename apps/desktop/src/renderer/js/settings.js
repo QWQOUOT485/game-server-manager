@@ -251,6 +251,8 @@
       document.getElementById('gl-agent-key').value = settings.agentPairingKey || '';
     }
     document.getElementById('gl-dc-enabled').checked = !!settings.enableDiscordBot;
+    const dcLocaleEl = document.getElementById('gl-dc-locale');
+    if (dcLocaleEl) dcLocaleEl.value = settings.discordLocale || 'auto';
     document.getElementById('gl-dc-token').value = settings.discordToken || '';
     document.getElementById('gl-dc-admins').value = settings.discordAdminUserIds || '';
     document.getElementById('gl-dc-roles').value = settings.discordAdminRoleIds || '';
@@ -432,6 +434,7 @@
       agentPort: Number(document.getElementById('gl-agent-port')?.value || 3456),
       agentPairingKey: document.getElementById('gl-agent-key')?.value.trim() || undefined,
       enableDiscordBot: document.getElementById('gl-dc-enabled').checked,
+      discordLocale: document.getElementById('gl-dc-locale')?.value || 'auto',
       discordToken: document.getElementById('gl-dc-token').value.trim(),
       discordAdminUserIds: document.getElementById('gl-dc-admins').value.trim(),
       discordAdminRoleIds: document.getElementById('gl-dc-roles').value.trim(),

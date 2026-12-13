@@ -7,11 +7,13 @@ import {
 import {
   formatPlaytime,
   type DiscordEmbedTheme,
+  type Locale,
   type PlayerPlaytimeStats,
   type ServerAlertEvent,
   type ServerLifecycleState,
   type ServerSnapshot,
 } from '@gsm/core';
+import { BOT_STATE_LABEL, bt } from './i18n.js';
 
 export const STATE_EMOJI: Record<ServerLifecycleState, string> = {
   online: '🟢',
@@ -108,7 +110,11 @@ function safeTimestampDate(raw?: string): Date | null {
   return Number.isFinite(ms) ? new Date(ms) : null;
 }
 
-function formatPlayerTokens(players: Array<{ name: string; level?: number }>, maxChars = 980): string {
+function formatPlayerTokens(
+  players: Array<{ name: string; level?: number }>,
+  maxChars = 980,
+  locale: Locale = 'zh-TW'
+): string {
   const parts: string[] = [];
   let len = 0;
   for (let i = 0; i < players.length; i += 1) {
@@ -116,7 +122,7 @@ function formatPlayerTokens(players: Array<{ name: string; level?: number }>, ma
     const token = p.level != null ? `\`${p.name}\` (Lv.${p.level})` : `\`${p.name}\``;
     const nextLen = len + (parts.length > 0 ? 2 : 0) + token.length;
     if (nextLen > maxChars) {
-      parts.push(`…等共 ${players.length} 位`);
+      parts.push(bt(locale, 'morePlayers', { count: players.length }));
       break;
     }
     parts.push(token);
@@ -127,7 +133,8 @@ function formatPlayerTokens(players: Array<{ name: string; level?: number }>, ma
 
 export function buildStatusEmbed(
   snap: ServerSnapshot,
-  theme?: Partial<DiscordEmbedTheme>
+  theme?: Partial<DiscordEmbedTheme>,
+  locale: Locale = 'zh-TW'
 ): EmbedBuilder {
   const palette = resolveEmbedPalette(theme);
   const isLive = snap.state === 'online' || snap.state === 'closing';
@@ -135,19 +142,19 @@ export function buildStatusEmbed(
     .setColor(palette[snap.state])
     .setAuthor({ name: truncate(`Game Server Manager • ${snap.adapter.toUpperCase()}`, 256) })
     .setTitle(truncate(`${STATE_EMOJI[snap.state]} ${snap.name}`, 256))
-    .setFooter({ text: truncate(`ID: ${snap.profileId} • 即時探測`, 2048) });
+    .setFooter({ text: truncate(bt(locale, 'statusFooter', { id: snap.profileId }), 2048) });
 
   const checkedDate = safeTimestampDate(snap.checkedAt);
   if (checkedDate) embed.setTimestamp(checkedDate);
 
   if (snap.state === 'closing' && snap.closing) {
     const untilDate = safeTimestampDate(snap.closing.until);
-    const action = snap.closing.isRestart ? '重啟' : '關閉';
+    const action = bt(locale, snap.closing.isRestart ? 'actionRestart' : 'actionShutdown');
     const notice = snap.closing.message ? `\n> 📢 ${truncate(snap.closing.message, 400)}` : '';
     const whenText = untilDate
       ? `<t:${Math.floor(untilDate.getTime() / 1000)}:R>`
-      : '即將';
-    embed.setDescription(truncate(`⚠️ **預計 ${whenText} 安全${action}**${notice}`, 4096));
+      : bt(locale, 'soon');
+    embed.setDescription(truncate(bt(locale, 'closingDesc', { when: whenText, action, notice }), 4096));
   } else if (snap.motd) {
     embed.setDescription(truncate(`> ✨ ${snap.motd}`, 4096));
   }
@@ -161,21 +168,21 @@ export function buildStatusEmbed(
     snap.metrics?.uptimeSec != null
       ? formatUptime(snap.metrics.uptimeSec)
       : isLive && !snap.managedByApp
-        ? '外部運行中'
+        ? bt(locale, 'externalRunning')
         : '—';
 
   embed.addFields(
-    { name: '📡 狀態', value: STATE_LABEL[snap.state], inline: true },
-    { name: '📶 延遲', value: formatLatencyBadge(snap.latencyMs, isLive), inline: true },
-    { name: '🏷️ 版本', value: `\`${snap.version || snap.adapter.toUpperCase()}\``, inline: true },
-    { name: '👥 線上人數', value: playersValue, inline: true },
-    { name: '⏱️ 運行時間', value: uptimeValue, inline: true }
+    { name: bt(locale, 'fieldState'), value: BOT_STATE_LABEL[locale][snap.state], inline: true },
+    { name: bt(locale, 'fieldLatency'), value: formatLatencyBadge(snap.latencyMs, isLive), inline: true },
+    { name: bt(locale, 'fieldVersion'), value: `\`${snap.version || snap.adapter.toUpperCase()}\``, inline: true },
+    { name: bt(locale, 'fieldPlayers'), value: playersValue, inline: true },
+    { name: bt(locale, 'fieldUptime'), value: uptimeValue, inline: true }
   );
 
   if (snap.metrics?.memoryMB != null) {
     const cpuPart = snap.metrics.cpuPercent != null ? ` · ${snap.metrics.cpuPercent}% CPU` : '';
     embed.addFields({
-      name: '💾 資源使用',
+      name: bt(locale, 'fieldResources'),
       value: `${snap.metrics.memoryMB.toLocaleString('en-US')} MB${cpuPart}`,
       inline: true,
     });
@@ -183,8 +190,8 @@ export function buildStatusEmbed(
 
   if (snap.players.length > 0) {
     embed.addFields({
-      name: '🎮 在線玩家',
-      value: formatPlayerTokens(snap.players.slice(0, 40), 960),
+      name: bt(locale, 'fieldOnlinePlayers'),
+      value: formatPlayerTokens(snap.players.slice(0, 40), 960, locale),
       inline: false,
     });
   }
@@ -194,14 +201,15 @@ export function buildStatusEmbed(
 
 export function buildPlayersEmbed(
   snaps: ServerSnapshot[],
-  theme?: Partial<DiscordEmbedTheme>
+  theme?: Partial<DiscordEmbedTheme>,
+  locale: Locale = 'zh-TW'
 ): EmbedBuilder {
   const palette = resolveEmbedPalette(theme);
   const totalOnline = snaps.reduce((sum, s) => sum + (s.playerCount || 0), 0);
   const embed = new EmbedBuilder()
     .setColor(palette.players)
-    .setAuthor({ name: 'Game Server Manager • 玩家列表' })
-    .setTitle(`👥 目前共有 ${totalOnline} 位玩家在線`)
+    .setAuthor({ name: bt(locale, 'playersAuthor') })
+    .setTitle(bt(locale, 'playersTitle', { count: totalOnline }))
     .setTimestamp();
 
   for (const s of snaps.slice(0, 10)) {
@@ -210,10 +218,10 @@ export function buildPlayersEmbed(
     const countLabel = s.maxPlayers != null ? `${s.playerCount}/${s.maxPlayers}` : `${s.playerCount}`;
     const listText =
       s.players.length > 0
-        ? formatPlayerTokens(s.players.slice(0, 40), 960)
+        ? formatPlayerTokens(s.players.slice(0, 40), 960, locale)
         : s.state === 'online'
-          ? '目前無人上線'
-          : `（${STATE_LABEL[s.state]}）`;
+          ? bt(locale, 'noPlayersOnline')
+          : `(${BOT_STATE_LABEL[locale][s.state]})`;
 
     embed.addFields({
       name: truncate(`${STATE_EMOJI[s.state]} ${s.name} (${countLabel}${latencyTag})`, 256),
@@ -224,13 +232,16 @@ export function buildPlayersEmbed(
   return embed;
 }
 
-export function buildStatusRefreshRow(profileId?: string): ActionRowBuilder<ButtonBuilder> {
+export function buildStatusRefreshRow(
+  profileId?: string,
+  locale: Locale = 'zh-TW'
+): ActionRowBuilder<ButtonBuilder> {
   const rawCustomId = profileId ? `${REFRESH_BUTTON_PREFIX}:${profileId}` : REFRESH_BUTTON_PREFIX;
   const customId = rawCustomId.length <= 100 ? rawCustomId : REFRESH_BUTTON_PREFIX;
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder()
       .setCustomId(customId)
-      .setLabel('🔄 重新整理狀態')
+      .setLabel(bt(locale, 'refreshButton'))
       .setStyle(ButtonStyle.Primary)
   );
 }
@@ -240,60 +251,59 @@ export function buildAnnouncementEmbed(
   profileName: string,
   snapshot?: ServerSnapshot,
   extra?: { exitCode?: number | null },
-  theme?: Partial<DiscordEmbedTheme>
+  theme?: Partial<DiscordEmbedTheme>,
+  locale: Locale = 'zh-TW'
 ): EmbedBuilder {
   const palette = resolveEmbedPalette(theme);
   if (kind === 'start') {
     const embed = new EmbedBuilder()
       .setColor(palette.online)
-      .setAuthor({ name: '伺服器狀態通知' })
-      .setTitle(`🟢 ${profileName} 已開服`)
-      .setDescription('伺服器已就緒，歡迎連線遊玩！')
+      .setAuthor({ name: bt(locale, 'notifyAuthor') })
+      .setTitle(bt(locale, 'startTitle', { name: profileName }))
+      .setDescription(bt(locale, 'startDesc'))
       .setTimestamp();
 
     const fields: Array<{ name: string; value: string; inline: boolean }> = [];
     if (snapshot?.version) {
-      fields.push({ name: '🏷️ 版本', value: `\`${snapshot.version}\``, inline: true });
+      fields.push({ name: bt(locale, 'fieldVersion'), value: `\`${snapshot.version}\``, inline: true });
     }
     if (snapshot?.latencyMs != null) {
-      fields.push({ name: '📶 延遲', value: formatLatencyBadge(snapshot.latencyMs, true), inline: true });
+      fields.push({ name: bt(locale, 'fieldLatency'), value: formatLatencyBadge(snapshot.latencyMs, true), inline: true });
     }
     if (snapshot?.maxPlayers != null) {
-      fields.push({ name: '👥 上限人數', value: `${snapshot.maxPlayers} 人`, inline: true });
+      fields.push({ name: bt(locale, 'maxPlayersLabel'), value: bt(locale, 'maxPlayersVal', { count: snapshot.maxPlayers }), inline: true });
     }
     if (fields.length > 0) embed.addFields(fields);
     return embed;
   }
 
   if (kind === 'closing') {
-    const action = snapshot?.closing?.isRestart ? '重啟' : '關閉';
+    const action = bt(locale, snapshot?.closing?.isRestart ? 'actionRestart' : 'actionShutdown');
     const untilMs = snapshot?.closing?.until ? new Date(snapshot.closing.until).getTime() : Date.now();
     const unixSec = Math.floor(untilMs / 1000);
-    const msg = snapshot?.closing?.message || `伺服器正在倒數${action}，請盡快下線保存進度。`;
+    const msg = snapshot?.closing?.message || bt(locale, 'closingDefaultMsg', { action });
     return new EmbedBuilder()
       .setColor(palette.closing)
-      .setAuthor({ name: '伺服器狀態通知' })
-      .setTitle(`🟡 ${profileName} 即將${action}`)
-      .setDescription(`預計 <t:${unixSec}:R> 執行${action}\n> 📢 ${msg}`)
+      .setAuthor({ name: bt(locale, 'notifyAuthor') })
+      .setTitle(bt(locale, 'closingTitle', { name: profileName, action }))
+      .setDescription(bt(locale, 'closingAnnounceDesc', { unix: unixSec, action, msg }))
       .setTimestamp();
   }
 
   if (kind === 'stopped') {
     return new EmbedBuilder()
       .setColor(palette.offline)
-      .setAuthor({ name: '伺服器狀態通知' })
-      .setTitle(`🔴 ${profileName} 已安全關閉`)
-      .setDescription('世界存檔已完成並安全停止服務。')
+      .setAuthor({ name: bt(locale, 'notifyAuthor') })
+      .setTitle(bt(locale, 'stoppedTitle', { name: profileName }))
+      .setDescription(bt(locale, 'stoppedDesc'))
       .setTimestamp();
   }
 
   return new EmbedBuilder()
     .setColor(palette.crashed)
-    .setAuthor({ name: '伺服器異常告警' })
-    .setTitle(`⚠️ ${profileName} 異常終止`)
-    .setDescription(
-      `進程非預期結束 (exit code: \`${extra?.exitCode ?? 'unknown'}\`)，請管理員檢查 \`crash-logs/\` 崩潰紀錄。`
-    )
+    .setAuthor({ name: bt(locale, 'crashedAuthor') })
+    .setTitle(bt(locale, 'crashedTitle', { name: profileName }))
+    .setDescription(bt(locale, 'crashedDesc', { code: extra?.exitCode ?? 'unknown' }))
     .setTimestamp();
 }
 
@@ -301,12 +311,13 @@ export function buildStatsEmbed(
   profileName: string,
   stats: PlayerPlaytimeStats[],
   targetPlayer?: string,
-  theme?: Partial<DiscordEmbedTheme>
+  theme?: Partial<DiscordEmbedTheme>,
+  locale: Locale = 'zh-TW'
 ): EmbedBuilder {
   const palette = resolveEmbedPalette(theme);
   const embed = new EmbedBuilder()
     .setColor(palette.players)
-    .setAuthor({ name: 'Game Server Manager • 玩家遊玩統計' })
+    .setAuthor({ name: bt(locale, 'statsAuthor') })
     .setTimestamp();
 
   const query = targetPlayer?.trim().toLowerCase();
@@ -315,24 +326,26 @@ export function buildStatsEmbed(
       stats.find((s) => s.name.toLowerCase().includes(query));
     if (!matched) {
       return embed
-        .setTitle(`📊 ${profileName} - 找不到玩家紀錄`)
-        .setDescription(`目前尚未累積到 \`${targetPlayer}\` 的上線紀錄。`);
+        .setTitle(bt(locale, 'statsNotFoundTitle', { name: profileName }))
+        .setDescription(bt(locale, 'statsNotFoundDesc', { player: targetPlayer || '' }));
     }
     const lastTs = Math.floor(new Date(matched.lastSeen).getTime() / 1000);
     return embed
-      .setTitle(`📊 ${matched.name} 的遊玩統計`)
-      .setDescription(`${matched.isOnline ? '🟢 目前在線中' : '⚪ 目前離線'} · 所屬伺服器：**${profileName}**`)
+      .setTitle(bt(locale, 'statsPlayerTitle', { player: matched.name }))
+      .setDescription(
+        `${bt(locale, matched.isOnline ? 'statsOnline' : 'statsOffline')} · ${bt(locale, 'statsServer', { name: profileName })}`
+      )
       .addFields(
-        { name: '⏱️ 累計遊玩時長', value: `**${formatPlaytime(matched.totalPlaySeconds)}**`, inline: true },
-        { name: '🔁 登入次數', value: `${matched.sessions} 次`, inline: true },
-        { name: '🌟 最常出沒時段', value: `${String(matched.peakHour).padStart(2, '0')}:00`, inline: true },
-        { name: '🕒 最後上線', value: `<t:${lastTs}:R>`, inline: true }
+        { name: bt(locale, 'statsTotalTime'), value: `**${formatPlaytime(matched.totalPlaySeconds)}**`, inline: true },
+        { name: bt(locale, 'statsSessions'), value: bt(locale, 'statsSessionsVal', { count: matched.sessions }), inline: true },
+        { name: bt(locale, 'statsPeakHour'), value: `${String(matched.peakHour).padStart(2, '0')}:00`, inline: true },
+        { name: bt(locale, 'statsLastSeen'), value: `<t:${lastTs}:R>`, inline: true }
       );
   }
 
-  embed.setTitle(`📊 ${profileName} 玩家排行統計`);
+  embed.setTitle(bt(locale, 'statsRankTitle', { name: profileName }));
   if (stats.length === 0) {
-    return embed.setDescription('目前尚未累積任何玩家在線紀錄，待玩家登入後會自動統計！');
+    return embed.setDescription(bt(locale, 'statsEmpty'));
   }
 
   const medals = ['🥇', '🥈', '🥉'];
@@ -340,7 +353,7 @@ export function buildStatsEmbed(
     const prefix = medals[idx] ?? `\`#${idx + 1}\``;
     const onlineTag = s.isOnline ? '🟢' : '';
     const lastTs = Math.floor(new Date(s.lastSeen).getTime() / 1000);
-    return `${prefix} ${onlineTag}\`${s.name}\` · **${formatPlaytime(s.totalPlaySeconds)}** · ${s.sessions} 次 · 活躍 \`${String(s.peakHour).padStart(2, '0')}:00\` · <t:${lastTs}:R>`;
+    return `${prefix} ${onlineTag}\`${s.name}\` · **${formatPlaytime(s.totalPlaySeconds)}** · ${bt(locale, 'statsSessionsVal', { count: s.sessions })} · \`${String(s.peakHour).padStart(2, '0')}:00\` · <t:${lastTs}:R>`;
   });
 
   return embed.setDescription(lines.join('\n'));
@@ -348,7 +361,8 @@ export function buildStatsEmbed(
 
 export function buildAlertEmbed(
   alert: ServerAlertEvent,
-  theme?: Partial<DiscordEmbedTheme>
+  theme?: Partial<DiscordEmbedTheme>,
+  locale: Locale = 'zh-TW'
 ): EmbedBuilder {
   const palette = resolveEmbedPalette(theme);
   const color =
@@ -361,7 +375,7 @@ export function buildAlertEmbed(
 
   return new EmbedBuilder()
     .setColor(color)
-    .setAuthor({ name: '智慧顧服告警 (Smart Ops)' })
+    .setAuthor({ name: bt(locale, 'alertAuthor') })
     .setTitle(`${icon} ${alert.profileName}`)
     .setDescription(alert.message)
     .setTimestamp(new Date(alert.occurredAt));

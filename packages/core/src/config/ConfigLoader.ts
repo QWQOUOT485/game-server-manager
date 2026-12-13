@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import type { AdapterKind, ServerLifecycleState, ServerProfile } from '../types/server.js';
+import { normalizeLocaleSetting, type LocaleSetting } from '../i18n/index.js';
 import { getDefaultQuickCommands, sanitizeQuickCommands } from './quickCommands.js';
 
 export interface DiscordEmbedTheme {
@@ -31,6 +32,7 @@ export interface GlobalRuntimeConfig {
   crashLogsDir: string;
   enableDiscordBot: boolean;
   discordToken: string;
+  discordLocale: LocaleSetting;
   discordAdminRoleIds: string[];
   discordAdminUserIds: string[];
   discordEmbedTheme: DiscordEmbedTheme;
@@ -40,6 +42,7 @@ export interface GlobalRuntimeConfig {
   agentPairingKey: string;
   agentSecurityLock: boolean;
   pollIntervalMs: number;
+  appLocale: LocaleSetting;
   autoCheckUpdates: boolean;
   updateRepo: string;
   githubUpdateToken: string;
@@ -303,6 +306,7 @@ export function loadGlobalConfig(rootDir: string): GlobalRuntimeConfig {
     crashLogsDir: path.join(rootDir, 'crash-logs'),
     enableDiscordBot: process.env.ENABLE_DISCORD_BOT !== 'false',
     discordToken: process.env.DISCORD_TOKEN || '',
+    discordLocale: normalizeLocaleSetting(process.env.DISCORD_LOCALE),
     discordAdminRoleIds: parseCsvList(process.env.DISCORD_ADMIN_ROLE_IDS),
     discordAdminUserIds: parseCsvList(process.env.DISCORD_ADMIN_USER_IDS),
     discordEmbedTheme: sanitizeDiscordEmbedTheme({
@@ -320,6 +324,7 @@ export function loadGlobalConfig(rootDir: string): GlobalRuntimeConfig {
     agentPairingKey: (process.env.AGENT_PAIRING_KEY || '').trim(),
     agentSecurityLock: process.env.AGENT_SECURITY_LOCK === 'true',
     pollIntervalMs: toFiniteNumber(process.env.STATUS_POLL_INTERVAL_MS, 5000, 3000),
+    appLocale: normalizeLocaleSetting(process.env.APP_LOCALE),
     autoCheckUpdates: process.env.AUTO_CHECK_UPDATES !== 'false',
     updateRepo: (process.env.UPDATE_REPO || 'QWQOUOT485/game-server-manager').trim(),
     githubUpdateToken: (process.env.GITHUB_UPDATE_TOKEN || '').trim(),

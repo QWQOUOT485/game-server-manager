@@ -79,6 +79,11 @@
       G.populateProfileForm(null);
       switchTab('settings');
     });
+
+    document.getElementById('btn-toggle-lang')?.addEventListener('click', () => {
+      const next = G.getLocale?.() === 'en' ? 'zh-TW' : 'en';
+      G.setLocale?.(next, true);
+    });
   }
 
   function wirePerfMode() {
@@ -296,6 +301,11 @@
     G.state.nodes = initial.nodes || [];
     G.state.remoteServers = initial.remoteServers || [];
     G.state.services = initial.services || G.state.services;
+    if (!localStorage.getItem('gsm_locale') && (initial.locale === 'en' || initial.locale === 'zh-TW')) {
+      G.setLocale?.(initial.locale, false);
+    } else {
+      G.applyI18n?.(document);
+    }
     for (const snap of initial.snapshots || []) {
       G.state.snapshots.set(snap.profileId, snap);
     }

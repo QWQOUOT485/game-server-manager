@@ -48,7 +48,22 @@ function generateChangelog(root) {
 
   let logText = '';
   try {
-    logText = captureCmd('git', ['log', range, '--pretty=format:- %s (`%h`)'], root);
+    const raw = captureCmd('git', ['log', range, '--pretty=format:%s'], root);
+    const lines = raw
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !/^chore\(release\):/i.test(l))
+      .map((l) =>
+        l
+          .replace(/^(feat|fix|perf|docs|refactor|chore)(\([^)]+\))?:\s*/i, '')
+          .replace(/\bcomplete\s+Phase\s*\d+(\.\d+)?\s*/gi, '')
+          .replace(/\bPhase\s*\d+(\.\d+)?\b/gi, '')
+          .replace(/^\((.+)\)$/, '$1')
+          .trim()
+      )
+      .filter(Boolean)
+      .map((l) => `- ${l}`);
+    logText = lines.join('\n');
   } catch {
     logText = '';
   }
@@ -60,11 +75,19 @@ async function main() {
   const dryRun = args.includes('--dry-run');
   const skipPush = args.includes('--skip-push');
   const allowDirty = args.includes('--allow-dirty');
-  const versionArg = args.find((a) => !a.startsWith('-'));
+
+  let notesFileArg = '';
+  const notesIdx = args.indexOf('--notes-file');
+  if (notesIdx >= 0 && args[notesIdx + 1]) {
+    notesFileArg = path.resolve(args[notesIdx + 1]);
+  }
+  const versionArg = args.find((a, idx) => !a.startsWith('-') && idx !== (notesIdx >= 0 ? notesIdx + 1 : -1));
 
   if (!versionArg || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(versionArg)) {
-    console.error('用法: npm run release -- <version> [--dry-run] [--skip-push] [--allow-dirty]');
-    console.error('範例: npm run release -- 0.3.0 --dry-run');
+    console.error(
+      '用法: npm run release -- <version> [--notes-file <path>] [--dry-run] [--skip-push] [--allow-dirty]'
+    );
+    console.error('範例: npm run release -- 0.3.1 --notes-file ./notes.md');
     process.exit(1);
   }
 
@@ -76,22 +99,31 @@ async function main() {
     }
   }
 
-  const changelog = generateChangelog(rootDir);
-  const notesBody = [
-    `# Game Server Manager ${tagName}`,
-    '',
-    changelog.prevTag ? `自 \`${changelog.prevTag}\` 以來的更新內容：` : '本次發布更新內容：',
-    '',
-    changelog.logText,
-    '',
-    '---',
-    '',
-    '## 下載說明（Windows x64）',
-    `- \`GameServerManager-${versionArg}-portable.exe\`：單檔免安裝可攜版`,
-    `- \`GameServerManager-${versionArg}-win-x64.zip\`：免壓縮綠色資料夾版`,
-    '- `SHA256SUMS.txt`：SHA-256 檔案完整性校驗碼',
-    '',
-  ].join('\n');
+  let notesBody = '';
+  if (notesFileArg) {
+    if (!fs.existsSync(notesFileArg)) {
+      throw new Error(`找不到更新說明檔：${notesFileArg}`);
+    }
+    notesBody = fs.readFileSync(notesFileArg, 'utf-8');
+  } else {
+    console.warn('[Release] 提示：未提供 --notes-file，將由 Git 提交紀錄產生基本說明。');
+    const changelog = generateChangelog(rootDir);
+    notesBody = [
+      `# Game Server Manager ${tagName}`,
+      '',
+      changelog.prevTag ? `自 \`${changelog.prevTag}\` 以來的更新內容：` : '本次發布具體更新項目：',
+      '',
+      changelog.logText,
+      '',
+      '---',
+      '',
+      '## 下載說明（Windows x64）',
+      `- \`GameServerManager-${versionArg}-portable.exe\`：單檔免安裝可攜版`,
+      `- \`GameServerManager-${versionArg}-win-x64.zip\`：免壓縮綠色資料夾版`,
+      '- `SHA256SUMS.txt`：SHA-256 檔案完整性校驗碼',
+      '',
+    ].join('\n');
+  }
 
   if (dryRun) {
     console.log(`[Release Dry-Run] 目標版本: ${tagName}`);

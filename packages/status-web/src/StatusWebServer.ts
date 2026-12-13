@@ -446,7 +446,13 @@ export class StatusWebServer {
       const srv = this.server;
       this.server = null;
       await new Promise<void>((resolve) => {
-        srv.close(() => resolve());
+        const timer = setTimeout(resolve, 1500);
+        srv.close(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+        srv.closeIdleConnections?.();
+        srv.closeAllConnections?.();
       });
     }
   }

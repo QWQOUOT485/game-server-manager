@@ -255,9 +255,30 @@ async function runAutoUpdateCheck(includeSkipped = false): Promise<UpdateCheckRe
 
 async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<void> {
   if (isQuitting) return;
+  isQuitting = true;
+  if (updateStartupTimer) clearTimeout(updateStartupTimer);
+  if (updateIntervalTimer) clearInterval(updateIntervalTimer);
+  smartOpsGuard.stop();
+  scheduler.stop();
+  manager.stopMonitoring();
+
   if (manager.hasRunningManagedServers()) {
     await manager.shutdownAllManaged(10);
   }
+
+  const withTimeout = (p: Promise<unknown>, ms = 3000) =>
+    Promise.race([p, new Promise<void>((resolve) => setTimeout(resolve, ms))]).catch(() => undefined);
+
+  await Promise.all([
+    discordBot ? withTimeout(discordBot.stop()) : Promise.resolve(),
+    statusWeb ? withTimeout(statusWeb.stop()) : Promise.resolve(),
+  ]);
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.destroy();
+    mainWindow = null;
+  }
+  trayController.destroy();
 
   const exePath = process.env.PORTABLE_EXECUTABLE_FILE || app.getPath('exe');
   const targetPath =
@@ -273,16 +294,7 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
     workDir: path.dirname(downloaded.filePath),
   });
 
-  isQuitting = true;
-  if (updateStartupTimer) clearTimeout(updateStartupTimer);
-  if (updateIntervalTimer) clearInterval(updateIntervalTimer);
-  smartOpsGuard.stop();
-  scheduler.stop();
-  manager.stopMonitoring();
-  if (discordBot) await discordBot.stop();
-  if (statusWeb) await statusWeb.stop();
-  trayController.destroy();
-  app.quit();
+  app.exit(0);
 }
 
 async function syncIntegrations(): Promise<void> {

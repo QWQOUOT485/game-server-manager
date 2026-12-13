@@ -1,3 +1,4 @@
+import { execFileSync, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -209,7 +210,8 @@ describe('AppUpdater framework', () => {
     });
     expect(portableScript).toContain('$targetPid = 12345');
     expect(portableScript).toContain("Bob''s Folder");
-    expect(portableScript).toContain('Start-Process -FilePath $relaunchExe');
+    expect(portableScript).toContain('gsm-last-update.log');
+    expect(portableScript).toContain('Start-Process -FilePath $exe');
 
     const unpackedScript = buildWindowsUpdateScript({
       pid: 54321,
@@ -220,8 +222,103 @@ describe('AppUpdater framework', () => {
       workDir: 'C:\\Temp\\upd2',
     });
     expect(unpackedScript).toContain('Expand-Archive');
-    expect(unpackedScript).toContain('"gsm-data"');
-    expect(unpackedScript).toContain('".env"');
-    expect(unpackedScript).toContain('"profiles"');
+    expect(unpackedScript).toContain('robocopy');
+    expect(unpackedScript).toContain('/XD gsm-data profiles backups data logs crash-logs /XF .env');
   });
+
+  if (process.platform === 'win32') {
+    it('executes unpacked Windows update end-to-end without nesting folders and preserves user data', () => {
+      const root = makeTempDir('gsm-e2e-unpacked-');
+      const targetDir = path.join(root, 'win-unpacked');
+      const workDir = path.join(root, 'work');
+      const srcNewDir = path.join(root, 'src-new');
+      fs.mkdirSync(path.join(targetDir, 'resources'), { recursive: true });
+      fs.mkdirSync(path.join(targetDir, 'gsm-data'), { recursive: true });
+      fs.mkdirSync(path.join(srcNewDir, 'resources'), { recursive: true });
+      fs.mkdirSync(workDir, { recursive: true });
+
+      // Existing v0.2.1 files & private user data
+      fs.writeFileSync(path.join(targetDir, 'resources', 'app.asar'), 'OLD-ASAR-0.2.1');
+      fs.writeFileSync(path.join(targetDir, '.env'), 'DISCORD_TOKEN=secret');
+      fs.writeFileSync(path.join(targetDir, 'gsm-data', 'keep.txt'), 'user-save');
+
+      // New v0.3.0 zip payload
+      fs.writeFileSync(path.join(srcNewDir, 'resources', 'app.asar'), 'NEW-ASAR-0.3.0');
+      const relaunchCmd = path.join(targetDir, 'relaunch-marker.cmd');
+      const markerOut = path.join(root, 'relaunched-unpacked.txt');
+      const relaunchScriptContent = `@echo off\r\necho RELAUNCHED > "${markerOut}"\r\n`;
+      fs.writeFileSync(relaunchCmd, relaunchScriptContent);
+      fs.writeFileSync(path.join(srcNewDir, 'relaunch-marker.cmd'), relaunchScriptContent);
+
+      const zipPath = path.join(workDir, 'update.zip');
+      execFileSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-Command',
+          `Compress-Archive -Path '${srcNewDir}\\*' -DestinationPath '${zipPath}' -Force`,
+        ],
+        { stdio: 'pipe' }
+      );
+
+      const ps1 = path.join(workDir, 'apply-update.ps1');
+      const content = buildWindowsUpdateScript({
+        pid: 999999,
+        installMode: 'unpacked',
+        downloadedFile: zipPath,
+        targetPath: targetDir,
+        relaunchExe: relaunchCmd,
+        workDir,
+      });
+      fs.writeFileSync(ps1, `\uFEFF${content}`, 'utf-8');
+
+      const res = spawnSync(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1],
+        { encoding: 'utf-8', timeout: 30_000 }
+      );
+      expect(res.status).toBe(0);
+      expect(fs.readFileSync(path.join(targetDir, 'resources', 'app.asar'), 'utf-8')).toBe('NEW-ASAR-0.3.0');
+      expect(fs.existsSync(path.join(targetDir, 'resources', 'resources'))).toBe(false);
+      expect(fs.readFileSync(path.join(targetDir, '.env'), 'utf-8')).toBe('DISCORD_TOKEN=secret');
+      expect(fs.readFileSync(path.join(targetDir, 'gsm-data', 'keep.txt'), 'utf-8')).toBe('user-save');
+      expect(fs.existsSync(markerOut)).toBe(true);
+    });
+
+    it('executes portable Windows update end-to-end and relaunches', () => {
+      const root = makeTempDir('gsm-e2e-portable-');
+      const workDir = path.join(root, 'work');
+      fs.mkdirSync(workDir, { recursive: true });
+
+      const targetExe = path.join(root, 'GameServerManager-portable.exe');
+      const downloadedExe = path.join(workDir, 'GameServerManager-0.3.0-portable.exe');
+      const markerOut = path.join(root, 'relaunched-portable.txt');
+      const relaunchCmd = path.join(root, 'relaunch-marker.cmd');
+
+      fs.writeFileSync(targetExe, 'OLD-PORTABLE-BINARY');
+      fs.writeFileSync(downloadedExe, 'NEW-PORTABLE-BINARY-v0.3.0');
+      fs.writeFileSync(relaunchCmd, `@echo off\r\necho OK > "${markerOut}"\r\n`);
+
+      const ps1 = path.join(workDir, 'apply-update.ps1');
+      const content = buildWindowsUpdateScript({
+        pid: 999999,
+        installMode: 'portable',
+        downloadedFile: downloadedExe,
+        targetPath: targetExe,
+        relaunchExe: relaunchCmd,
+        workDir,
+      });
+      fs.writeFileSync(ps1, `\uFEFF${content}`, 'utf-8');
+
+      const res = spawnSync(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1],
+        { encoding: 'utf-8', timeout: 30_000 }
+      );
+      expect(res.status).toBe(0);
+      expect(fs.readFileSync(targetExe, 'utf-8')).toBe('NEW-PORTABLE-BINARY-v0.3.0');
+      expect(fs.existsSync(`${targetExe}.bak`)).toBe(false);
+      expect(fs.existsSync(markerOut)).toBe(true);
+    });
+  }
 });

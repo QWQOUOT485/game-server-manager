@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Build & Dist
+dist/
+out/
+release/
+build/
+
+# Logs & Runtime State
+logs/
+crash-logs/
+*.log
+shutdown-state.json
+
+# Voice models & Backups
+vosk-model-cn/
+backups/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

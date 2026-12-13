@@ -1,5 +1,9 @@
 # Game Server Manager（通用遊戲伺服器桌面管理中心 & 狀態機器人）
 
+![AI-Assisted](https://img.shields.io/badge/Developed%20with-AI%20Collaboration-6366f1?style=flat-square)
+![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=flat-square)
+![Stack](https://img.shields.io/badge/Electron-TypeScript-3178C6?style=flat-square)
+
 一套**不綁定特定遊戲**的通用伺服器管理平台，提供 **Electron 主控端 App、輕量接收器節點版（GSM Agent）、安全開關服/存檔/熱備份、自動排程、玩家管理、跨電腦原生遠端操控，以及通用 Discord 狀態機器人**。
 
 > **設計核心**：核心引擎與遊戲邏輯完全解耦。透過 **Profile 設定檔 + Game Adapter（遊戲適配器）**，同一套工具與機器人可以無縫管理 **Minecraft（Vanilla / Fabric / Forge / Cobblemon 等整合包）**、**Palworld**、**Terraria**、**Valheim**、**Satisfactory**、**7 Days to Die**、**Factorio**，以及任意自訂遊戲伺服器。
@@ -86,3 +90,12 @@ game-server-manager/
   - [Minecraft 範例（含 Cobblemon 整合包參數）](./profiles/minecraft-cobblemon.example.json)
   - [Palworld 範例](./profiles/palworld.example.json)
   - [通用自訂遊戲範例](./profiles/generic.example.json)
+
+---
+
+## AI 協作與開發聲明
+
+本專案於開發過程中**搭配 AI 協作生成與輔助維護**：
+
+- **分工方式**：由開發者主導需求定義、架構方向、實機測試、問題回報與最終審查；AI 協助進行程式碼撰寫、重構、安全審查、測試案例補齊與文件整理。
+- **使用提醒**：雖然核心流程與功能均已通過自動化測試與實際環境驗證，但在正式部署前仍建議自行檢視本機設定檔（`profiles/*.json`）與機密設定（`.env`），並定期備份重要存檔資料。

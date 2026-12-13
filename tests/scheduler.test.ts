@@ -103,10 +103,14 @@ describe('Scheduler', () => {
     await scheduler.tick(new Date(2026, 11, 14, 4, 15, 45));
     expect(commands).toEqual([]);
 
-    // Tick at 04:30 -> fires auto-save (15m elapsed), backup, and broadcast
+    // Tick at 04:30 -> fires auto-save (15m elapsed), backup (async), and broadcast
     await scheduler.tick(new Date(2026, 11, 14, 4, 30, 5));
     expect(commands).toContain('save');
     expect(commands).toContain('say:即將備份');
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline && manager.listBackups('sched-srv').length === 0) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
     expect(manager.listBackups('sched-srv')).toHaveLength(1);
 
     // When offline and backupOnlyWhenOnline=true, backup cron should skip

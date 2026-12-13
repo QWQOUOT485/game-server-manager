@@ -65,14 +65,17 @@ export class ConfigurableSteamAdapter implements GameAdapter {
   }
 
   async sendCommand(_profile: ServerProfile, channel: CommandChannel, command: string): Promise<void> {
-    if (!channel.writeStdin(command)) {
+    const clean = command.replace(/[\r\n]+/g, ' ').trim();
+    if (!clean) return;
+    if (!channel.writeStdin(clean)) {
       throw new Error('伺服器未由本程式託管，無法送出標準輸入指令');
     }
   }
 
   async broadcast(_profile: ServerProfile, channel: CommandChannel, message: string): Promise<void> {
     const prefix = this.spec.broadcastPrefix ?? 'say ';
-    channel.writeStdin(`${prefix}${message}`);
+    const cleanMsg = message.replace(/[\r\n]+/g, ' ').trim();
+    channel.writeStdin(`${prefix}${cleanMsg}`);
   }
 
   async saveWorld(_profile: ServerProfile, channel: CommandChannel): Promise<void> {
@@ -87,7 +90,12 @@ export class ConfigurableSteamAdapter implements GameAdapter {
     request: ShutdownRequest
   ): Promise<void> {
     if (request.countdownSec > 0) {
-      await this.broadcast(profile, channel, `${request.message} (${request.countdownSec}s)`);
+      const ok = channel.writeStdin(
+        `${this.spec.broadcastPrefix ?? 'say '}${request.message.replace(/[\r\n]+/g, ' ').trim()} (${request.countdownSec}s)`
+      );
+      if (!ok) {
+        throw new Error('無法送出關服倒數指令：伺服器未由本程式託管');
+      }
       await sleep(request.countdownSec * 1000);
     }
     channel.writeStdin(this.spec.saveCommand);
@@ -120,7 +128,7 @@ export class ValheimAdapter extends ConfigurableSteamAdapter {
       defaultProtocol: 'udp',
       readyPatterns: [/Game server connected/i, /DungeonDB Start/i],
       joinPatterns: [/Got character ZDOID from (.+?) :/i],
-      leavePatterns: [/Closing socket \d+/i],
+      leavePatterns: [/Closing socket (\d+)/i, /Disconnected (.+?) :/i],
       saveCommand: 'save',
       stopCommand: 'exit',
       broadcastPrefix: 'say ',

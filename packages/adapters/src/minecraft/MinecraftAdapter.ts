@@ -70,8 +70,12 @@ export function detectMinecraftVersionFromDisk(workingDir?: string): string | un
     try {
       const fd = fs.openSync(latestLog, 'r');
       const buf = Buffer.alloc(16 * 1024);
-      const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
-      fs.closeSync(fd);
+      let bytesRead = 0;
+      try {
+        bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
+      } finally {
+        fs.closeSync(fd);
+      }
       const head = buf.subarray(0, bytesRead).toString('utf-8');
 
       const fabricMatch = head.match(/Loading Minecraft\s+([\d.]+(?:-[\w.]+)?)\s+with Fabric Loader/i);
@@ -222,8 +226,10 @@ export class MinecraftAdapter implements GameAdapter {
     }
 
     let lastError: string | undefined;
-    for (const cand of candidates) {
-      const res = await pingMinecraftServer(cand.host, cand.port, 4500);
+    for (let i = 0; i < candidates.length; i += 1) {
+      const cand = candidates[i]!;
+      const timeoutMs = i === 0 ? 3500 : 1200;
+      const res = await pingMinecraftServer(cand.host, cand.port, timeoutMs);
       if (res.reachable) {
         return {
           ...res,
@@ -239,7 +245,7 @@ export class MinecraftAdapter implements GameAdapter {
   }
 
   async sendCommand(profile: ServerProfile, channel: CommandChannel, command: string): Promise<void> {
-    const cleanCmd = command.replace(/^\/+/, '').trim();
+    const cleanCmd = command.replace(/[\r\n]+/g, ' ').replace(/^\/+/, '').trim();
     if (!cleanCmd) return;
 
     if (channel.writeStdin(cleanCmd)) {
@@ -252,12 +258,10 @@ export class MinecraftAdapter implements GameAdapter {
       if (!password) {
         throw new Error(`已啟用 RCON 但未在 .env 找到密碼 (${opts.rcon.passwordSecretRef || '未設定'})`);
       }
-      await sendRconCommand(
-        profile.network.host || '127.0.0.1',
-        opts.rcon.port || 25575,
-        password,
-        cleanCmd
-      );
+      const rawHost = (profile.network.host || '127.0.0.1').trim();
+      const rconHost =
+        rawHost === '0.0.0.0' || rawHost === '*' || rawHost === '::' ? '127.0.0.1' : rawHost;
+      await sendRconCommand(rconHost, opts.rcon.port || 25575, password, cleanCmd);
       return;
     }
 

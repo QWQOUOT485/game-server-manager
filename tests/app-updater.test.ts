@@ -73,6 +73,14 @@ describe('AppUpdater framework', () => {
     expect(selectReleaseAsset(dualAssets, 'unpacked', 'GSM-Agent').asset?.name).toBe(
       'GSM-Agent-0.5.1-win-x64.zip'
     );
+
+    // unpacked mode must NOT fall back to a portable .exe asset
+    const exeOnlyAssets: GitHubReleaseAsset[] = [
+      { name: 'GameServerManager-0.5.3-portable.exe', size: 100, downloadUrl: 'p1', apiUrl: 'pa1' },
+    ];
+    expect(selectReleaseAsset(exeOnlyAssets, 'unpacked').asset).toBeUndefined();
+    expect(compareSemver('1.2.3+build.1', '1.2.3+build.2')).toBe(0);
+    expect(compareSemver('1.2.3-rc.1+exp', '1.2.3')).toBe(-1);
   });
 
   it('checks updates, handles skipped versions, and explains private repo 404', async () => {
@@ -248,7 +256,9 @@ describe('AppUpdater framework', () => {
     expect(unpackedScript).toContain('ZipFile]::ExtractToDirectory');
     expect(unpackedScript).toContain('Expand-Archive');
     expect(unpackedScript).toContain('robocopy');
-    expect(unpackedScript).toContain('/XD gsm-data profiles backups data logs crash-logs /XF .env');
+    expect(unpackedScript).toContain('"gsm-data", "profiles", "backups", "data", "logs", "crash-logs"');
+    expect(unpackedScript).toContain('"/XD"');
+    expect(unpackedScript).toContain('"/XF", (Join-Path $targetClean ".env")');
   });
 
   if (process.platform === 'win32') {

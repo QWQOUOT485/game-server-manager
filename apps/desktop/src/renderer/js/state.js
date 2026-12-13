@@ -44,6 +44,15 @@ window.GSM_APP = {
     return typeof id === 'string' && id.startsWith('node::');
   },
 
+  escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  },
+
   syncUpsertedProfile(saved) {
     if (!saved || !saved.id) return;
     const { state, isRemoteServerId } = window.GSM_APP;

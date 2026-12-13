@@ -29,6 +29,11 @@ function updateJsonVersion(filePath, newVersion) {
 }
 
 function generateChangelog(root) {
+  try {
+    execFileSync('git', ['fetch', '--tags'], { cwd: root, stdio: 'ignore' });
+  } catch {
+    // ignore fetch error when offline
+  }
   let prevTag = '';
   try {
     prevTag = captureCmd('git', ['describe', '--tags', '--abbrev=0'], root);
@@ -118,8 +123,8 @@ async function main() {
       '---',
       '',
       '## 下載說明（Windows x64）',
-      `- \`GameServerManager-${versionArg}-portable.exe\`：單檔免安裝可攜版`,
-      `- \`GameServerManager-${versionArg}-win-x64.zip\`：免壓縮綠色資料夾版`,
+      `- \`GameServerManager-${versionArg}-win-x64.zip\`：主控端綠色免安裝版`,
+      `- \`GSM-Agent-${versionArg}-win-x64.zip\`：接收器節點綠色免安裝版`,
       '- `SHA256SUMS.txt`：SHA-256 檔案完整性校驗碼',
       '',
     ].join('\n');
@@ -182,8 +187,9 @@ async function main() {
     const sumsPath = path.join(tmpDir, 'SHA256SUMS.txt');
 
     // Exclude any local gsm-data directory when creating release archives
+    const escPs = (s) => String(s).replace(/'/g, "''");
     const zipCmd = (srcDir, outZip) =>
-      `Add-Type -AssemblyName System.IO.Compression.FileSystem; $tmpStage = Join-Path ([System.IO.Path]::GetTempPath()) ('gsm-zip-' + [guid]::NewGuid().ToString('N')); robocopy '${srcDir}' $tmpStage /E /NP /NFL /NDL /XD gsm-data profiles backups data logs crash-logs /XF .env | Out-Null; if ($LASTEXITCODE -ge 8) { exit $LASTEXITCODE }; [System.IO.Compression.ZipFile]::CreateFromDirectory($tmpStage, '${outZip}'); Remove-Item $tmpStage -Recurse -Force`;
+      `Add-Type -AssemblyName System.IO.Compression.FileSystem; $tmpStage = Join-Path ([System.IO.Path]::GetTempPath()) ('gsm-zip-' + [guid]::NewGuid().ToString('N')); try { robocopy '${escPs(srcDir)}' $tmpStage /E /NP /NFL /NDL /XD gsm-data profiles backups data logs crash-logs /XF .env | Out-Null; if ($LASTEXITCODE -ge 8) { exit $LASTEXITCODE }; [System.IO.Compression.ZipFile]::CreateFromDirectory($tmpStage, '${escPs(outZip)}') } finally { if (Test-Path -LiteralPath $tmpStage) { Remove-Item -LiteralPath $tmpStage -Recurse -Force -ErrorAction SilentlyContinue } }`;
 
     runCmd('powershell.exe', ['-NoProfile', '-Command', zipCmd(masterDir, masterZip)]);
     runCmd('powershell.exe', ['-NoProfile', '-Command', zipCmd(agentDir, agentZip)]);

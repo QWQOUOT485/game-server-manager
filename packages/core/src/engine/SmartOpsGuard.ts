@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import type { ServerAlertEvent, ServerCrashedEvent } from '../events/EventBus.js';
 import type { ServerProfile, ServerSnapshot } from '../types/server.js';
 import type { ServerManager } from './ServerManager.js';
@@ -12,11 +13,25 @@ export interface SmartOpsGuardOptions {
 
 const DEFAULT_COOLDOWN_MS = 10 * 60 * 1000;
 const DEFAULT_RESTART_DELAYS_MS = [5_000, 15_000, 30_000];
+const DISK_CHECK_INTERVAL_MS = 60_000;
 
-function defaultDiskFreeGb(targetDir: string): number | null {
+function findNearestExistingDir(targetDir: string): string | null {
+  let curr = path.resolve(targetDir);
+  for (let i = 0; i < 8; i += 1) {
+    if (fs.existsSync(curr)) return curr;
+    const parent = path.dirname(curr);
+    if (parent === curr) break;
+    curr = parent;
+  }
+  return null;
+}
+
+async function defaultDiskFreeGbAsync(targetDir: string): Promise<number | null> {
   try {
-    if (!targetDir || !fs.existsSync(targetDir)) return null;
-    const stat = fs.statfsSync(targetDir);
+    if (!targetDir) return null;
+    const check = findNearestExistingDir(targetDir);
+    if (!check) return null;
+    const stat = await fs.promises.statfs(check);
     return (stat.bavail * stat.bsize) / (1024 * 1024 * 1024);
   } catch {
     return null;
@@ -25,7 +40,7 @@ function defaultDiskFreeGb(targetDir: string): number | null {
 
 export class SmartOpsGuard {
   private readonly nowFn: () => number;
-  private readonly diskFreeGbFn: (targetDir: string) => number | null;
+  private readonly diskFreeGbFn?: (targetDir: string) => number | null;
   private readonly alertCooldownMs: number;
   private readonly restartDelaysMs: number[];
 
@@ -33,6 +48,7 @@ export class SmartOpsGuard {
   private readonly idleSince = new Map<string, number>();
   private readonly idleTriggered = new Set<string>();
   private readonly alertCooldowns = new Map<string, number>();
+  private readonly lastDiskCheckAt = new Map<string, number>();
   private readonly pendingRestarts = new Map<string, NodeJS.Timeout>();
   private unsubscribers: Array<() => void> = [];
   private started = false;
@@ -42,7 +58,7 @@ export class SmartOpsGuard {
     options: SmartOpsGuardOptions = {}
   ) {
     this.nowFn = options.nowFn ?? (() => Date.now());
-    this.diskFreeGbFn = options.diskFreeGbFn ?? defaultDiskFreeGb;
+    this.diskFreeGbFn = options.diskFreeGbFn;
     this.alertCooldownMs = options.alertCooldownMs ?? DEFAULT_COOLDOWN_MS;
     this.restartDelaysMs = options.restartDelaysMs ?? DEFAULT_RESTART_DELAYS_MS;
   }
@@ -70,6 +86,11 @@ export class SmartOpsGuard {
       clearTimeout(timer);
     }
     this.pendingRestarts.clear();
+    this.idleSince.clear();
+    this.idleTriggered.clear();
+    this.crashTimestamps.clear();
+    this.alertCooldowns.clear();
+    this.lastDiskCheckAt.clear();
   }
 
   private emitAlert(
@@ -137,9 +158,12 @@ export class SmartOpsGuard {
     const timer = setTimeout(() => {
       this.pendingRestarts.delete(profile.id);
       if (!this.started) return;
+      const freshProfile = this.manager.getProfile(profile.id);
+      const freshSnap = this.manager.getSnapshot(profile.id);
+      if (!freshProfile || !freshProfile.enabled || freshSnap?.state !== 'offline') return;
       void this.manager.startServer(profile.id).catch((err) => {
         this.emitAlert(
-          profile,
+          freshProfile,
           'crash-limit',
           'error',
           `崩潰自動重啟失敗：${err instanceof Error ? err.message : String(err)}`,
@@ -156,10 +180,19 @@ export class SmartOpsGuard {
     const ops = profile?.smartOps;
     if (!profile || !ops) return;
 
+    // Cancel pending crash-restart if server came back online manually
+    if (snap.state !== 'offline') {
+      const pending = this.pendingRestarts.get(profile.id);
+      if (pending) {
+        clearTimeout(pending);
+        this.pendingRestarts.delete(profile.id);
+      }
+    }
+
     const now = this.nowFn();
 
-    // 1. 無人自動休眠關服
-    if (ops.idleShutdownMin > 0 && snap.state === 'online' && snap.managedByApp) {
+    // 1. 無人自動休眠關服（探測失敗時不累計閒置時間）
+    if (ops.idleShutdownMin > 0 && snap.state === 'online' && snap.managedByApp && !snap.probeError) {
       if ((snap.playerCount || 0) === 0) {
         const since = this.idleSince.get(profile.id);
         if (since === undefined) {
@@ -224,15 +257,36 @@ export class SmartOpsGuard {
     }
 
     if (ops.alertDiskMinFreeGB > 0) {
-      const checkDir = profile.backup.outputDir || profile.launch.workingDir;
-      const freeGb = this.diskFreeGbFn(checkDir);
-      if (freeGb !== null && freeGb <= ops.alertDiskMinFreeGB) {
-        this.emitAlert(
-          profile,
-          'disk',
-          'error',
-          `磁碟可用空間僅剩 ${freeGb.toFixed(1)} GB，低於警戒下限 (${ops.alertDiskMinFreeGB} GB)，請清理舊備份。`
-        );
+      const cooldownUntil = this.alertCooldowns.get(`${profile.id}:disk`) ?? 0;
+      if (now >= cooldownUntil) {
+        const checkDir = profile.backup.outputDir || profile.launch.workingDir;
+        if (this.diskFreeGbFn) {
+          const freeGb = this.diskFreeGbFn(checkDir);
+          if (freeGb !== null && freeGb <= ops.alertDiskMinFreeGB) {
+            this.emitAlert(
+              profile,
+              'disk',
+              'error',
+              `磁碟可用空間僅剩 ${freeGb.toFixed(1)} GB，低於警戒下限 (${ops.alertDiskMinFreeGB} GB)，請清理舊備份。`
+            );
+          }
+        } else {
+          const prevCheck = this.lastDiskCheckAt.get(profile.id) ?? 0;
+          if (now - prevCheck >= DISK_CHECK_INTERVAL_MS) {
+            this.lastDiskCheckAt.set(profile.id, now);
+            void defaultDiskFreeGbAsync(checkDir).then((freeGb) => {
+              if (!this.started) return;
+              if (freeGb !== null && freeGb <= ops.alertDiskMinFreeGB) {
+                this.emitAlert(
+                  profile,
+                  'disk',
+                  'error',
+                  `磁碟可用空間僅剩 ${freeGb.toFixed(1)} GB，低於警戒下限 (${ops.alertDiskMinFreeGB} GB)，請清理舊備份。`
+                );
+              }
+            });
+          }
+        }
       }
     }
   }

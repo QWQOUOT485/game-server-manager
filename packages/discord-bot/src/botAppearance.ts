@@ -94,8 +94,8 @@ export async function fetchDiscordBotProfile(
   const headers = { Authorization: `Bot ${cleanToken}` };
 
   const [userRes, appRes] = await Promise.all([
-    fetchImpl(`${DISCORD_API_BASE}/users/@me`, { headers }),
-    fetchImpl(`${DISCORD_API_BASE}/applications/@me`, { headers }),
+    fetchImpl(`${DISCORD_API_BASE}/users/@me`, { headers, signal: AbortSignal.timeout(10_000) }),
+    fetchImpl(`${DISCORD_API_BASE}/applications/@me`, { headers, signal: AbortSignal.timeout(10_000) }),
   ]);
 
   const user = await parseDiscordJson<DiscordUserResponse>(userRes);
@@ -150,13 +150,15 @@ export async function updateDiscordBotProfile(
     userBody.banner = update.bannerDataUri;
   }
 
+  let user: DiscordUserResponse | null = null;
   if (Object.keys(userBody).length > 0) {
     const uRes = await fetchImpl(`${DISCORD_API_BASE}/users/@me`, {
       method: 'PATCH',
       headers,
       body: JSON.stringify(userBody),
+      signal: AbortSignal.timeout(15_000),
     });
-    await parseDiscordJson<DiscordUserResponse>(uRes);
+    user = await parseDiscordJson<DiscordUserResponse>(uRes);
   }
 
   const appBody: Record<string, unknown> = {};
@@ -167,14 +169,48 @@ export async function updateDiscordBotProfile(
     appBody.icon = update.avatarDataUri;
   }
 
+  let app: DiscordAppResponse | null = null;
   if (Object.keys(appBody).length > 0) {
     const aRes = await fetchImpl(`${DISCORD_API_BASE}/applications/@me`, {
       method: 'PATCH',
       headers,
       body: JSON.stringify(appBody),
+      signal: AbortSignal.timeout(15_000),
     });
-    await parseDiscordJson<DiscordAppResponse>(aRes);
+    app = await parseDiscordJson<DiscordAppResponse>(aRes);
   }
 
-  return fetchDiscordBotProfile(cleanToken, fetchImpl);
+  // Only GET resources that were not just returned by PATCH
+  if (!user || !app) {
+    const authOnly = { Authorization: `Bot ${cleanToken}` };
+    if (!user) {
+      user = await parseDiscordJson<DiscordUserResponse>(
+        await fetchImpl(`${DISCORD_API_BASE}/users/@me`, {
+          headers: authOnly,
+          signal: AbortSignal.timeout(10_000),
+        })
+      );
+    }
+    if (!app) {
+      app = await parseDiscordJson<DiscordAppResponse>(
+        await fetchImpl(`${DISCORD_API_BASE}/applications/@me`, {
+          headers: authOnly,
+          signal: AbortSignal.timeout(10_000),
+        })
+      );
+    }
+  }
+
+  const id = String(user.id || app.id || '');
+  return {
+    id,
+    username: String(user.username || app.name || 'Bot'),
+    avatarHash: user.avatar ?? null,
+    avatarUrl: buildAvatarUrl(id, user.avatar),
+    bannerHash: user.banner ?? null,
+    bannerUrl: buildBannerUrl(id, user.banner),
+    description: String(app.description ?? ''),
+    appName: String(app.name || user.username || 'Bot'),
+    iconHash: app.icon ?? null,
+  };
 }

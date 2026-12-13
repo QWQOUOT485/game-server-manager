@@ -84,9 +84,15 @@ function normalizeProbeHost(host: string): string {
 export function pingMinecraftServer(
   host: string,
   port: number,
-  timeoutMs = 4500
+  timeoutMs = 4500,
+  opts: { allowTcpFallback?: boolean } = {}
 ): Promise<ProbeResult> {
+  const allowTcpFallback = opts.allowTcpFallback !== false;
   return new Promise((resolve) => {
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      resolve({ reachable: false, error: 'invalid_port' });
+      return;
+    }
     const targetHost = normalizeProbeHost(host);
     const startTime = Date.now();
     const socket = net.createConnection({ host: targetHost, port });
@@ -102,7 +108,7 @@ export function pingMinecraftServer(
     };
 
     const finishFallbackOrUnreachable = (reason?: string) => {
-      if (tcpConnectedAt !== null) {
+      if (allowTcpFallback && tcpConnectedAt !== null) {
         finish({
           reachable: true,
           latencyMs: Math.max(1, tcpConnectedAt - startTime),
@@ -141,11 +147,20 @@ export function pingMinecraftServer(
       socket.write(Buffer.concat([handshakePacket, statusRequestPacket]));
     });
 
+    const MAX_SLP_BUFFER = 2 * 1024 * 1024;
     socket.on('data', (chunk: Buffer) => {
       recvBuffer = Buffer.concat([recvBuffer, chunk]);
+      if (recvBuffer.length > MAX_SLP_BUFFER) {
+        finishFallbackOrUnreachable('packet_too_large');
+        return;
+      }
       try {
         const packetLen = decodeVarInt(recvBuffer, 0);
         if (!packetLen) return;
+        if (packetLen.value <= 0 || packetLen.value > MAX_SLP_BUFFER) {
+          finishFallbackOrUnreachable('invalid_packet_len');
+          return;
+        }
         const totalNeeded = packetLen.bytesRead + packetLen.value;
         if (recvBuffer.length < totalNeeded) return;
 
@@ -159,6 +174,10 @@ export function pingMinecraftServer(
 
         const jsonLen = decodeVarInt(recvBuffer, cursor);
         if (!jsonLen) return;
+        if (jsonLen.value < 0 || jsonLen.value > MAX_SLP_BUFFER) {
+          finishFallbackOrUnreachable('invalid_json_len');
+          return;
+        }
         cursor += jsonLen.bytesRead;
         if (recvBuffer.length < cursor + jsonLen.value) return;
 

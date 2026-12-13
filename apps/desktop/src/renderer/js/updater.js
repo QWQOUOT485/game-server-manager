@@ -5,8 +5,7 @@
   let isDownloading = false;
 
   const MODE_LABEL = {
-    portable: '可攜版 (.exe)',
-    unpacked: '綠色資料夾版',
+    unpacked: '綠色免安裝版',
     dev: '開發模式 (Dev)',
   };
 
@@ -119,6 +118,19 @@
       const pct = Math.max(0, Math.min(100, Number(evt.percent || 0)));
       if (pctEl) pctEl.textContent = `${pct}%`;
       if (fillEl) fillEl.style.width = `${pct}%`;
+
+      if (evt.stage === 'error') {
+        isDownloading = false;
+        const btn = document.getElementById('btn-upd-install');
+        const skipBtn = document.getElementById('btn-upd-skip');
+        const laterBtn = document.getElementById('btn-upd-later');
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '重試更新';
+        }
+        if (skipBtn) skipBtn.disabled = false;
+        if (laterBtn) laterBtn.disabled = false;
+      }
     });
 
     document.getElementById('btn-check-update')?.addEventListener('click', () => {
@@ -149,10 +161,14 @@
 
     document.getElementById('btn-upd-skip')?.addEventListener('click', async () => {
       if (!currentCheck?.latestVersion || isDownloading) return;
-      await window.gsm.skipUpdateVersion(currentCheck.latestVersion);
-      updateSidebarBadge(null);
-      hideUpdateModal();
-      G.showToast(`已跳過 v${currentCheck.latestVersion} 提醒`, 'info');
+      try {
+        await window.gsm.skipUpdateVersion(currentCheck.latestVersion);
+        updateSidebarBadge(null);
+        hideUpdateModal();
+        G.showToast(`已跳過 v${currentCheck.latestVersion} 提醒`, 'info');
+      } catch (err) {
+        G.showToast(`跳過失敗：${err.message}`, 'error');
+      }
     });
 
     document.getElementById('btn-upd-install')?.addEventListener('click', async () => {

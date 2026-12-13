@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { isPathInside } from '../utils/path.js';
 
 export interface ServerPropertySchema {
   key: string;
@@ -95,14 +96,8 @@ const SCHEMA_MAP = new Map<string, ServerPropertySchema>(
 );
 
 const ERROR_LINE_PATTERN = /(ERROR|FATAL|Exception|Caused by:|Traceback|Crash)/i;
-
-function isPathInside(targetPath: string, parentDir: string): boolean {
-  if (!parentDir) return false;
-  const resolvedParent = path.resolve(parentDir);
-  const resolvedTarget = path.resolve(targetPath);
-  const rel = path.relative(resolvedParent, resolvedTarget);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
-}
+const MAX_LOG_READ_BYTES = 16 * 1024 * 1024;
+const VALID_PROP_KEY = /^[a-zA-Z0-9._-]+$/;
 
 function unescapePropValue(raw: string): string {
   return raw.replace(/\\:/g, ':').replace(/\\=/g, '=');
@@ -188,7 +183,7 @@ export function writeServerProperties(
 
   for (const [rawKey, rawVal] of Object.entries(updates)) {
     const key = rawKey.trim();
-    if (!key) continue;
+    if (!key || !VALID_PROP_KEY.test(key)) continue;
     const nextVal = escapePropValue(String(rawVal ?? ''));
     cleanUpdates.set(key, nextVal);
     if ((prevMap[key] ?? '') !== nextVal) {
@@ -201,17 +196,31 @@ export function writeServerProperties(
   }
 
   const remaining = new Map(cleanUpdates);
-  const nextLines = lines.map((line) => {
+  const seenUpdated = new Set<string>();
+  const nextLines: string[] = [];
+  for (const line of lines) {
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('!')) return line;
+    if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('!')) {
+      nextLines.push(line);
+      continue;
+    }
     const eqIdx = line.indexOf('=');
-    if (eqIdx <= 0) return line;
+    if (eqIdx <= 0) {
+      nextLines.push(line);
+      continue;
+    }
     const key = line.slice(0, eqIdx).trim();
-    if (!remaining.has(key)) return line;
-    const val = remaining.get(key) ?? '';
-    remaining.delete(key);
-    return `${key}=${val}`;
-  });
+    if (remaining.has(key)) {
+      const val = remaining.get(key) ?? '';
+      remaining.delete(key);
+      seenUpdated.add(key);
+      nextLines.push(`${key}=${val}`);
+    } else if (seenUpdated.has(key)) {
+      continue;
+    } else {
+      nextLines.push(line);
+    }
+  }
 
   for (const [key, val] of remaining.entries()) {
     nextLines.push(`${key}=${val}`);
@@ -240,11 +249,12 @@ function assertSafeModFileName(modsDir: string, fileName: string): string {
   if (!clean || path.basename(clean) !== clean) {
     throw new Error('非法的模組檔名');
   }
-  if (!clean.endsWith('.jar') && !clean.endsWith('.jar.disabled')) {
+  const lower = clean.toLowerCase();
+  if (!lower.endsWith('.jar') && !lower.endsWith('.jar.disabled')) {
     throw new Error('只支援 .jar 或 .jar.disabled 模組檔案');
   }
   const fullPath = path.join(modsDir, clean);
-  if (!isPathInside(fullPath, modsDir)) {
+  if (!isPathInside(fullPath, modsDir, true)) {
     throw new Error('檔案路徑超出 mods 目錄範圍');
   }
   return fullPath;
@@ -265,7 +275,12 @@ export function listMods(workingDir: string): { modsDir: string; exists: boolean
     const lower = entry.name.toLowerCase();
     if (!lower.endsWith('.jar') && !lower.endsWith('.jar.disabled')) continue;
     const fullPath = path.join(modsDir, entry.name);
-    const stat = fs.statSync(fullPath);
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(fullPath);
+    } catch {
+      continue;
+    }
     const enabled = lower.endsWith('.jar');
     const displayName = enabled
       ? entry.name
@@ -339,7 +354,20 @@ export function importMods(
       skipped.push(baseName);
       continue;
     }
+    try {
+      if (!fs.statSync(cleanSrc).isFile()) {
+        skipped.push(baseName);
+        continue;
+      }
+    } catch {
+      skipped.push(baseName);
+      continue;
+    }
     const dstPath = assertSafeModFileName(modsDir, baseName);
+    if (path.resolve(cleanSrc) === path.resolve(dstPath)) {
+      skipped.push(baseName);
+      continue;
+    }
     fs.copyFileSync(cleanSrc, dstPath);
     imported.push(baseName);
   }
@@ -374,7 +402,12 @@ export function listLogFiles(workingDir: string, crashLogsDir?: string): LogFile
       const compressed = lower.endsWith('.log.gz') || lower.endsWith('.gz');
       if (!lower.endsWith('.log') && !lower.endsWith('.txt') && !compressed) continue;
       const fullPath = path.join(dir, entry.name);
-      const stat = fs.statSync(fullPath);
+      let stat: fs.Stats;
+      try {
+        stat = fs.statSync(fullPath);
+      } catch {
+        continue;
+      }
       files.push({
         id: `${source}:${entry.name}`,
         name: entry.name,
@@ -417,10 +450,29 @@ export function readLogFile(
     throw new Error(`找不到日誌檔案：${path.basename(resolved)}`);
   }
 
-  const rawBuf = fs.readFileSync(resolved);
-  const text = resolved.toLowerCase().endsWith('.gz')
-    ? zlib.gunzipSync(rawBuf).toString('utf-8')
-    : rawBuf.toString('utf-8');
+  let text: string;
+  if (resolved.toLowerCase().endsWith('.gz')) {
+    const rawBuf = fs.readFileSync(resolved);
+    if (rawBuf.byteLength > MAX_LOG_READ_BYTES) {
+      throw new Error('壓縮日誌檔案過大（超過 16 MB 上限），請直接開啟檔案檢視');
+    }
+    text = zlib.gunzipSync(rawBuf, { maxOutputLength: MAX_LOG_READ_BYTES }).toString('utf-8');
+  } else {
+    const stat = fs.statSync(resolved);
+    if (stat.size > MAX_LOG_READ_BYTES) {
+      const fd = fs.openSync(resolved, 'r');
+      try {
+        const buf = Buffer.alloc(MAX_LOG_READ_BYTES);
+        const startPos = Math.max(0, stat.size - MAX_LOG_READ_BYTES);
+        const bytesRead = fs.readSync(fd, buf, 0, MAX_LOG_READ_BYTES, startPos);
+        text = buf.subarray(0, bytesRead).toString('utf-8');
+      } finally {
+        fs.closeSync(fd);
+      }
+    } else {
+      text = fs.readFileSync(resolved, 'utf-8');
+    }
+  }
 
   const allLines = text.split(/\r?\n/);
   const searchLower = opts.search?.trim().toLowerCase() || '';
@@ -431,7 +483,8 @@ export function readLogFile(
     return true;
   });
 
-  const maxLines = Math.max(50, Math.min(5000, opts.maxLines ?? 800));
+  const rawMax = Number(opts.maxLines);
+  const maxLines = Number.isFinite(rawMax) ? Math.max(50, Math.min(5000, Math.floor(rawMax))) : 800;
   const tail = filtered.length > maxLines ? filtered.slice(-maxLines) : filtered;
 
   return {

@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import type { SteamUpdateConfig } from '../types/server.js';
 
 export interface SteamCmdDetectResult {
@@ -23,7 +24,9 @@ export const STEAMCMD_DOWNLOAD_URL = 'https://developer.valvesoftware.com/wiki/S
 
 function findInPath(binaryNames: string[]): string | null {
   const rawPath = process.env.PATH || '';
-  for (const dir of rawPath.split(path.delimiter).filter(Boolean)) {
+  for (const rawDir of rawPath.split(path.delimiter).filter(Boolean)) {
+    const dir = rawDir.trim().replace(/^"+|"+$/g, '');
+    if (!dir) continue;
     for (const name of binaryNames) {
       const candidate = path.join(dir, name);
       try {
@@ -96,7 +99,11 @@ export function buildSteamCmdArgs(cfg: SteamUpdateConfig, targetDir: string): st
     throw new Error('Steam AppID 必須為純數字（例如 Palworld 為 2394010、Valheim 為 896660）');
   }
 
-  const args = ['+force_install_dir', targetDir, '+login', 'anonymous', '+app_update', appId];
+  const cleanTarget = path.resolve(targetDir).replace(/([\\/])+$/, (m, _c, offset, str) => {
+    // Keep drive root backslash like "C:\"
+    return offset <= 2 && /^[a-zA-Z]:[\\/]$/.test(str) ? m : '';
+  });
+  const args = ['+force_install_dir', cleanTarget, '+login', 'anonymous', '+app_update', appId];
   if (cfg.branch?.trim()) {
     args.push('-beta', cfg.branch.trim());
   }
@@ -113,27 +120,53 @@ export async function runSteamCmdProcess(
   onLine?: (line: string) => void
 ): Promise<{ ok: boolean; exitCode: number | null; output: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(executablePath, args, {
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const isWinBatch = process.platform === 'win32' && /\.(bat|cmd)$/i.test(executablePath);
+    const child = isWinBatch
+      ? spawn('cmd.exe', ['/d', '/s', '/c', `"${executablePath}"`, ...args], {
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+      : spawn(executablePath, args, {
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
 
     const lines: string[] = [];
-    const collect = (chunk: Buffer) => {
-      const text = chunk.toString('utf-8');
-      for (const raw of text.split(/\r?\n/)) {
-        const line = raw.trimEnd();
-        if (!line) continue;
-        lines.push(line);
-        if (lines.length > 500) lines.shift();
-        onLine?.(line);
-      }
+    const pushLine = (raw: string) => {
+      const line = raw.trimEnd();
+      if (!line) return;
+      lines.push(line);
+      if (lines.length > 500) lines.shift();
+      onLine?.(line);
     };
 
-    child.stdout?.on('data', collect);
-    child.stderr?.on('data', collect);
+    const makeCollector = () => {
+      const decoder = new StringDecoder('utf8');
+      let rem = '';
+      return {
+        push(chunk: Buffer) {
+          rem += decoder.write(chunk);
+          const parts = rem.split(/\r?\n/);
+          rem = parts.pop() ?? '';
+          for (const part of parts) pushLine(part);
+        },
+        flush() {
+          rem += decoder.end();
+          if (rem.trim()) pushLine(rem);
+          rem = '';
+        },
+      };
+    };
+
+    const outCol = makeCollector();
+    const errCol = makeCollector();
+    child.stdout?.on('data', (c: Buffer) => outCol.push(c));
+    child.stderr?.on('data', (c: Buffer) => errCol.push(c));
     child.on('error', (err) => reject(err));
     child.on('close', (code) => {
+      outCol.flush();
+      errCol.flush();
       resolve({
         ok: code === 0,
         exitCode: code,

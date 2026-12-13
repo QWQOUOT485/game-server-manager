@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import archiver from 'archiver';
 import type { BackupRecord, ServerProfile } from '../types/server.js';
+import { isSameOrParent } from '../utils/path.js';
 
 export interface BackupRunOptions {
   trigger: BackupRecord['trigger'];
@@ -9,28 +10,48 @@ export interface BackupRunOptions {
   afterArchive?: () => Promise<void>;
 }
 
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function makeBackupFileRegex(profileId: string): RegExp {
+  return new RegExp(
+    `^${escapeRegExp(profileId)}_\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}(?:-\\d{3})?_(manual|scheduled|pre-shutdown)\\.zip$`
+  );
+}
+
 export class BackupManager {
   private readonly activeBackups = new Set<string>();
+
+  constructor(private readonly defaultBackupRoot?: string) {}
+
+  resolveOutputDir(profile: ServerProfile): string {
+    const configured = profile.backup.outputDir?.trim();
+    if (configured) return configured;
+    if (this.defaultBackupRoot) {
+      return path.join(this.defaultBackupRoot, profile.id);
+    }
+    return '';
+  }
 
   isBackingUp(profileId: string): boolean {
     return this.activeBackups.has(profileId);
   }
 
   listBackups(profile: ServerProfile): BackupRecord[] {
-    const outDir = profile.backup.outputDir;
+    const outDir = this.resolveOutputDir(profile);
     if (!outDir || !fs.existsSync(outDir)) return [];
 
-    const files = fs
-      .readdirSync(outDir)
-      .filter((f) => f.endsWith('.zip') && f.startsWith(`${profile.id}_`));
+    const nameRe = makeBackupFileRegex(profile.id);
+    const files = fs.readdirSync(outDir).filter((f) => nameRe.test(f));
 
     const records: BackupRecord[] = [];
     for (const fileName of files) {
       const filePath = path.join(outDir, fileName);
       try {
         const stat = fs.statSync(filePath);
-        const triggerMatch = fileName.match(/_(manual|scheduled|pre-shutdown)\.zip$/);
-        const trigger = (triggerMatch?.[1] as BackupRecord['trigger'] | undefined) ?? 'manual';
+        const match = nameRe.exec(fileName);
+        const trigger = (match?.[1] as BackupRecord['trigger'] | undefined) ?? 'manual';
         records.push({
           id: fileName.replace(/\.zip$/, ''),
           profileId: profile.id,
@@ -49,10 +70,10 @@ export class BackupManager {
   }
 
   deleteBackup(profile: ServerProfile, fileName: string): boolean {
-    const outDir = profile.backup.outputDir;
+    const outDir = this.resolveOutputDir(profile);
     if (!outDir) return false;
     const safeName = path.basename(fileName);
-    if (!safeName.startsWith(`${profile.id}_`) || !safeName.endsWith('.zip')) {
+    if (!makeBackupFileRegex(profile.id).test(safeName)) {
       throw new Error('無效的備份檔名');
     }
     const target = path.join(outDir, safeName);
@@ -67,34 +88,48 @@ export class BackupManager {
     if (this.activeBackups.has(profile.id)) {
       throw new Error(`伺服器 ${profile.name} 目前正在執行備份中`);
     }
-    if (!profile.backup.outputDir) {
+    const resolvedOutputDir = this.resolveOutputDir(profile);
+    if (!resolvedOutputDir) {
       throw new Error('尚未設定備份輸出資料夾 (backup.outputDir)');
     }
     if (!profile.backup.sourceDirs || profile.backup.sourceDirs.length === 0) {
       throw new Error('尚未設定要備份的來源目錄 (backup.sourceDirs)');
     }
 
-    const resolvedSources: Array<{ absPath: string; archiveName: string }> = [];
+    const absOutputDir = path.resolve(resolvedOutputDir);
+    const seenArchiveNames = new Set<string>();
+    const resolvedSources: Array<{ absPath: string; archiveName: string; isDir: boolean }> = [];
     for (const relOrAbs of profile.backup.sourceDirs) {
-      const absPath = path.isAbsolute(relOrAbs)
-        ? relOrAbs
-        : path.join(profile.launch.workingDir, relOrAbs);
+      const absPath = path.resolve(
+        path.isAbsolute(relOrAbs) ? relOrAbs : path.join(profile.launch.workingDir, relOrAbs)
+      );
       if (!fs.existsSync(absPath)) {
         throw new Error(`找不到要備份的目錄或檔案: ${absPath}`);
       }
-      resolvedSources.push({ absPath, archiveName: path.basename(absPath) });
+      const stat = fs.statSync(absPath);
+      if (stat.isDirectory() && isSameOrParent(absPath, absOutputDir)) {
+        throw new Error(`備份輸出資料夾不可位於來源目錄內，避免遞迴備份：${absOutputDir}`);
+      }
+      const base = path.basename(absPath) || 'item';
+      let archiveName = base;
+      let counter = 2;
+      while (seenArchiveNames.has(archiveName.toLowerCase())) {
+        archiveName = `${base}_${counter}`;
+        counter += 1;
+      }
+      seenArchiveNames.add(archiveName.toLowerCase());
+      resolvedSources.push({ absPath, archiveName, isDir: stat.isDirectory() });
     }
 
     this.activeBackups.add(profile.id);
-    fs.mkdirSync(profile.backup.outputDir, { recursive: true });
-
     const now = new Date();
-    const stamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const stamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 23);
     const fileName = `${profile.id}_${stamp}_${options.trigger}.zip`;
-    const filePath = path.join(profile.backup.outputDir, fileName);
+    const filePath = path.join(absOutputDir, fileName);
 
     let hookedBefore = false;
     try {
+      fs.mkdirSync(absOutputDir, { recursive: true });
       if (options.beforeArchive) {
         await options.beforeArchive();
         hookedBefore = true;
@@ -150,33 +185,66 @@ export class BackupManager {
 }
 
 function zipSources(
-  sources: Array<{ absPath: string; archiveName: string }>,
+  sources: Array<{ absPath: string; archiveName: string; isDir: boolean }>,
   outputZipPath: string
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const output = fs.createWriteStream(outputZipPath);
     const archive = archiver('zip', { zlib: { level: 5 } });
+    let failed = false;
 
-    output.on('close', () => resolve());
-    output.on('error', (err) => reject(err));
-    archive.on('error', (err) => reject(err));
+    const fail = (err: unknown) => {
+      if (failed) return;
+      failed = true;
+      try {
+        archive.abort();
+      } catch {
+        // ignore
+      }
+      const finishReject = () => reject(err instanceof Error ? err : new Error(String(err)));
+      if (!output.destroyed && !output.closed) {
+        output.once('close', finishReject);
+        output.destroy();
+      } else {
+        finishReject();
+      }
+    };
+
+    output.on('close', () => {
+      if (!failed) resolve();
+    });
+    output.on('error', fail);
+    archive.on('error', fail);
+    archive.on('warning', (warn) => {
+      if (warn.code !== 'ENOENT') {
+        console.warn('[BackupManager] archive warning:', warn.message);
+      }
+    });
 
     archive.pipe(output);
 
-    for (const src of sources) {
-      const stat = fs.statSync(src.absPath);
-      if (stat.isDirectory()) {
-        // 忽略 session.lock 避免 Windows 鎖檔造成備份中斷
-        archive.glob('**/*', {
-          cwd: src.absPath,
-          dot: true,
-          ignore: ['**/session.lock', 'session.lock'],
-        }, { prefix: src.archiveName });
-      } else {
-        archive.file(src.absPath, { name: src.archiveName });
+    try {
+      for (const src of sources) {
+        if (src.isDir) {
+          // 忽略 session.lock 避免 Windows 鎖檔造成備份中斷
+          archive.glob(
+            '**/*',
+            {
+              cwd: src.absPath,
+              dot: true,
+              ignore: ['**/session.lock', 'session.lock'],
+            },
+            { prefix: src.archiveName }
+          );
+        } else {
+          archive.file(src.absPath, { name: src.archiveName });
+        }
       }
+    } catch (err) {
+      fail(err);
+      return;
     }
 
-    void archive.finalize();
+    archive.finalize().catch(fail);
   });
 }

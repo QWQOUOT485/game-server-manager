@@ -115,6 +115,47 @@ describe('BackupManager', () => {
     expect(list.every((b) => b.sizeBytes > 0)).toBe(true);
     expect(hooks).toEqual(['before', 'after', 'before', 'after', 'before', 'after']);
   });
+
+  it('auto-creates default backup outputDir when empty and rejects outputDir inside sourceDir', async () => {
+    const rootDir = makeTempDir('gsm-bak-default-');
+    const worldDir = path.join(rootDir, 'world');
+    const defaultRoot = path.join(rootDir, 'default-backups');
+    fs.mkdirSync(worldDir, { recursive: true });
+    fs.writeFileSync(path.join(worldDir, 'level.dat'), 'data');
+
+    const profile = validateProfile({
+      id: 'auto-bak',
+      name: 'Auto Backup',
+      adapter: 'minecraft',
+      launch: { workingDir: rootDir, executable: process.execPath, args: [] },
+      backup: {
+        enabled: true,
+        sourceDirs: ['world'],
+        outputDir: '',
+        maxKeep: 3,
+      },
+    });
+
+    const bm = new BackupManager(defaultRoot);
+    const rec = await bm.createBackup(profile, { trigger: 'manual' });
+    expect(rec.sizeBytes).toBeGreaterThan(0);
+    expect(fs.existsSync(path.join(defaultRoot, 'auto-bak', rec.fileName))).toBe(true);
+    expect(bm.listBackups(profile)).toHaveLength(1);
+
+    const badProfile = validateProfile({
+      id: 'bad-bak',
+      name: 'Bad Backup',
+      adapter: 'minecraft',
+      launch: { workingDir: rootDir, executable: process.execPath, args: [] },
+      backup: {
+        enabled: true,
+        sourceDirs: ['world'],
+        outputDir: path.join(worldDir, 'nested-out'),
+        maxKeep: 3,
+      },
+    });
+    await expect(bm.createBackup(badProfile, { trigger: 'manual' })).rejects.toThrow();
+  });
 });
 
 describe('ServerManager 4-state lifecycle', () => {

@@ -81,12 +81,31 @@
 
   async function refreshTelemetryTab() {
     const id = G.state.activeProfileId;
-    if (!id) return;
+    if (!id) {
+      ['chart-cpu', 'chart-ram', 'chart-latency', 'chart-players'].forEach((cid) => {
+        const el = document.getElementById(cid);
+        if (el) el.innerHTML = '<div class="chart-empty">請先選擇伺服器</div>';
+      });
+      ['chart-val-cpu', 'chart-val-ram', 'chart-val-latency', 'chart-val-players'].forEach((lid) => {
+        const el = document.getElementById(lid);
+        if (el) el.textContent = '—';
+      });
+      const tbody = document.getElementById('stats-table-body');
+      if (tbody) tbody.innerHTML = '<tr><td colspan="6" class="muted" style="text-align:center;">請先選擇伺服器</td></tr>';
+      return;
+    }
 
-    const [points, stats] = await Promise.all([
-      window.gsm.getMetricsHistory(id, currentRangeHours),
-      window.gsm.getPlayerStats(id),
-    ]);
+    let points = [];
+    let stats = [];
+    try {
+      [points, stats] = await Promise.all([
+        window.gsm.getMetricsHistory(id, currentRangeHours),
+        window.gsm.getPlayerStats(id),
+      ]);
+    } catch (err) {
+      G.showToast(`讀取監控統計失敗：${err.message}`, 'error');
+      return;
+    }
 
     renderSvgLineChart('chart-cpu', 'chart-val-cpu', points || [], (p) => p.cpuPercent, '#60a5fa', '%');
     renderSvgLineChart('chart-ram', 'chart-val-ram', points || [], (p) => p.memoryMB, '#34d399', 'MB');
@@ -109,20 +128,21 @@
         <td><strong>${escapeHtml(rowData.name)}</strong></td>
         <td>${rowData.isOnline ? '<span class="prop-restart-badge" style="color:#34d399;border-color:rgba(52,211,153,0.4);background:rgba(52,211,153,0.12);">🟢 在線</span>' : '<span class="muted">離線</span>'}</td>
         <td>${formatPlaytimeLocal(rowData.totalPlaySeconds)}</td>
-        <td>${rowData.sessions} 次</td>
-        <td>${String(rowData.peakHour ?? 0).padStart(2, '0')}:00</td>
+        <td>${Number(rowData.sessions) || 0} 次</td>
+        <td>${String(Math.max(0, Math.min(23, Number(rowData.peakHour) || 0))).padStart(2, '0')}:00</td>
         <td class="muted">${escapeHtml(lastDate)}</td>
       `;
       tbody.appendChild(tr);
     }
   }
 
-  function escapeHtml(str) {
-    return String(str ?? '')
+  const escapeHtml = G.escapeHtml || ((str) =>
+    String(str ?? '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
-  }
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;'));
 
   function wireTelemetryEvents() {
     document.querySelectorAll('#telemetry-range-tabs .subtab').forEach((btn) => {

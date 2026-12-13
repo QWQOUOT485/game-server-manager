@@ -1,15 +1,18 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type {
-  BackupRecord,
-  ConsoleLogEvent,
-  MetricsPoint,
-  PlayerPlaytimeStats,
-  ServerAlertEvent,
-  ServerProfile,
-  ServerSnapshot,
-  StopOptions,
+import {
+  formatHostForUrl,
+  normalizeHostInput,
+  parseValidPort,
+  type BackupRecord,
+  type ConsoleLogEvent,
+  type MetricsPoint,
+  type PlayerPlaytimeStats,
+  type ServerAlertEvent,
+  type ServerProfile,
+  type ServerSnapshot,
+  type StopOptions,
 } from '@gsm/core';
 import {
   buildRemoteServerId,
@@ -128,15 +131,25 @@ export class RemoteNodeManager {
     port?: number;
     pairingKey: string;
   }): Promise<RemoteNodeStatus> {
-    const host = String(input.host || '').trim().replace(/^https?:\/\//i, '').split('/')[0] ?? '';
-    const port = Number.parseInt(String(input.port || 3456), 10) || 3456;
+    const rawHost = normalizeHostInput(input.host, false);
+    let host = rawHost;
+    let port = parseValidPort(input.port, 3456) ?? 3456;
+    // Allow accidental "host:port" input for IPv4/hostnames
+    if (rawHost.includes(':') && rawHost.indexOf(':') === rawHost.lastIndexOf(':')) {
+      const colonIdx = rawHost.indexOf(':');
+      const maybePort = parseValidPort(rawHost.slice(colonIdx + 1));
+      if (maybePort) {
+        host = rawHost.slice(0, colonIdx).trim();
+        port = maybePort;
+      }
+    }
     const pairingKey = String(input.pairingKey || '').trim();
     if (!host) throw new Error('請輸入機台 IP 或主機名稱');
     if (!pairingKey) throw new Error('請輸入配對金鑰');
 
     // Verify connectivity and pairing key immediately before persisting
     const start = Date.now();
-    const res = await fetch(`http://${host}:${port}/api/v1/agent/info`, {
+    const res = await fetch(`http://${formatHostForUrl(host)}:${port}/api/v1/agent/info`, {
       headers: { Authorization: `Bearer ${pairingKey}` },
       signal: AbortSignal.timeout(4000),
     });
@@ -224,7 +237,13 @@ export class RemoteNodeManager {
   }
 
   async shutdownAllOnNode(nodeId: string, countdownSec = 10): Promise<void> {
-    await this.request(nodeId, 'POST', '/api/v1/agent/shutdown-all', { countdownSec });
+    const waitMs = (Math.max(0, countdownSec) + 180) * 1000;
+    await this.request(nodeId, 'POST', '/api/v1/agent/shutdown-all', { countdownSec }, waitMs);
+  }
+
+  async detectSteamCmd(nodeId: string, customPath?: string) {
+    const qs = customPath ? `?customPath=${encodeURIComponent(customPath)}` : '';
+    return this.request(nodeId, 'GET', `/api/v1/agent/steamcmd${qs}`);
   }
 
   async shutdownAllNodes(countdownSec = 10): Promise<void> {
@@ -245,11 +264,13 @@ export class RemoteNodeManager {
   }
 
   async stopServer(nodeId: string, profileId: string, options?: StopOptions): Promise<ServerSnapshot> {
+    const waitMs = (Math.max(0, Number(options?.countdownSec ?? 30)) + 180) * 1000;
     const res = await this.request<{ snapshot: ServerSnapshot }>(
       nodeId,
       'POST',
       `/api/v1/servers/${encodeURIComponent(profileId)}/stop`,
-      options ?? {}
+      options ?? {},
+      waitMs
     );
     return { ...res.snapshot, profileId: buildRemoteServerId(nodeId, profileId) };
   }
@@ -259,11 +280,13 @@ export class RemoteNodeManager {
     profileId: string,
     options?: Omit<StopOptions, 'isRestart'>
   ): Promise<ServerSnapshot> {
+    const waitMs = (Math.max(0, Number(options?.countdownSec ?? 30)) + 240) * 1000;
     const res = await this.request<{ snapshot: ServerSnapshot }>(
       nodeId,
       'POST',
       `/api/v1/servers/${encodeURIComponent(profileId)}/restart`,
-      options ?? {}
+      options ?? {},
+      waitMs
     );
     return { ...res.snapshot, profileId: buildRemoteServerId(nodeId, profileId) };
   }
@@ -313,16 +336,19 @@ export class RemoteNodeManager {
       'GET',
       `/api/v1/servers/${encodeURIComponent(profileId)}/backups`
     );
-    return res.backups || [];
+    const remoteId = buildRemoteServerId(nodeId, profileId);
+    return (res.backups || []).map((b) => ({ ...b, profileId: remoteId }));
   }
 
   async createBackup(nodeId: string, profileId: string): Promise<BackupRecord> {
     const res = await this.request<{ record: BackupRecord }>(
       nodeId,
       'POST',
-      `/api/v1/servers/${encodeURIComponent(profileId)}/backups`
+      `/api/v1/servers/${encodeURIComponent(profileId)}/backups`,
+      undefined,
+      600_000
     );
-    return res.record;
+    return { ...res.record, profileId: buildRemoteServerId(nodeId, profileId) };
   }
 
   async deleteBackup(nodeId: string, profileId: string, fileName: string): Promise<boolean> {
@@ -365,12 +391,16 @@ export class RemoteNodeManager {
   }
 
   async listMods(nodeId: string, profileId: string) {
-    const res = await this.request<{ mods: unknown[] }>(
+    const res = await this.request<{ modsDir?: string; exists?: boolean; mods?: unknown[] }>(
       nodeId,
       'GET',
       `/api/v1/servers/${encodeURIComponent(profileId)}/mods`
     );
-    return res.mods || [];
+    return {
+      modsDir: res.modsDir || '',
+      exists: Boolean(res.exists),
+      mods: Array.isArray(res.mods) ? res.mods : [],
+    };
   }
 
   async toggleMod(nodeId: string, profileId: string, fileName: string, enable: boolean) {
@@ -475,7 +505,9 @@ export class RemoteNodeManager {
     return this.request(
       nodeId,
       'POST',
-      `/api/v1/servers/${encodeURIComponent(profileId)}/steam-update`
+      `/api/v1/servers/${encodeURIComponent(profileId)}/steam-update`,
+      undefined,
+      600_000
     );
   }
 
@@ -489,7 +521,7 @@ export class RemoteNodeManager {
     const rt = this.nodes.get(nodeId);
     if (!rt) throw new Error(`找不到遠端機台: ${nodeId}`);
     const start = Date.now();
-    const res = await fetch(`http://${rt.config.host}:${rt.config.port}${urlPath}`, {
+    const res = await fetch(`http://${formatHostForUrl(rt.config.host)}:${rt.config.port}${urlPath}`, {
       method,
       headers: {
         Authorization: `Bearer ${rt.config.pairingKey}`,
@@ -508,6 +540,10 @@ export class RemoteNodeManager {
 
   private connectNodeLoop(rt: NodeRuntime): void {
     if (rt.stopped) return;
+    if (rt.abortController) {
+      rt.abortController.abort();
+      rt.abortController = null;
+    }
     rt.state = 'connecting';
     this.emitNodesChanged();
 
@@ -515,15 +551,22 @@ export class RemoteNodeManager {
     rt.abortController = ac;
 
     void (async () => {
+      const connectTimer = setTimeout(() => ac.abort(), 10_000);
+      connectTimer.unref?.();
       try {
         const start = Date.now();
-        const res = await fetch(`http://${rt.config.host}:${rt.config.port}/api/v1/events`, {
-          headers: {
-            Authorization: `Bearer ${rt.config.pairingKey}`,
-            Accept: 'text/event-stream',
-          },
-          signal: ac.signal,
-        });
+        const res = await fetch(
+          `http://${formatHostForUrl(rt.config.host)}:${rt.config.port}/api/v1/events`,
+          {
+            headers: {
+              Authorization: `Bearer ${rt.config.pairingKey}`,
+              Accept: 'text/event-stream',
+            },
+            signal: ac.signal,
+          }
+        );
+        clearTimeout(connectTimer);
+        if (rt.abortController !== ac) return;
 
         if (res.status === 401 || res.status === 429) {
           rt.state = 'auth_failed';
@@ -543,12 +586,13 @@ export class RemoteNodeManager {
         rt.lastSeenAt = rt.lastConnectedAt;
         this.emitNodesChanged();
 
-        await this.consumeSseStream(rt, res.body);
-        if (!rt.stopped) {
+        await this.consumeSseStream(rt, res.body, ac);
+        if (!rt.stopped && rt.abortController === ac) {
           throw new Error('連線已中斷');
         }
       } catch (err) {
-        if (rt.stopped || ac.signal.aborted) return;
+        clearTimeout(connectTimer);
+        if (rt.stopped || rt.abortController !== ac) return;
         rt.state = 'offline';
         rt.lastError = err instanceof Error ? err.message : String(err);
         this.emitNodesChanged();
@@ -559,23 +603,50 @@ export class RemoteNodeManager {
 
   private async consumeSseStream(
     rt: NodeRuntime,
-    stream: ReadableStream<Uint8Array>
+    stream: ReadableStream<Uint8Array>,
+    ac: AbortController
   ): Promise<void> {
     const reader = stream.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    const MAX_SSE_BUFFER = 2 * 1024 * 1024;
+    let watchdog: NodeJS.Timeout | null = null;
+    const resetWatchdog = () => {
+      if (watchdog) clearTimeout(watchdog);
+      watchdog = setTimeout(() => ac.abort(), 35_000);
+      watchdog.unref?.();
+    };
 
-    while (!rt.stopped) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+    try {
+      resetWatchdog();
+      while (!rt.stopped && rt.abortController === ac) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        resetWatchdog();
+        buffer += decoder.decode(value, { stream: true });
+        if (buffer.length > MAX_SSE_BUFFER) {
+          throw new Error('SSE buffer overflow');
+        }
 
-      let sepIdx = buffer.indexOf('\n\n');
-      while (sepIdx >= 0) {
-        const block = buffer.slice(0, sepIdx);
-        buffer = buffer.slice(sepIdx + 2);
-        this.handleSseBlock(rt, block);
-        sepIdx = buffer.indexOf('\n\n');
+        let sepIdx = buffer.indexOf('\n\n');
+        while (sepIdx >= 0) {
+          const block = buffer.slice(0, sepIdx);
+          buffer = buffer.slice(sepIdx + 2);
+          this.handleSseBlock(rt, block);
+          sepIdx = buffer.indexOf('\n\n');
+        }
+      }
+    } finally {
+      if (watchdog) clearTimeout(watchdog);
+      try {
+        await reader.cancel();
+      } catch {
+        // ignore
+      }
+      try {
+        reader.releaseLock();
+      } catch {
+        // ignore
       }
     }
   }
@@ -602,7 +673,7 @@ export class RemoteNodeManager {
 
     rt.lastSeenAt = new Date().toISOString();
 
-    if (eventName === 'init') {
+    if (eventName === 'init' || eventName === 'profiles') {
       if (payload.hostInfo) {
         rt.hostInfo = payload.hostInfo as AgentHostInfo;
       }
@@ -683,6 +754,10 @@ export class RemoteNodeManager {
 
   private scheduleReconnect(rt: NodeRuntime): void {
     if (rt.stopped) return;
+    if (rt.reconnectTimer) {
+      clearTimeout(rt.reconnectTimer);
+      rt.reconnectTimer = null;
+    }
     const delay =
       RECONNECT_BACKOFF_MS[Math.min(rt.reconnectAttempts, RECONNECT_BACKOFF_MS.length - 1)] ?? 10_000;
     rt.reconnectAttempts += 1;
@@ -742,7 +817,10 @@ export class RemoteNodeManager {
     try {
       fs.mkdirSync(path.dirname(this.storagePath), { recursive: true });
       const nodes = Array.from(this.nodes.values()).map((rt) => rt.config);
-      fs.writeFileSync(this.storagePath, JSON.stringify({ version: 1, nodes }, null, 2), 'utf-8');
+      fs.writeFileSync(this.storagePath, JSON.stringify({ version: 1, nodes }, null, 2), {
+        encoding: 'utf-8',
+        mode: 0o600,
+      });
     } catch (err) {
       console.error('[RemoteNodeManager] Failed to save nodes.json:', err);
     }

@@ -1,4 +1,4 @@
-export type RenameExecutor = (channelId: string, newName: string) => Promise<void>;
+export type RenameExecutor = (channelId: string, newName: string) => Promise<boolean | void>;
 
 export interface ChannelRenameQueueOptions {
   /** 視窗時間（預設 10 分鐘，符合 Discord 單頻道 10 分鐘最多 2 次改名限制） */
@@ -17,6 +17,18 @@ interface ChannelBucket {
   historyTimestamps: number[];
   timer: NodeJS.Timeout | null;
   inFlight: boolean;
+  failures: number;
+  generation: number;
+  halted: boolean;
+}
+
+const MAX_RENAME_RETRIES = 4;
+
+function isPermanentDiscordRenameError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /Missing Permissions|Unknown Channel|Missing Access|Invalid Form Body|400 Bad Request|403 Forbidden|404 Not Found/i.test(
+    msg
+  );
 }
 
 /**
@@ -53,17 +65,24 @@ export class ChannelRenameQueue {
         historyTimestamps: [],
         timer: null,
         inFlight: false,
+        failures: 0,
+        generation: 0,
+        halted: false,
       };
       this.buckets.set(channelId, bucket);
     }
 
+    if (bucket.desiredName !== newName) {
+      bucket.halted = false;
+      bucket.failures = 0;
+    }
     bucket.desiredName = newName;
     if (bucket.timer) {
       clearTimeout(bucket.timer);
       bucket.timer = null;
     }
 
-    if (bucket.desiredName === bucket.lastAppliedName) {
+    if (bucket.halted || bucket.desiredName === bucket.lastAppliedName) {
       return;
     }
 
@@ -83,6 +102,9 @@ export class ChannelRenameQueue {
         historyTimestamps: [],
         timer: null,
         inFlight: false,
+        failures: 0,
+        generation: 1,
+        halted: false,
       };
       this.buckets.set(channelId, bucket);
     } else {
@@ -92,6 +114,9 @@ export class ChannelRenameQueue {
       }
       bucket.desiredName = appliedName;
       bucket.lastAppliedName = appliedName;
+      bucket.failures = 0;
+      bucket.halted = false;
+      bucket.generation += 1;
     }
     const currentTime = this.now();
     bucket.historyTimestamps = bucket.historyTimestamps.filter((ts) => currentTime - ts < this.windowMs);
@@ -136,17 +161,43 @@ export class ChannelRenameQueue {
     }
 
     bucket.inFlight = true;
+    const runGen = bucket.generation;
+    let shouldRetry = false;
+    let retryDelayMs = this.debounceMs;
     try {
-      await this.executor(channelId, targetName);
-      bucket.lastAppliedName = targetName;
-      bucket.historyTimestamps.push(this.now());
+      const changed = await this.executor(channelId, targetName);
+      if (bucket.generation === runGen) {
+        bucket.lastAppliedName = targetName;
+        bucket.failures = 0;
+        bucket.halted = false;
+        if (changed !== false) {
+          bucket.historyTimestamps.push(this.now());
+        }
+      }
     } catch (err) {
       console.error(`[ChannelRenameQueue] 改名頻道 ${channelId} 失敗:`, err);
+      if (bucket.generation === runGen) {
+        if (isPermanentDiscordRenameError(err)) {
+          bucket.halted = true;
+        } else {
+          bucket.failures += 1;
+          if (bucket.failures >= MAX_RENAME_RETRIES) {
+            bucket.halted = true;
+          } else {
+            shouldRetry = true;
+            retryDelayMs = Math.min(120_000, this.debounceMs * 2 ** bucket.failures);
+          }
+        }
+      }
     } finally {
       bucket.inFlight = false;
-      // 若執行期間又有更新的目標名稱，立刻再排一次
-      if (!this.disposed && bucket.desiredName && bucket.desiredName !== bucket.lastAppliedName) {
-        this.scheduleFlush(channelId, bucket, this.debounceMs);
+      if (
+        !this.disposed &&
+        !bucket.halted &&
+        bucket.desiredName &&
+        bucket.desiredName !== bucket.lastAppliedName
+      ) {
+        this.scheduleFlush(channelId, bucket, shouldRetry ? retryDelayMs : this.debounceMs);
       }
     }
   }

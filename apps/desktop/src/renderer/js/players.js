@@ -20,20 +20,30 @@
       btn.type = 'button';
       btn.className = 'btn-ghost-sm';
       btn.textContent = removeLabel;
-      btn.onclick = () => void executePlayerAction(removeAction, item.name);
+      btn.disabled = !item.name;
+      btn.onclick = () => {
+        if (!item.name) return;
+        void executePlayerAction(removeAction, item.name);
+      };
       row.append(nameSpan, btn);
       container.appendChild(row);
     }
   }
 
   async function executePlayerAction(action, playerName) {
-    if (!G.state.activeProfileId) return;
+    if (!G.state.activeProfileId || !playerName) return false;
     try {
-      await window.gsm.runPlayerAction(G.state.activeProfileId, action, playerName);
+      const res = await window.gsm.runPlayerAction(G.state.activeProfileId, action, playerName);
+      if (res && res.ok === false) {
+        G.showToast(res.error || `操作失敗 (${action})`, 'error');
+        return false;
+      }
       G.showToast(`已對 ${playerName} 執行操作 (${action})`, 'success');
       await refreshPlayersTab();
+      return true;
     } catch (err) {
       G.showToast(err.message, 'error');
+      return false;
     }
   }
 
@@ -116,8 +126,8 @@
         const input = form.querySelector('input');
         const name = input.value.trim();
         if (!name) return;
-        await executePlayerAction(form.dataset.action, name);
-        input.value = '';
+        const ok = await executePlayerAction(form.dataset.action, name);
+        if (ok) input.value = '';
       });
     });
   }

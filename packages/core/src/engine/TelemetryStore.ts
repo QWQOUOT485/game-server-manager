@@ -60,11 +60,17 @@ export class TelemetryStore {
     if (!this.filePath || !fs.existsSync(this.filePath)) return;
     try {
       const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf-8')) as Partial<PersistedTelemetryData>;
-      if (parsed && typeof parsed === 'object') {
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         this.data = {
           version: 1,
-          metrics: parsed.metrics && typeof parsed.metrics === 'object' ? parsed.metrics : {},
-          players: parsed.players && typeof parsed.players === 'object' ? parsed.players : {},
+          metrics:
+            parsed.metrics && typeof parsed.metrics === 'object' && !Array.isArray(parsed.metrics)
+              ? parsed.metrics
+              : {},
+          players:
+            parsed.players && typeof parsed.players === 'object' && !Array.isArray(parsed.players)
+              ? parsed.players
+              : {},
         };
       }
     } catch {
@@ -90,7 +96,9 @@ export class TelemetryStore {
     if (!this.filePath || !this.dirty) return;
     try {
       fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-      fs.writeFileSync(this.filePath, JSON.stringify(this.data), 'utf-8');
+      const tmpPath = `${this.filePath}.tmp-${process.pid}`;
+      fs.writeFileSync(tmpPath, JSON.stringify(this.data), 'utf-8');
+      fs.renameSync(tmpPath, this.filePath);
       this.dirty = false;
     } catch (err) {
       console.error('[TelemetryStore] Failed to persist telemetry:', err);
@@ -113,16 +121,35 @@ export class TelemetryStore {
     };
 
     const last = list[list.length - 1];
+    let changed = false;
     if (last && Math.floor(last.ts / BUCKET_MS) === Math.floor(nowMs / BUCKET_MS)) {
-      list[list.length - 1] = point;
+      const merged: MetricsPoint = {
+        ts: nowMs,
+        state: point.state,
+        cpuPercent: point.cpuPercent ?? last.cpuPercent,
+        memoryMB: point.memoryMB ?? last.memoryMB,
+        latencyMs: point.latencyMs ?? last.latencyMs,
+        playerCount: point.playerCount,
+      };
+      changed =
+        last.state !== merged.state ||
+        last.cpuPercent !== merged.cpuPercent ||
+        last.memoryMB !== merged.memoryMB ||
+        last.latencyMs !== merged.latencyMs ||
+        last.playerCount !== merged.playerCount;
+      list[list.length - 1] = merged;
     } else {
       list.push(point);
+      changed = true;
     }
 
     while (list.length > 0 && list[0]!.ts < cutoff) {
       list.shift();
+      changed = true;
     }
-    this.dirty = true;
+    if (changed) {
+      this.dirty = true;
+    }
 
     const isLive = snap.state === 'online' || snap.state === 'closing';
     const profilePlayers = (this.data.players[profileId] ??= {});

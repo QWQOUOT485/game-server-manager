@@ -114,10 +114,6 @@
     setVal('pf-ops-latms', p.smartOps?.alertLatencyThresholdMs ?? 0);
     setVal('pf-ops-diskgb', p.smartOps?.alertDiskMinFreeGB ?? 0);
 
-    setVal('pf-pub-addr', p.publicInfo?.connectAddress || '');
-    setVal('pf-pub-modlabel', p.publicInfo?.modpackLabel || '');
-    setVal('pf-pub-modurl', p.publicInfo?.modpackUrl || '');
-
     document.getElementById('btn-delete-profile').disabled = isNew;
     setProfileDirty(false);
   }
@@ -222,11 +218,6 @@
         alertLatencyThresholdMs: Math.max(0, Number(document.getElementById('pf-ops-latms')?.value || 0)),
         alertDiskMinFreeGB: Math.max(0, Number(document.getElementById('pf-ops-diskgb')?.value || 0)),
       },
-      publicInfo: {
-        connectAddress: document.getElementById('pf-pub-addr')?.value.trim() || '',
-        modpackLabel: document.getElementById('pf-pub-modlabel')?.value.trim() || '',
-        modpackUrl: document.getElementById('pf-pub-modurl')?.value.trim() || '',
-      },
     };
 
     try {
@@ -255,6 +246,7 @@
     if (document.getElementById('gl-agent-port')) {
       document.getElementById('gl-agent-port').value = settings.agentPort || 3456;
     }
+    G.state.agentHost = settings.agentHost || '0.0.0.0';
     if (document.getElementById('gl-agent-key')) {
       document.getElementById('gl-agent-key').value = settings.agentPairingKey || '';
     }
@@ -262,8 +254,7 @@
     document.getElementById('gl-dc-token').value = settings.discordToken || '';
     document.getElementById('gl-dc-admins').value = settings.discordAdminUserIds || '';
     document.getElementById('gl-dc-roles').value = settings.discordAdminRoleIds || '';
-    document.getElementById('gl-secret-rcon').value =
-      settings.secretMcRcon || settings.secretCobblemonRcon || '';
+    document.getElementById('gl-secret-rcon').value = settings.secretMcRcon || '';
     document.getElementById('gl-secret-pal').value = settings.secretPalworldRest || '';
     if (document.getElementById('gl-update-auto')) {
       document.getElementById('gl-update-auto').checked = settings.autoCheckUpdates !== false;
@@ -431,7 +422,7 @@
 
     const svc = await window.gsm.updateGlobalSettings({
       enableAgentServer: document.getElementById('gl-agent-enabled')?.checked !== false,
-      agentHost: '0.0.0.0',
+      agentHost: G.state.agentHost || '0.0.0.0',
       agentPort: Number(document.getElementById('gl-agent-port')?.value || 3456),
       agentPairingKey: document.getElementById('gl-agent-key')?.value.trim() || undefined,
       enableDiscordBot: document.getElementById('gl-dc-enabled').checked,
@@ -461,11 +452,15 @@
     document.getElementById('btn-test-dc-sync').addEventListener('click', async () => {
       const saved = await saveProfileFromForm();
       if (!saved) return;
-      const res = await window.gsm.testDiscordChannelSync(saved.id);
-      if (res?.ok) {
-        G.showToast(`Discord 頻道名稱已同步為：${res.channelName}`, 'success');
-      } else {
-        G.showToast(`Discord 同步失敗：${res?.error || '未知錯誤'}`, 'error');
+      try {
+        const res = await window.gsm.testDiscordChannelSync(saved.id);
+        if (res?.ok) {
+          G.showToast(`Discord 頻道名稱已同步為：${res.channelName}`, 'success');
+        } else {
+          G.showToast(`Discord 同步失敗：${res?.error || '未知錯誤'}`, 'error');
+        }
+      } catch (err) {
+        G.showToast(`Discord 同步失敗：${err.message}`, 'error');
       }
     });
 
@@ -490,10 +485,14 @@
 
     document.getElementById('btn-regen-agent-key')?.addEventListener('click', async () => {
       if (!confirm('重設本機配對金鑰後，已連線的其他主控電腦需重新配對，確定重設？')) return;
-      const next = await window.gsm.regenerateAgentKey();
-      const input = document.getElementById('gl-agent-key');
-      if (input) input.value = next;
-      G.showToast(`已產生新配對金鑰：${next}`, 'success');
+      try {
+        const next = await window.gsm.regenerateAgentKey();
+        const input = document.getElementById('gl-agent-key');
+        if (input) input.value = next;
+        G.showToast(`已產生新配對金鑰：${next}`, 'success');
+      } catch (err) {
+        G.showToast(`重設金鑰失敗：${err.message}`, 'error');
+      }
     });
 
     document.getElementById('global-form').addEventListener('submit', async (e) => {
@@ -606,18 +605,22 @@
 
     document.getElementById('btn-steam-detect')?.addEventListener('click', async () => {
       const customPath = document.getElementById('pf-steam-cmdpath')?.value.trim() || '';
-      const res = await window.gsm.detectSteamCmd(customPath || undefined);
-      const hintEl = document.getElementById('steam-status-hint');
-      if (res.found) {
-        if (hintEl) hintEl.textContent = `已偵測到 SteamCMD：${res.executablePath}`;
-        if (!customPath) {
-          const input = document.getElementById('pf-steam-cmdpath');
-          if (input) input.value = res.executablePath;
+      try {
+        const res = await window.gsm.detectSteamCmd(customPath || undefined, G.state.activeProfileId || undefined);
+        const hintEl = document.getElementById('steam-status-hint');
+        if (res.found) {
+          if (hintEl) hintEl.textContent = `已偵測到 SteamCMD：${res.executablePath}`;
+          if (!customPath) {
+            const input = document.getElementById('pf-steam-cmdpath');
+            if (input) input.value = res.executablePath;
+          }
+          G.showToast(`已找到 SteamCMD：${res.executablePath}`, 'success');
+        } else {
+          if (hintEl) hintEl.textContent = `未找到 SteamCMD（可放置於 tools/steamcmd/steamcmd.exe 或填入完整路徑）`;
+          G.showToast('找不到 SteamCMD，請先確認目標電腦安裝路徑', 'error');
         }
-        G.showToast(`已找到 SteamCMD：${res.executablePath}`, 'success');
-      } else {
-        if (hintEl) hintEl.textContent = `未找到 SteamCMD（可放置於 tools/steamcmd/steamcmd.exe 或填入完整路徑）`;
-        G.showToast('找不到本機 SteamCMD，請先確認安裝路徑', 'error');
+      } catch (err) {
+        G.showToast(`偵測失敗：${err.message}`, 'error');
       }
     });
 

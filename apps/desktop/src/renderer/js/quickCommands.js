@@ -44,7 +44,7 @@
     if (!catsEl || !listEl) return;
 
     const profile = G.getActiveProfile();
-    manageBtn.disabled = !profile;
+    if (manageBtn) manageBtn.disabled = !profile;
 
     if (!profile) {
       catsEl.innerHTML = '';
@@ -226,6 +226,8 @@
       btnUp.disabled = idx === 0;
       btnUp.onclick = () => {
         [draftCommands[idx - 1], draftCommands[idx]] = [draftCommands[idx], draftCommands[idx - 1]];
+        if (editingIndex === idx) editingIndex = idx - 1;
+        else if (editingIndex === idx - 1) editingIndex = idx;
         renderManagerList();
       };
 
@@ -236,6 +238,8 @@
       btnDown.disabled = idx === draftCommands.length - 1;
       btnDown.onclick = () => {
         [draftCommands[idx], draftCommands[idx + 1]] = [draftCommands[idx + 1], draftCommands[idx]];
+        if (editingIndex === idx) editingIndex = idx + 1;
+        else if (editingIndex === idx + 1) editingIndex = idx;
         renderManagerList();
       };
 
@@ -252,6 +256,7 @@
       btnDel.onclick = () => {
         draftCommands.splice(idx, 1);
         if (editingIndex === idx) resetEditorForm();
+        else if (idx < editingIndex) editingIndex -= 1;
         renderManagerList();
       };
 
@@ -364,9 +369,13 @@
       if (!confirm('確定要載入此遊戲類型的預設快捷指令範本嗎？（按下儲存變更後才會套用）')) {
         return;
       }
-      draftCommands = await window.gsm.getDefaultQuickCommands(profile.adapter);
-      resetEditorForm();
-      renderManagerList();
+      try {
+        draftCommands = await window.gsm.getDefaultQuickCommands(profile.adapter);
+        resetEditorForm();
+        renderManagerList();
+      } catch (err) {
+        G.showToast(`載入預設範本失敗：${err.message}`, 'error');
+      }
     });
 
     document.getElementById('qc-mgr-close').addEventListener('click', () => {

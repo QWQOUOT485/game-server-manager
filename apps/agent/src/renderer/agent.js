@@ -130,6 +130,14 @@
     return snap?.probeError ? `無法量測 (${snap.probeError})` : '量測中';
   }
 
+  function defaultProtocolForAdapter(adapter) {
+    return ['palworld', 'valheim', 'satisfactory'].includes(adapter) ? 'udp' : 'tcp';
+  }
+
+  function defaultArgsForAdapter(adapter) {
+    return adapter === 'minecraft' ? ['-Xms4G', '-Xmx8G', '-jar', 'server.jar', 'nogui'] : [];
+  }
+
   function openEditor(profile = null) {
     const card = document.getElementById('editor-card');
     const isEdit = Boolean(profile);
@@ -139,12 +147,13 @@
     const idEl = document.getElementById('f-id');
     idEl.value = profile?.id || `server-${Date.now().toString().slice(-4)}`;
     idEl.readOnly = isEdit;
+    const adapter = profile?.adapter || 'minecraft';
     document.getElementById('f-name').value = profile?.name || 'Minecraft 伺服器';
-    document.getElementById('f-adapter').value = profile?.adapter || 'minecraft';
-    document.getElementById('f-port').value = profile?.network?.port || 25565;
+    document.getElementById('f-adapter').value = adapter;
+    document.getElementById('f-port').value = profile?.network?.port || (adapter === 'palworld' ? 8211 : 25565);
     document.getElementById('f-workdir').value = profile?.launch?.workingDir || '';
     document.getElementById('f-exe').value = profile?.launch?.executable || '';
-    document.getElementById('f-args').value = (profile?.launch?.args || ['-Xms4G', '-Xmx8G', '-jar', 'server.jar', 'nogui']).join(' ');
+    document.getElementById('f-args').value = (profile?.launch?.args || defaultArgsForAdapter(adapter)).join(' ');
     document.getElementById('btn-delete-srv').classList.toggle('hidden', !isEdit);
     card.classList.remove('hidden');
   }
@@ -209,8 +218,10 @@
     try {
       await fn();
       showToast(okMsg);
+      return true;
     } catch (err) {
       showToast(`失敗：${err.message}`);
+      return false;
     }
   }
 
@@ -243,19 +254,30 @@
     document.getElementById('btn-delete-srv').addEventListener('click', async () => {
       const id = document.getElementById('f-id').value.trim();
       if (!id || !confirm('確定要刪除此伺服器設定？（不會刪除伺服器本體檔案）')) return;
-      await act(() => window.gsmAgent.deleteProfile(id), '已刪除設定');
-      document.getElementById('editor-card').classList.add('hidden');
+      const ok = await act(() => window.gsmAgent.deleteProfile(id), '已刪除設定');
+      if (ok) document.getElementById('editor-card').classList.add('hidden');
     });
     document.getElementById('server-form').addEventListener('submit', async (e) => {
       e.preventDefault();
+      const id = document.getElementById('f-id').value.trim();
+      const adapter = document.getElementById('f-adapter').value;
+      const existing = (state?.profiles || []).find((p) => p.id === id);
       const args = document.getElementById('f-args').value.trim().split(/\s+/).filter(Boolean);
-      await act(
+      const protocol =
+        existing?.adapter === adapter && existing?.network?.protocol
+          ? existing.network.protocol
+          : defaultProtocolForAdapter(adapter);
+      const ok = await act(
         () =>
           window.gsmAgent.upsertProfile({
-            id: document.getElementById('f-id').value.trim(),
+            id,
             name: document.getElementById('f-name').value.trim(),
-            adapter: document.getElementById('f-adapter').value,
-            network: { host: '127.0.0.1', port: Number(document.getElementById('f-port').value || 25565), protocol: 'tcp' },
+            adapter,
+            network: {
+              host: existing?.network?.host || '127.0.0.1',
+              port: Number(document.getElementById('f-port').value || 25565),
+              protocol,
+            },
             launch: {
               workingDir: document.getElementById('f-workdir').value.trim(),
               executable: document.getElementById('f-exe').value.trim(),
@@ -264,7 +286,7 @@
           }),
         '已儲存伺服器路徑'
       );
-      document.getElementById('editor-card').classList.add('hidden');
+      if (ok) document.getElementById('editor-card').classList.add('hidden');
     });
     document.getElementById('btn-check-update').addEventListener('click', () => {
       void triggerCheckUpdate();

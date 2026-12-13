@@ -41,14 +41,20 @@ export class PalworldAdapter implements GameAdapter {
 
   async probeStatus(profile: ServerProfile, channel: CommandChannel): Promise<ProbeResult> {
     const start = Date.now();
-    const udpProbe = await probeUdpPortLocal(profile.network.port || 8211);
-    if (!udpProbe.reachable) {
-      return { reachable: false };
-    }
-
     const rest = this.getRestConfig(profile, channel);
-    if (!rest) {
-      return { reachable: true, latencyMs: Date.now() - start };
+    const hostLower = (profile.network.host || '127.0.0.1').trim().toLowerCase();
+    const isLocalHost = ['127.0.0.1', 'localhost', '0.0.0.0', '::1', '::'].includes(hostLower);
+
+    if (isLocalHost) {
+      const udpProbe = await probeUdpPortLocal(profile.network.port || 8211);
+      if (!udpProbe.reachable) {
+        return { reachable: false };
+      }
+      if (!rest) {
+        return { reachable: true, latencyMs: Math.max(1, Date.now() - start) };
+      }
+    } else if (!rest) {
+      return { reachable: false, error: 'remote_udp_requires_rest_api' };
     }
 
     try {
@@ -71,23 +77,44 @@ export class PalworldAdapter implements GameAdapter {
         playerCount: players.length,
         latencyMs: Math.max(1, Date.now() - start),
       };
-    } catch {
-      return { reachable: true, latencyMs: Date.now() - start };
+    } catch (err) {
+      if (isLocalHost) {
+        return { reachable: true, latencyMs: Math.max(1, Date.now() - start) };
+      }
+      return { reachable: false, error: err instanceof Error ? err.message : 'rest_error' };
     }
   }
 
   async sendCommand(profile: ServerProfile, channel: CommandChannel, command: string): Promise<void> {
     const rest = this.requireRestConfig(profile, channel);
-    if (command.startsWith('announce ') || command.startsWith('say ')) {
-      const msg = command.replace(/^(announce|say)\s+/, '');
+    const clean = command.replace(/[\r\n]+/g, ' ').trim();
+    if (clean.startsWith('announce ') || clean.startsWith('say ')) {
+      const msg = clean.replace(/^(announce|say)\s+/, '');
       await this.broadcast(profile, channel, msg);
       return;
     }
-    if (command === 'save') {
+    if (clean === 'save') {
       await this.saveWorld(profile, channel);
       return;
     }
-    await this.palFetch(rest, '/announce', 'POST', { message: command });
+    if (clean.startsWith('kick ')) {
+      const parts = clean.slice(5).trim().split(/\s+/);
+      const userid = parts.shift() || '';
+      await this.palFetch(rest, '/kick', 'POST', { userid, message: parts.join(' ') || 'Kicked by admin' });
+      return;
+    }
+    if (clean.startsWith('ban ')) {
+      const parts = clean.slice(4).trim().split(/\s+/);
+      const userid = parts.shift() || '';
+      await this.palFetch(rest, '/ban', 'POST', { userid, message: parts.join(' ') || 'Banned by admin' });
+      return;
+    }
+    if (clean.startsWith('unban ') || clean.startsWith('pardon ')) {
+      const userid = clean.replace(/^(unban|pardon)\s+/, '').trim();
+      await this.palFetch(rest, '/unban', 'POST', { userid });
+      return;
+    }
+    throw new Error(`Palworld REST API 不支援此指令：${clean}（支援：announce/say、save、kick、ban、unban）`);
   }
 
   async broadcast(profile: ServerProfile, channel: CommandChannel, message: string): Promise<void> {
@@ -159,7 +186,17 @@ export class PalworldAdapter implements GameAdapter {
     if (!res.ok) {
       throw new Error(`Palworld REST API 回傳 HTTP ${res.status}`);
     }
-    const text = await res.text();
-    return (text ? JSON.parse(text) : {}) as T;
+    const text = (await res.text()).trim();
+    if (!text) return {} as T;
+    const contentType = res.headers.get('content-type') || '';
+    if (contentType.includes('application/json') || text.startsWith('{') || text.startsWith('[')) {
+      try {
+        return JSON.parse(text) as T;
+      } catch {
+        // Official Palworld REST API may return plain-text "OK" on POST actions
+        return { raw: text } as T;
+      }
+    }
+    return { raw: text } as T;
   }
 }

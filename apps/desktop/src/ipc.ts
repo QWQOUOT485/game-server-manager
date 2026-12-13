@@ -283,16 +283,27 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   });
 
   ipcMain.handle('gsm:openExternalUrl', async (_evt, url: string) => {
-    await shell.openExternal(url);
+    let parsed: URL;
+    try {
+      parsed = new URL(String(url || ''));
+    } catch {
+      throw new Error('無效的網址格式');
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error(`不允許開啟非 HTTP/HTTPS 協定：${parsed.protocol}`);
+    }
+    await shell.openExternal(parsed.toString());
     return true;
   });
 
-  ipcMain.handle('gsm:upsertProfile', (_evt, profile: ServerProfile) => {
+  ipcMain.handle('gsm:upsertProfile', async (_evt, profile: ServerProfile) => {
     const remote = parseRemoteServerId(profile.id);
     if (remote) {
       const cleaned = { ...(profile as ServerProfile & { _remoteNode?: unknown }) };
       delete cleaned._remoteNode;
-      return remoteNodes.upsertProfile(remote.nodeId, { ...cleaned, id: remote.profileId });
+      const saved = await remoteNodes.upsertProfile(remote.nodeId, { ...cleaned, id: remote.profileId });
+      void deps.getDiscordBot()?.syncProfileChannel(saved.id, false);
+      return saved;
     }
     const saved = manager.upsertProfile(profile);
     scheduler.reloadProfiles();
@@ -433,6 +444,9 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       return { ok: false, error: '僅支援 PNG、JPG、WEBP 或 GIF 圖片' };
     }
     const buf = fs.readFileSync(filePath);
+    if (buf.byteLength > 8 * 1024 * 1024) {
+      return { ok: false, error: '圖片大小超過 Discord 限制（上限 8 MB）' };
+    }
     return {
       ok: true,
       fileName: path.basename(filePath),
@@ -497,12 +511,18 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   });
 
   ipcMain.handle('gsm:importMods', (_evt, profileId: string, sourcePaths: string[]) => {
+    if (parseRemoteServerId(profileId)) {
+      throw new Error('遠端機台目前不支援從主控電腦直接上傳 .jar，請在該台開服電腦的 mods 資料夾操作');
+    }
     const profile = manager.getProfile(profileId);
     if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
     return importMods(profile.launch.workingDir, sourcePaths);
   });
 
   ipcMain.handle('gsm:pickModFiles', async (_evt, profileId: string) => {
+    if (parseRemoteServerId(profileId)) {
+      throw new Error('遠端機台目前不支援從主控電腦直接上傳 .jar，請在該台開服電腦的 mods 資料夾操作');
+    }
     const profile = manager.getProfile(profileId);
     if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
     const result = await dialog.showOpenDialog({
@@ -578,9 +598,13 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   });
 
   // ---- SteamCMD Detection & Update ----
-  ipcMain.handle('gsm:detectSteamCmd', (_evt, customPath?: string) =>
-    detectSteamCmd(rootDir, customPath)
-  );
+  ipcMain.handle('gsm:detectSteamCmd', (_evt, customPath?: string, profileId?: string) => {
+    const remote = profileId ? parseRemoteServerId(profileId) : null;
+    if (remote) {
+      return remoteNodes.detectSteamCmd(remote.nodeId, customPath);
+    }
+    return detectSteamCmd(rootDir, customPath);
+  });
 
   ipcMain.handle('gsm:runSteamUpdate', (_evt, profileId: string) => {
     const remote = parseRemoteServerId(profileId);

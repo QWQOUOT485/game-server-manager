@@ -575,7 +575,7 @@
           </label>
           <div class="field row-checks">
             <label class="checkbox-inline"><input type="checkbox" id="pf-enabled" /> 啟用監控</label>
-            <label class="checkbox-inline"><input type="checkbox" id="pf-public" /> 公開顯示於網頁 & Discord</label>
+            <label class="checkbox-inline"><input type="checkbox" id="pf-public" /> 公開顯示於 Discord 狀態查詢</label>
           </div>
 
           <label class="field span-2">
@@ -715,19 +715,6 @@
             </div>
           </label>
 
-          <div class="section-divider span-2">公開狀態網頁顯示資訊（選填）</div>
-          <label class="field">
-            <span>伺服器公開連線位址 (讓玩家一鍵複製 IP)</span>
-            <input type="text" id="pf-pub-addr" placeholder="例如 play.example.com:25565" />
-          </label>
-          <label class="field">
-            <span>整合包下載按鈕名稱 / 下載網址 (https://...)</span>
-            <div class="inline-pair">
-              <input type="text" id="pf-pub-modlabel" placeholder="下載整合包" />
-              <input type="url" id="pf-pub-modurl" placeholder="https://..." />
-            </div>
-          </label>
-
           <div class="sticky-save-bar span-2">
             <span id="pf-dirty-hint" class="muted">設定修改後請記得儲存</span>
             <button type="submit" class="btn btn-primary">儲存設定檔</button>
@@ -741,7 +728,7 @@
           <div class="panel-head span-2">
             <div>
               <h2>全域整合與安全設定</h2>
-              <p class="muted">機密資料會加密存在本機 `.env`，儲存後會立即套用至狀態網頁與 Discord 機器人。</p>
+              <p class="muted">機密資料會儲存在本機 <code>.env</code>（請勿上傳至 GitHub），儲存後會立即套用至跨電腦節點服務與 Discord 機器人。</p>
             </div>
             <button type="submit" class="btn btn-primary">儲存並套用設定</button>
           </div>

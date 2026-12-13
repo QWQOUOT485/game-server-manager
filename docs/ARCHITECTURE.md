@@ -23,13 +23,13 @@
 ```text
 ┌────────────────────────────────────────────────────────────────────────┐
 │                       Presentation / Host Layer                        │
-│   apps/desktop (Electron UI + Tray)  │  apps/headless (CLI Daemon)     │
-└───────────────────┬──────────────────┴─────────────────┬───────────────┘
-                    │ Typed IPC                          │ Direct Call
-                    ▼                                    ▼
+│ apps/desktop (Master UI) │ apps/agent (Node UI) │ apps/headless (CLI)  │
+└────────────┬─────────────┴───────────┬──────────┴──────────┬───────────┘
+             │ Typed IPC               │ Direct Call         │ Direct Call
+             ▼                         ▼                     ▼
 ┌────────────────────────────────────────────────────────────────────────┐
 │                       Integration Layer (可獨立開關)                     │
-│  @gsm/discord-bot (頻道同步/指令/公告)  │  @gsm/status-web (唯讀頁+SSE)  │
+│  @gsm/discord-bot (頻道同步/指令/公告) │ @gsm/agent-protocol (HTTP+SSE) │
 └───────────────────────────────┬────────────────────────────────────────┘
                                 │ Subscribe / Invoke
                                 ▼
@@ -46,7 +46,8 @@
 ┌────────────────────────────────────────────────────────────────────────┐
 │                      @gsm/adapters (遊戲適配器插件)                      │
 │   MinecraftAdapter (stdin/Ping/RCON) │ PalworldAdapter (REST/UDP)      │
-│   GenericAdapter (Executable/Port)   │ (未來可自由擴充其他遊戲)           │
+│   SteamGameAdapters (Terraria/Valheim/Satisfactory/7DTD/Factorio)      │
+│   GenericAdapter (Executable/Port)   │ LanDiscoveryService (UDP/Scan)  │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 

@@ -9,7 +9,14 @@ import {
   type ChatInputCommandInteraction,
   type GuildMember,
 } from 'discord.js';
-import type { GlobalRuntimeConfig, ServerManager, ServerSnapshot } from '@gsm/core';
+import type {
+  GlobalRuntimeConfig,
+  ServerAlertEvent,
+  ServerLifecycleState,
+  ServerManager,
+  ServerProfile,
+  ServerSnapshot,
+} from '@gsm/core';
 import { ChannelRenameQueue } from './ChannelRenameQueue.js';
 import {
   buildAlertEmbed,
@@ -34,14 +41,26 @@ export interface DiscordSyncResult {
   error?: string;
 }
 
+export interface RemoteDiscordServerProvider {
+  getProfiles(): ServerProfile[];
+  getProfile(id: string): ServerProfile | undefined;
+  getSnapshots(publicOnly?: boolean): ServerSnapshot[];
+  getSnapshot(id: string): ServerSnapshot | undefined;
+  startServer(id: string): Promise<ServerSnapshot>;
+  stopServer(id: string, opts: { countdownSec?: number }): Promise<ServerSnapshot>;
+  saveWorld(id: string): Promise<void>;
+}
+
 export interface DiscordBotOptions {
   onStatusChange?: (status: DiscordBotRuntimeInfo) => void;
+  remoteProvider?: RemoteDiscordServerProvider;
 }
 
 export class DiscordBotService {
   private client: Client | null = null;
   private renameQueue: ChannelRenameQueue | null = null;
   private unsubscribers: Array<() => void> = [];
+  private readonly lastRemoteStates = new Map<string, ServerLifecycleState>();
   private botTag?: string;
   private lastError?: string;
 
@@ -79,8 +98,15 @@ export class DiscordBotService {
         if (currentName !== newName) {
           await ch.setName(newName);
           console.log(`[DiscordBot] 頻道 ${channelId} 名稱已同步為 ${newName}`);
+          return true;
         }
       }
+      return false;
+    });
+
+    client.on(Events.Error, (err) => {
+      this.lastError = formatDiscordError(err);
+      console.error('[DiscordBot] Client error:', err);
     });
 
     client.once(Events.ClientReady, async (readyClient) => {
@@ -95,8 +121,9 @@ export class DiscordBotService {
     client.on(Events.InteractionCreate, async (interaction) => {
       try {
         if (interaction.isButton() && interaction.customId.startsWith(REFRESH_BUTTON_PREFIX)) {
-          const profileId = interaction.customId.includes(':')
-            ? interaction.customId.split(':')[1]
+          const prefixWithColon = `${REFRESH_BUTTON_PREFIX}:`;
+          const profileId = interaction.customId.startsWith(prefixWithColon)
+            ? interaction.customId.slice(prefixWithColon.length) || undefined
             : undefined;
           const embeds = this.buildStatusEmbeds(profileId);
           await interaction.update({
@@ -110,12 +137,29 @@ export class DiscordBotService {
         }
       } catch (err) {
         console.error('[DiscordBot] 處理互動事件時發生錯誤:', err);
+        try {
+          if (interaction.isRepliable() && !interaction.replied && !interaction.deferred) {
+            await interaction.reply({ content: '處理指令時發生錯誤，請稍後再試。', ephemeral: true });
+          } else if (interaction.isRepliable() && interaction.deferred) {
+            await interaction.editReply('處理指令時發生錯誤，請稍後再試。');
+          }
+        } catch {
+          // ignore secondary reply failure
+        }
       }
     });
 
     client.on(Events.MessageCreate, async (message) => {
       if (message.author.bot || !client.user) return;
-      if (!message.mentions.has(client.user.id)) return;
+      if (
+        !message.mentions.has(client.user.id, {
+          ignoreEveryone: true,
+          ignoreRoles: true,
+          ignoreRepliedUser: true,
+        })
+      ) {
+        return;
+      }
       try {
         const embeds = this.buildStatusEmbeds();
         await message.reply({
@@ -218,10 +262,67 @@ export class DiscordBotService {
     this.unsubscribers = [unsubState, unsubCrash, unsubAlert];
   }
 
+  private findProfile(profileId: string): ServerProfile | undefined {
+    return this.manager.getProfile(profileId) ?? this.options.remoteProvider?.getProfile(profileId);
+  }
+
+  private findSnapshot(profileId: string): ServerSnapshot | undefined {
+    return this.manager.getSnapshot(profileId) ?? this.options.remoteProvider?.getSnapshot(profileId);
+  }
+
+  private getAllSnapshots(publicOnly: boolean): ServerSnapshot[] {
+    const local = this.manager.getSnapshots(publicOnly);
+    const remote = this.options.remoteProvider?.getSnapshots(publicOnly) ?? [];
+    return [...local, ...remote];
+  }
+
+  handleRemoteSnapshot(snapshot: ServerSnapshot): void {
+    const prevState = this.lastRemoteStates.get(snapshot.profileId);
+    this.lastRemoteStates.set(snapshot.profileId, snapshot.state);
+
+    const profile = this.findProfile(snapshot.profileId);
+    if (!profile?.discord) return;
+
+    if (profile.discord.statusChannelId && this.renameQueue) {
+      const targetName = profile.discord.channelNames[snapshot.state];
+      if (targetName) {
+        this.renameQueue.enqueue(profile.discord.statusChannelId, targetName);
+      }
+    }
+
+    if (prevState !== undefined && prevState !== snapshot.state && profile.discord.announceChannelId) {
+      if (snapshot.state === 'online' && profile.discord.notifyOnStart) {
+        void this.sendAnnouncement(
+          profile.discord.announceChannelId,
+          buildAnnouncementEmbed('start', profile.name, snapshot, undefined, this.config.discordEmbedTheme)
+        );
+      } else if (snapshot.state === 'closing' && profile.discord.notifyOnShutdown) {
+        void this.sendAnnouncement(
+          profile.discord.announceChannelId,
+          buildAnnouncementEmbed('closing', profile.name, snapshot, undefined, this.config.discordEmbedTheme)
+        );
+      } else if (snapshot.state === 'offline' && prevState === 'closing' && profile.discord.notifyOnShutdown) {
+        void this.sendAnnouncement(
+          profile.discord.announceChannelId,
+          buildAnnouncementEmbed('stopped', profile.name, snapshot, undefined, this.config.discordEmbedTheme)
+        );
+      }
+    }
+  }
+
+  handleRemoteAlert(alert: ServerAlertEvent): void {
+    const profile = this.findProfile(alert.profileId);
+    if (!profile?.discord?.announceChannelId) return;
+    void this.sendAnnouncement(
+      profile.discord.announceChannelId,
+      buildAlertEmbed(alert, this.config.discordEmbedTheme)
+    );
+  }
+
   syncAllChannelNames(): void {
     if (!this.renameQueue) return;
-    for (const snap of this.manager.getSnapshots(false)) {
-      const profile = this.manager.getProfile(snap.profileId);
+    for (const snap of this.getAllSnapshots(false)) {
+      const profile = this.findProfile(snap.profileId);
       if (profile?.discord?.statusChannelId) {
         const target = profile.discord.channelNames[snap.state];
         if (target) {
@@ -232,8 +333,8 @@ export class DiscordBotService {
   }
 
   async syncProfileChannel(profileId: string, immediate = false): Promise<DiscordSyncResult> {
-    const profile = this.manager.getProfile(profileId);
-    const snap = this.manager.getSnapshot(profileId);
+    const profile = this.findProfile(profileId);
+    const snap = this.findSnapshot(profileId);
     if (!profile || !snap) {
       return { ok: false, error: `找不到伺服器設定檔 (${profileId})` };
     }
@@ -333,9 +434,10 @@ export class DiscordBotService {
 
     if (interaction.commandName === 'status') {
       const embeds = this.buildStatusEmbeds(serverArg);
+      const matchedId = serverArg ? this.filterPublicSnapshots(serverArg)[0]?.profileId : undefined;
       await interaction.reply({
         embeds,
-        components: [buildStatusRefreshRow(serverArg)],
+        components: [buildStatusRefreshRow(matchedId)],
       });
       return;
     }
@@ -358,7 +460,8 @@ export class DiscordBotService {
       }
       const targetSnap = snaps[0]!;
       const playerArg = interaction.options.getString('player')?.trim();
-      const stats = this.manager.telemetry.getPlayerStats(targetSnap.profileId, 20);
+      const limit = playerArg ? 500 : 20;
+      const stats = this.manager.telemetry.getPlayerStats(targetSnap.profileId, limit);
       await interaction.reply({
         embeds: [buildStatsEmbed(targetSnap.name, stats, playerArg, this.config.discordEmbedTheme)],
       });
@@ -366,18 +469,18 @@ export class DiscordBotService {
     }
 
     if (interaction.commandName === 'start') {
+      const isAdmin = this.isAuthorizedAdmin(interaction);
       const snaps = this.filterPublicSnapshots(serverArg);
       const targetProfile = snaps[0]
-        ? this.manager.getProfile(snaps[0].profileId)
-        : serverArg
-          ? this.manager.getProfile(serverArg)
+        ? this.findProfile(snaps[0].profileId)
+        : isAdmin && serverArg
+          ? this.findProfile(serverArg)
           : undefined;
       if (!targetProfile) {
         await interaction.reply({ content: '找不到目標伺服器設定檔。', ephemeral: true });
         return;
       }
 
-      const isAdmin = this.isAuthorizedAdmin(interaction);
       const allowWake = targetProfile.smartOps?.allowDiscordWakeStart === true;
       if (!isAdmin && !allowWake) {
         await interaction.reply({
@@ -387,7 +490,7 @@ export class DiscordBotService {
         return;
       }
 
-      const snap = this.manager.getSnapshot(targetProfile.id);
+      const snap = this.findSnapshot(targetProfile.id);
       if (snap && snap.state !== 'offline') {
         await interaction.reply({
           content: `伺服器「${targetProfile.name}」目前狀態為 **${snap.state}**，無需重複啟動。`,
@@ -398,7 +501,13 @@ export class DiscordBotService {
 
       await interaction.deferReply();
       try {
-        await this.manager.startServer(targetProfile.id);
+        if (this.manager.getProfile(targetProfile.id)) {
+          await this.manager.startServer(targetProfile.id);
+        } else if (this.options.remoteProvider) {
+          await this.options.remoteProvider.startServer(targetProfile.id);
+        } else {
+          throw new Error('找不到目標伺服器');
+        }
         await interaction.editReply(`🚀 已啟動伺服器 **${targetProfile.name}**（\`${targetProfile.id}\`），請稍候伺服器載入完成！`);
       } catch (err) {
         await interaction.editReply(`啟動失敗：${err instanceof Error ? err.message : String(err)}`);
@@ -415,15 +524,35 @@ export class DiscordBotService {
         await interaction.reply({ content: '請指定伺服器 ID。', ephemeral: true });
         return;
       }
+      const isLocal = Boolean(this.manager.getProfile(serverArg));
+      const isRemote = Boolean(!isLocal && this.options.remoteProvider?.getProfile(serverArg));
+      if (!isLocal && !isRemote) {
+        await interaction.reply({ content: `找不到伺服器設定檔：\`${serverArg}\``, ephemeral: true });
+        return;
+      }
 
       await interaction.deferReply({ ephemeral: true });
       try {
         if (interaction.commandName === 'save') {
-          await this.manager.saveWorld(serverArg);
+          if (isLocal) await this.manager.saveWorld(serverArg);
+          else await this.options.remoteProvider!.saveWorld(serverArg);
           await interaction.editReply(`已送出 \`${serverArg}\` 存檔指令。`);
         } else {
           const seconds = interaction.options.getInteger('seconds') ?? 30;
-          void this.manager.stopServer(serverArg, { countdownSec: seconds });
+          const stopPromise = isLocal
+            ? this.manager.stopServer(serverArg, { countdownSec: seconds })
+            : this.options.remoteProvider!.stopServer(serverArg, { countdownSec: seconds });
+          void stopPromise.catch(async (err) => {
+            console.error(`[DiscordBot] /shutdown 執行失敗 (${serverArg}):`, err);
+            try {
+              await interaction.followUp({
+                content: `關服失敗：${err instanceof Error ? err.message : String(err)}`,
+                ephemeral: true,
+              });
+            } catch {
+              // ignore
+            }
+          });
           await interaction.editReply(`已啟動 \`${serverArg}\` 安全關服倒數（${seconds} 秒）。`);
         }
       } catch (err) {
@@ -444,7 +573,7 @@ export class DiscordBotService {
   }
 
   private filterPublicSnapshots(profileId?: string): ServerSnapshot[] {
-    const all = this.manager.getSnapshots(true);
+    const all = this.getAllSnapshots(true);
     if (!profileId) return all;
     return all.filter((s) => s.profileId === profileId || s.name.includes(profileId));
   }

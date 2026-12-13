@@ -43,7 +43,7 @@ export interface ShutdownRequest {
 
 /**
  * 通用遊戲伺服器適配器契約
- * 任何新遊戲只需實作此介面，即可無縫接入桌面 App、狀態網頁、Discord 機器人與備份系統。
+ * 任何新遊戲只需實作此介面，即可無縫接入桌面主控台、跨電腦節點協定、Discord 機器人與備份系統。
  */
 export interface GameAdapter {
   readonly kind: AdapterKind;

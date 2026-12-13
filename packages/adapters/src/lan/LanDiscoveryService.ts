@@ -429,7 +429,7 @@ export class LanDiscoveryService {
         const tcp = await probeTcpPort(host, port, 450);
         if (!tcp.reachable) return;
 
-        const mc = await pingMinecraftServer(host, port, 2000);
+        const mc = await pingMinecraftServer(host, port, 2000, { allowTcpFallback: false });
         if (!mc.reachable) return;
 
         const key = `${host}:${port}`;
@@ -554,6 +554,7 @@ export class LanDiscoveryService {
     });
 
     const onBound = () => {
+      if (this.beaconSocket !== socket) return;
       try {
         socket.setBroadcast(true);
         this.broadcastActive = true;
@@ -567,13 +568,18 @@ export class LanDiscoveryService {
     try {
       socket.bind(this.beaconPort, () => onBound());
       socket.once('error', () => {
-        // Fallback to ephemeral port for send-only broadcast if default port is busy
-        if (this.broadcastActive) return;
+        if (this.beaconSocket !== socket || this.broadcastActive) return;
+        try {
+          socket.close();
+        } catch {
+          // ignore
+        }
         try {
           const fallback = dgram.createSocket({ type: 'udp4', reuseAddr: true });
           this.beaconSocket = fallback;
           fallback.on('error', () => {});
           fallback.bind(0, () => {
+            if (this.beaconSocket !== fallback) return;
             try {
               fallback.setBroadcast(true);
               this.broadcastActive = true;
@@ -671,25 +677,38 @@ export class LanDiscoveryService {
     const nowMs = Date.now();
     const prev = this.peers.get(parsed.nodeId);
     const agentPort =
-      typeof parsed.agentPort === 'number' && parsed.agentPort > 0
+      typeof parsed.agentPort === 'number' &&
+      Number.isInteger(parsed.agentPort) &&
+      parsed.agentPort >= 1 &&
+      parsed.agentPort <= 65535
         ? parsed.agentPort
         : 3456;
     const servers = Array.isArray(parsed.servers)
-      ? parsed.servers.slice(0, 6).map((s) => ({
-          profileId: String(s.profileId || ''),
-          name: String(s.name || 'Server'),
-          adapter: (s.adapter || 'minecraft') as AdapterKind,
-          state: (s.state || 'offline') as ServerLifecycleState,
-          port: Number(s.port || 25565),
-          version: s.version,
-          motd: s.motd,
-          playerCount: Number(s.playerCount || 0),
-          maxPlayers: s.maxPlayers,
-          latencyMs: s.latencyMs,
-          cpuPercent: s.cpuPercent,
-          memoryMB: s.memoryMB,
-        }))
+      ? parsed.servers.slice(0, 6).map((s) => {
+          const rawPort = Number(s.port);
+          const safePort =
+            Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : 25565;
+          return {
+            profileId: String(s.profileId || ''),
+            name: String(s.name || 'Server'),
+            adapter: (s.adapter || 'minecraft') as AdapterKind,
+            state: (s.state || 'offline') as ServerLifecycleState,
+            port: safePort,
+            version: s.version,
+            motd: s.motd,
+            playerCount: Number.isFinite(Number(s.playerCount)) ? Number(s.playerCount) : 0,
+            maxPlayers: s.maxPlayers,
+            latencyMs: s.latencyMs,
+            cpuPercent: s.cpuPercent,
+            memoryMB: s.memoryMB,
+          };
+        })
       : [];
+
+    // Cap peer map against spoofed nodeId floods
+    if (!this.peers.has(parsed.nodeId) && this.peers.size >= 64) {
+      return;
+    }
 
     const peer: LanPeerNode & { lastSeenMs: number } = {
       nodeId: parsed.nodeId,
@@ -710,14 +729,22 @@ export class LanDiscoveryService {
     const probePort = peer.agentRunning
       ? peer.agentPort
       : peer.servers.find((s) => s.state === 'online')?.port;
-    if (probePort && (!prev || nowMs - prev.lastSeenMs > 4_000)) {
-      void probeTcpPort(senderIp, probePort, 1200).then((res) => {
-        if (!res.reachable || res.latencyMs == null) return;
-        const current = this.peers.get(peer.nodeId);
-        if (!current) return;
-        current.peerLatencyMs = res.latencyMs;
-        this.emitUpdate(false);
-      });
+    if (
+      probePort &&
+      Number.isInteger(probePort) &&
+      probePort >= 1 &&
+      probePort <= 65535 &&
+      (!prev || nowMs - prev.lastSeenMs > 4_000)
+    ) {
+      void probeTcpPort(senderIp, probePort, 1200)
+        .then((res) => {
+          if (!res.reachable || res.latencyMs == null) return;
+          const current = this.peers.get(peer.nodeId);
+          if (!current) return;
+          current.peerLatencyMs = res.latencyMs;
+          this.emitUpdate(false);
+        })
+        .catch(() => {});
     }
   }
 

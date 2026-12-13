@@ -118,9 +118,13 @@ export function extractCommandPlaceholders(template: string): string[] {
 }
 
 export function renderCommandLines(template: string, values: Record<string, string> = {}): string[] {
-  const substituted = String(template || '').replace(PLACEHOLDER_REGEX, (_m, rawKey: string) => {
+  const substituted = String(template || '').replace(PLACEHOLDER_REGEX, (match, rawKey: string) => {
     const key = rawKey.trim();
-    return values[key] ?? '';
+    if (!Object.hasOwn(values, key)) {
+      // Preserve JSON/SNBT braces like {"text":"hi"} when not supplied
+      return key.includes(':') ? match : '';
+    }
+    return String(values[key] ?? '').replace(/[\r\n]+/g, ' ');
   });
   return substituted
     .split(/\r?\n/)

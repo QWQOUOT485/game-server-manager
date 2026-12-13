@@ -106,35 +106,67 @@ export function loadEnvFile(rootDir: string): Record<string, string> {
   return parsed;
 }
 
+import { isPathInside, isValidProfileId, parseValidPort } from '../utils/path.js';
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+function toFiniteNumber(raw: unknown, fallback: number, min?: number, max?: number): number {
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  let val = Number.isFinite(n) ? n : fallback;
+  if (min !== undefined && val < min) val = min;
+  if (max !== undefined && val > max) val = max;
+  return val;
+}
+
 export function updateEnvValues(rootDir: string, updates: Record<string, string>): void {
+  fs.mkdirSync(rootDir, { recursive: true });
   const envPath = path.join(rootDir, '.env');
   let lines: string[] = [];
   if (fs.existsSync(envPath)) {
-    lines = fs.readFileSync(envPath, 'utf-8').split(/\r?\n/);
+    const raw = fs.readFileSync(envPath, 'utf-8');
+    lines = raw ? raw.split(/\r?\n/) : [];
   }
 
   const remaining = new Map<string, string>(Object.entries(updates));
-  const nextLines = lines.map((line) => {
+  const seenUpdated = new Set<string>();
+  const nextLines: string[] = [];
+  for (const line of lines) {
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) return line;
+    if (!trimmed || trimmed.startsWith('#')) {
+      nextLines.push(line);
+      continue;
+    }
     const eqIdx = trimmed.indexOf('=');
-    if (eqIdx <= 0) return line;
+    if (eqIdx <= 0) {
+      nextLines.push(line);
+      continue;
+    }
     const key = trimmed.slice(0, eqIdx).trim();
     if (remaining.has(key)) {
       const value = remaining.get(key) ?? '';
       remaining.delete(key);
+      seenUpdated.add(key);
       process.env[key] = value;
-      return `${key}=${formatEnvValue(value)}`;
+      nextLines.push(`${key}=${formatEnvValue(value)}`);
+    } else if (seenUpdated.has(key)) {
+      // Drop duplicate older occurrences so dotenv reads the updated value
+      continue;
+    } else {
+      nextLines.push(line);
     }
-    return line;
-  });
+  }
 
   for (const [key, value] of remaining.entries()) {
     process.env[key] = value;
     nextLines.push(`${key}=${formatEnvValue(value)}`);
   }
 
-  fs.writeFileSync(envPath, nextLines.join('\n').replace(/\n+$/, '\n'), 'utf-8');
+  const content = `${nextLines.join('\n').replace(/\n+$/, '')}\n`;
+  const tmpPath = `${envPath}.tmp-${process.pid}`;
+  fs.writeFileSync(tmpPath, content, 'utf-8');
+  fs.renameSync(tmpPath, envPath);
 }
 
 function formatEnvValue(value: string): string {
@@ -198,7 +230,7 @@ export function loadGlobalConfig(rootDir: string): GlobalRuntimeConfig {
     agentHost: (process.env.AGENT_HOST || '0.0.0.0').trim() || '0.0.0.0',
     agentPort,
     agentPairingKey: (process.env.AGENT_PAIRING_KEY || '').trim(),
-    pollIntervalMs: Math.max(3000, Number(process.env.STATUS_POLL_INTERVAL_MS || 5000)),
+    pollIntervalMs: toFiniteNumber(process.env.STATUS_POLL_INTERVAL_MS, 5000, 3000),
     autoCheckUpdates: process.env.AUTO_CHECK_UPDATES !== 'false',
     updateRepo: (process.env.UPDATE_REPO || 'QWQOUOT485/game-server-manager').trim(),
     githubUpdateToken: (process.env.GITHUB_UPDATE_TOKEN || '').trim(),
@@ -220,21 +252,21 @@ export function validateProfile(raw: unknown, fileLabel = 'profile'): ServerProf
     throw new Error(`${fileLabel}: unsupported adapter "${adapter}"`);
   }
 
-  const launchRaw = (obj.launch ?? {}) as Record<string, unknown>;
-  const networkRaw = (obj.network ?? {}) as Record<string, unknown>;
-  const backupRaw = (obj.backup ?? {}) as Record<string, unknown>;
-  const discordRaw = obj.discord as Record<string, unknown> | undefined;
-  const schedulesRaw = (obj.schedules ?? {}) as Record<string, unknown>;
-  const steamRaw = obj.steamUpdate as Record<string, unknown> | undefined;
-  const smartOpsRaw = obj.smartOps as Record<string, unknown> | undefined;
-  const publicInfoRaw = obj.publicInfo as Record<string, unknown> | undefined;
+  const launchRaw = isPlainObject(obj.launch) ? obj.launch : {};
+  const networkRaw = isPlainObject(obj.network) ? obj.network : {};
+  const backupRaw = isPlainObject(obj.backup) ? obj.backup : {};
+  const discordRaw = isPlainObject(obj.discord) ? obj.discord : undefined;
+  const schedulesRaw = isPlainObject(obj.schedules) ? obj.schedules : {};
+  const steamRaw = isPlainObject(obj.steamUpdate) ? obj.steamUpdate : undefined;
+  const smartOpsRaw = isPlainObject(obj.smartOps) ? obj.smartOps : undefined;
+  const publicInfoRaw = isPlainObject(obj.publicInfo) ? obj.publicInfo : undefined;
 
-  const channelNamesRaw = (discordRaw?.channelNames ?? {}) as Record<string, unknown>;
+  const channelNamesRaw = isPlainObject(discordRaw?.channelNames) ? discordRaw.channelNames : {};
   const defaults = DEFAULT_CHANNEL_NAMES(id);
 
   const broadcasts = Array.isArray(schedulesRaw.broadcasts)
     ? schedulesRaw.broadcasts
-        .filter((b): b is Record<string, unknown> => !!b && typeof b === 'object')
+        .filter((b): b is Record<string, unknown> => isPlainObject(b))
         .map((b) => ({
           cron: String(b.cron || '').trim(),
           message: String(b.message || '').trim(),
@@ -252,23 +284,20 @@ export function validateProfile(raw: unknown, fileLabel = 'profile'): ServerProf
       workingDir: String(launchRaw.workingDir || ''),
       executable: String(launchRaw.executable || ''),
       args: Array.isArray(launchRaw.args) ? launchRaw.args.map(String) : [],
-      startupTimeoutSec: Math.max(15, Number(launchRaw.startupTimeoutSec || 180)),
-      shutdownTimeoutSec: Math.max(15, Number(launchRaw.shutdownTimeoutSec || 120)),
+      startupTimeoutSec: toFiniteNumber(launchRaw.startupTimeoutSec, 180, 15),
+      shutdownTimeoutSec: toFiniteNumber(launchRaw.shutdownTimeoutSec, 120, 15),
     },
     network: {
-      host: String(networkRaw.host || '127.0.0.1'),
-      port: Number(networkRaw.port || DEFAULT_ADAPTER_PORT[adapter]),
+      host: String(networkRaw.host || '127.0.0.1').trim() || '127.0.0.1',
+      port: parseValidPort(networkRaw.port, DEFAULT_ADAPTER_PORT[adapter]) ?? DEFAULT_ADAPTER_PORT[adapter],
       protocol: networkRaw.protocol === 'udp' ? 'udp' : 'tcp',
     },
-    adapterOptions:
-      obj.adapterOptions && typeof obj.adapterOptions === 'object'
-        ? (obj.adapterOptions as Record<string, unknown>)
-        : {},
+    adapterOptions: isPlainObject(obj.adapterOptions) ? obj.adapterOptions : {},
     backup: {
       enabled: backupRaw.enabled === true,
       sourceDirs: Array.isArray(backupRaw.sourceDirs) ? backupRaw.sourceDirs.map(String) : [],
       outputDir: String(backupRaw.outputDir || ''),
-      maxKeep: Math.max(1, Number(backupRaw.maxKeep || 10)),
+      maxKeep: Math.floor(toFiniteNumber(backupRaw.maxKeep, 10, 1)),
       backupBeforeShutdown: backupRaw.backupBeforeShutdown === true,
       cronSchedule: backupRaw.cronSchedule ? String(backupRaw.cronSchedule).trim() : '',
     },
@@ -288,9 +317,9 @@ export function validateProfile(raw: unknown, fileLabel = 'profile'): ServerProf
         }
       : undefined,
     schedules: {
-      autoSaveIntervalMin: Math.max(0, Math.floor(Number(schedulesRaw.autoSaveIntervalMin || 0))),
+      autoSaveIntervalMin: Math.floor(toFiniteNumber(schedulesRaw.autoSaveIntervalMin, 0, 0)),
       restartCron: schedulesRaw.restartCron ? String(schedulesRaw.restartCron).trim() : '',
-      restartCountdownSec: Math.max(5, Math.floor(Number(schedulesRaw.restartCountdownSec || 60))),
+      restartCountdownSec: Math.floor(toFiniteNumber(schedulesRaw.restartCountdownSec, 60, 5)),
       restartMessage: String(
         schedulesRaw.restartMessage || '排程自動重啟，請盡快下線保存進度'
       ).trim(),
@@ -300,7 +329,7 @@ export function validateProfile(raw: unknown, fileLabel = 'profile'): ServerProf
     quickCommands: Array.isArray(obj.quickCommands)
       ? sanitizeQuickCommands(obj.quickCommands)
       : getDefaultQuickCommands(adapter),
-    ...(steamRaw && typeof steamRaw === 'object'
+    ...(steamRaw
       ? {
           steamUpdate: {
             enabled: steamRaw.enabled === true,
@@ -313,21 +342,21 @@ export function validateProfile(raw: unknown, fileLabel = 'profile'): ServerProf
           },
         }
       : {}),
-    ...(smartOpsRaw && typeof smartOpsRaw === 'object'
+    ...(smartOpsRaw
       ? {
           smartOps: {
             autoRestartOnCrash: smartOpsRaw.autoRestartOnCrash === true,
-            maxCrashRestarts: Math.max(1, Math.floor(Number(smartOpsRaw.maxCrashRestarts || 3))),
-            crashWindowMin: Math.max(1, Math.floor(Number(smartOpsRaw.crashWindowMin || 10))),
-            idleShutdownMin: Math.max(0, Math.floor(Number(smartOpsRaw.idleShutdownMin || 0))),
+            maxCrashRestarts: Math.floor(toFiniteNumber(smartOpsRaw.maxCrashRestarts, 3, 1)),
+            crashWindowMin: Math.floor(toFiniteNumber(smartOpsRaw.crashWindowMin, 10, 1)),
+            idleShutdownMin: Math.floor(toFiniteNumber(smartOpsRaw.idleShutdownMin, 0, 0)),
             allowDiscordWakeStart: smartOpsRaw.allowDiscordWakeStart === true,
-            alertMemoryThresholdMB: Math.max(0, Math.floor(Number(smartOpsRaw.alertMemoryThresholdMB || 0))),
-            alertLatencyThresholdMs: Math.max(0, Math.floor(Number(smartOpsRaw.alertLatencyThresholdMs || 0))),
-            alertDiskMinFreeGB: Math.max(0, Number(smartOpsRaw.alertDiskMinFreeGB || 0)),
+            alertMemoryThresholdMB: Math.floor(toFiniteNumber(smartOpsRaw.alertMemoryThresholdMB, 0, 0)),
+            alertLatencyThresholdMs: Math.floor(toFiniteNumber(smartOpsRaw.alertLatencyThresholdMs, 0, 0)),
+            alertDiskMinFreeGB: toFiniteNumber(smartOpsRaw.alertDiskMinFreeGB, 0, 0),
           },
         }
       : {}),
-    ...(publicInfoRaw && typeof publicInfoRaw === 'object'
+    ...(publicInfoRaw
       ? {
           publicInfo: {
             ...(publicInfoRaw.connectAddress
@@ -354,18 +383,28 @@ export function loadProfiles(profilesDir: string): ServerProfile[] {
     .filter((f) => f.endsWith('.json') && !f.endsWith('.example.json'))
     .sort();
 
-  const profiles: ServerProfile[] = [];
+  const byId = new Map<string, { profile: ServerProfile; isCanonical: boolean }>();
   for (const file of files) {
     const fullPath = path.join(profilesDir, file);
     try {
       const content = fs.readFileSync(fullPath, 'utf-8');
       const parsed = JSON.parse(content);
-      profiles.push(validateProfile(parsed, file));
+      const profile = validateProfile(parsed, file);
+      const isCanonical = file === `${profile.id}.json`;
+      const prev = byId.get(profile.id);
+      if (prev) {
+        console.warn(`[ConfigLoader] Duplicate profile id "${profile.id}" found in ${file}`);
+        if (!prev.isCanonical && isCanonical) {
+          byId.set(profile.id, { profile, isCanonical });
+        }
+      } else {
+        byId.set(profile.id, { profile, isCanonical });
+      }
     } catch (err) {
       console.error(`[ConfigLoader] Failed to load profile ${file}:`, err);
     }
   }
-  return profiles;
+  return Array.from(byId.values()).map((entry) => entry.profile);
 }
 
 export function saveProfile(profilesDir: string, profile: ServerProfile): ServerProfile {
@@ -377,7 +416,13 @@ export function saveProfile(profilesDir: string, profile: ServerProfile): Server
 }
 
 export function deleteProfileFile(profilesDir: string, profileId: string): boolean {
-  const target = path.join(profilesDir, `${profileId}.json`);
+  if (!isValidProfileId(profileId)) {
+    throw new Error(`無效的設定檔 ID: ${profileId}`);
+  }
+  const target = path.resolve(profilesDir, `${profileId}.json`);
+  if (!isPathInside(target, profilesDir, false)) {
+    throw new Error(`不安全的設定檔路徑: ${profileId}`);
+  }
   if (fs.existsSync(target)) {
     fs.unlinkSync(target);
     return true;

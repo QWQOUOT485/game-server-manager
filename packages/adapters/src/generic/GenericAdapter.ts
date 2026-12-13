@@ -50,7 +50,9 @@ export class GenericAdapter implements GameAdapter {
   }
 
   async sendCommand(_profile: ServerProfile, channel: CommandChannel, command: string): Promise<void> {
-    if (!channel.writeStdin(command)) {
+    const clean = command.replace(/[\r\n]+/g, ' ').trim();
+    if (!clean) return;
+    if (!channel.writeStdin(clean)) {
       throw new Error('伺服器未由本程式託管，無法送出標準輸入指令');
     }
   }
@@ -58,7 +60,7 @@ export class GenericAdapter implements GameAdapter {
   async broadcast(profile: ServerProfile, channel: CommandChannel, message: string): Promise<void> {
     const opts = profile.adapterOptions as GenericAdapterOptions;
     const prefix = opts.broadcastCommandPrefix ?? 'say ';
-    channel.writeStdin(`${prefix}${message}`);
+    channel.writeStdin(`${prefix}${message.replace(/[\r\n]+/g, ' ').trim()}`);
   }
 
   async saveWorld(profile: ServerProfile, channel: CommandChannel): Promise<void> {
@@ -75,8 +77,14 @@ export class GenericAdapter implements GameAdapter {
     request: ShutdownRequest
   ): Promise<void> {
     const opts = profile.adapterOptions as GenericAdapterOptions;
+    const prefix = opts.broadcastCommandPrefix ?? 'say ';
     if (request.countdownSec > 0) {
-      await this.broadcast(profile, channel, `${request.message} (${request.countdownSec}s)`);
+      const ok = channel.writeStdin(
+        `${prefix}${request.message.replace(/[\r\n]+/g, ' ').trim()} (${request.countdownSec}s)`
+      );
+      if (!ok) {
+        throw new Error('無法送出關服倒數指令：伺服器未由本程式託管');
+      }
       await sleep(request.countdownSec * 1000);
     }
     if (opts.saveCommand) {

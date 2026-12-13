@@ -23,12 +23,22 @@
     }
   }
 
+  let selectSeq = 0;
+
   async function selectProfile(profileId) {
+    const seq = ++selectSeq;
     G.state.activeProfileId = profileId;
     G.state.isNewDraft = false;
 
-    const history = await window.gsm.getConsoleHistory(profileId);
-    G.state.logs.set(profileId, history || []);
+    try {
+      const history = await window.gsm.getConsoleHistory(profileId);
+      if (seq !== selectSeq) return;
+      G.state.logs.set(profileId, history || []);
+    } catch (err) {
+      if (seq !== selectSeq) return;
+      G.state.logs.set(profileId, []);
+      G.showToast(`讀取主控台紀錄失敗：${err.message}`, 'error');
+    }
 
     const active = G.getActiveProfile();
     G.renderSidebar();
@@ -56,6 +66,10 @@
 
     document.getElementById('pill-agent')?.addEventListener('click', () => {
       switchTab('lan');
+    });
+
+    document.getElementById('pill-discord')?.addEventListener('click', () => {
+      switchTab('integrations');
     });
 
     document.getElementById('btn-new-profile').addEventListener('click', () => {
@@ -232,6 +246,17 @@
     window.gsm.onNodesUpdated?.((payload) => {
       G.state.nodes = payload?.nodes || [];
       G.state.remoteServers = payload?.remoteServers || [];
+      const activeRemoteIds = new Set(G.state.remoteServers.map((r) => r.remoteId));
+      for (const key of Array.from(G.state.snapshots.keys())) {
+        if (G.isRemoteServerId(key) && !activeRemoteIds.has(key)) {
+          G.state.snapshots.delete(key);
+        }
+      }
+      for (const key of Array.from(G.state.logs.keys())) {
+        if (G.isRemoteServerId(key) && !activeRemoteIds.has(key)) {
+          G.state.logs.delete(key);
+        }
+      }
       for (const rs of G.state.remoteServers) {
         if (rs?.snapshot?.profileId) {
           G.state.snapshots.set(rs.snapshot.profileId, rs.snapshot);
@@ -239,7 +264,7 @@
       }
       if (
         G.isRemoteServerId(G.state.activeProfileId) &&
-        !G.state.remoteServers.some((r) => r.remoteId === G.state.activeProfileId)
+        !activeRemoteIds.has(G.state.activeProfileId)
       ) {
         const nextId = G.state.profiles[0]?.id || G.state.remoteServers[0]?.remoteId || null;
         G.state.activeProfileId = nextId;
@@ -254,11 +279,15 @@
           G.renderQuickCommands();
         }
         G.renderPairedNodes?.();
+        void G.refreshLanTab?.();
         return;
       }
       G.renderSidebar();
       G.renderHeaderAndMetrics();
       G.renderPairedNodes?.();
+      if (document.getElementById('tab-lan')?.classList.contains('active')) {
+        void G.refreshLanTab?.();
+      }
     });
 
     const initial = await window.gsm.getInitialState();
@@ -278,8 +307,9 @@
 
     await G.loadGlobalForm();
 
-    if (G.state.profiles.length > 0) {
-      await selectProfile(G.state.profiles[0].id);
+    const firstId = G.state.profiles[0]?.id || G.state.remoteServers[0]?.remoteId || null;
+    if (firstId) {
+      await selectProfile(firstId);
     } else {
       G.renderSidebar();
       G.renderHeaderAndMetrics();

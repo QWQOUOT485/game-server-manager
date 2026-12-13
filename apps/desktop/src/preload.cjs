@@ -64,7 +64,8 @@ contextBridge.exposeInMainWorld('gsm', {
   getMetricsHistory: (profileId, rangeHours) =>
     ipcRenderer.invoke('gsm:getMetricsHistory', profileId, rangeHours),
   getPlayerStats: (profileId) => ipcRenderer.invoke('gsm:getPlayerStats', profileId),
-  detectSteamCmd: (customPath) => ipcRenderer.invoke('gsm:detectSteamCmd', customPath),
+  detectSteamCmd: (customPath, profileId) =>
+    ipcRenderer.invoke('gsm:detectSteamCmd', customPath, profileId),
   runSteamUpdate: (profileId) => ipcRenderer.invoke('gsm:runSteamUpdate', profileId),
 
   // App Auto-Updater

@@ -15,7 +15,15 @@ const lastSamples = new Map<number, CpuSample>();
  * Linux/macOS 透過 ps 讀取 RSS 與 CPU%。
  */
 export async function probeProcessMetrics(pid: number, uptimeSec?: number): Promise<ServerMetrics> {
-  if (!pid || pid <= 0) return { uptimeSec };
+  if (!Number.isInteger(pid) || pid <= 0) return { uptimeSec };
+
+  // Prune stale PID samples older than 2 minutes to prevent memory leak
+  const pruneCutoff = Date.now() - 120_000;
+  for (const [samplePid, sample] of lastSamples.entries()) {
+    if (sample.sampledAtMs < pruneCutoff) {
+      lastSamples.delete(samplePid);
+    }
+  }
 
   if (process.platform === 'win32') {
     return probeWindowsProcess(pid, uptimeSec);

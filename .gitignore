@@ -20,6 +20,7 @@ build/
 
 # Runtime Data, Logs & Backups
 data/
+gsm-data/
 logs/
 crash-logs/
 backups/

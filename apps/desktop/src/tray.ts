@@ -53,7 +53,7 @@ export class TrayController {
     this.tray.setToolTip(`Game Server Manager (${onlineCount}/${snaps.length} 運行中)`);
 
     const serverSubmenus: MenuItemConstructorOptions[] = snaps.map((s) => ({
-      label: `${stateEmoji(s.state)} ${s.name} (${s.playerCount}人)`,
+      label: `${stateEmoji(s.state)} ${s.name.replace(/&/g, '&&')} (${s.playerCount}人)`,
       submenu: [
         {
           label: '開啟伺服器',
@@ -131,9 +131,6 @@ export class TrayController {
 
   private showError(err: unknown): void {
     const msg = err instanceof Error ? err.message : String(err);
-    const win = this.deps.getWindow();
-    if (win && !win.isDestroyed()) {
-      dialog.showErrorBox('操作失敗', msg);
-    }
+    dialog.showErrorBox('操作失敗', msg);
   }
 }

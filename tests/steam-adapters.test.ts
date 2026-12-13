@@ -47,6 +47,12 @@ describe('Phase 6 Steam game adapters & SteamCMD', () => {
       playerName: 'Alice',
     });
     expect(byKind.get('valheim')!.parseConsoleLine(fakeProfile, 'Game server connected').type).toBe('ready');
+    expect(
+      byKind.get('valheim')!.parseConsoleLine(fakeProfile, 'Closing socket 76561198000000000')
+    ).toEqual({
+      type: 'player_leave',
+      playerName: '76561198000000000',
+    });
     expect(byKind.get('satisfactory')!.parseConsoleLine(fakeProfile, 'Join succeeded: Engineer')).toEqual({
       type: 'player_join',
       playerName: 'Engineer',

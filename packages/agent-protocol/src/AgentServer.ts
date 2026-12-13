@@ -6,9 +6,11 @@ import path from 'node:path';
 import { readMinecraftPlayerLists } from '@gsm/adapters';
 import {
   deleteMod,
-  importMods,
+  detectSteamCmd,
+  isValidProfileId,
   listLogFiles,
   listMods,
+  parseValidPort,
   readLogFile,
   readServerProperties,
   sleep,
@@ -26,8 +28,10 @@ export interface AgentServerOptions {
   pairingKey: string;
   role?: NodeRole;
   appVersion?: string;
+  rootDir?: string;
   crashLogsDir?: string;
   onClientsChange?: (count: number) => void;
+  onProfilesChanged?: () => void;
 }
 
 interface AuthFailRecord {
@@ -140,6 +144,7 @@ export class AgentServer {
   private readonly port: number;
   private readonly role: NodeRole;
   private readonly appVersion: string;
+  private readonly rootDir: string;
   private readonly crashLogsDir: string;
   private pairingKey: string;
 
@@ -155,8 +160,9 @@ export class AgentServer {
     this.host = opts.host || '0.0.0.0';
     this.port = opts.port ?? 3456;
     this.role = opts.role ?? 'agent';
-    this.appVersion = opts.appVersion || '0.5.0';
+    this.appVersion = opts.appVersion || '0.5.3';
     this.pairingKey = String(opts.pairingKey || '').trim();
+    this.rootDir = opts.rootDir || process.cwd();
     this.crashLogsDir = opts.crashLogsDir || '';
   }
 
@@ -190,7 +196,7 @@ export class AgentServer {
     if (this.server) return;
 
     this.bindEvents();
-    this.server = http.createServer((req, res) => {
+    const srv = http.createServer((req, res) => {
       void this.handleRequest(req, res).catch((err) => {
         const msg = err instanceof Error ? err.message : String(err);
         if (!res.headersSent) {
@@ -201,15 +207,21 @@ export class AgentServer {
       });
     });
 
-    await new Promise<void>((resolve, reject) => {
-      const srv = this.server!;
-      srv.once('error', reject);
-      srv.listen(this.port, this.host, () => {
-        srv.off('error', reject);
-        resolve();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        srv.once('error', reject);
+        srv.listen(this.port, this.host, () => {
+          srv.off('error', reject);
+          resolve();
+        });
       });
-    });
+    } catch (err) {
+      for (const cleanup of this.cleanups) cleanup();
+      this.cleanups.length = 0;
+      throw err;
+    }
 
+    this.server = srv;
     this.heartbeatTimer = setInterval(() => {
       this.broadcastEvent('heartbeat', {
         ts: Date.now(),
@@ -267,23 +279,53 @@ export class AgentServer {
     );
   }
 
+  private broadcastProfilesChanged(): void {
+    this.opts.onProfilesChanged?.();
+    this.broadcastEvent('profiles', {
+      profiles: this.manager.getProfiles(),
+      snapshots: this.manager.getSnapshots(false),
+    });
+  }
+
+  private removeSseClient(client: http.ServerResponse): void {
+    if (this.sseClients.delete(client)) {
+      this.opts.onClientsChange?.(this.sseClients.size);
+    }
+  }
+
   private broadcastEvent(event: string, data: unknown): void {
     if (this.sseClients.size === 0) return;
     const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-    for (const client of this.sseClients) {
+    for (const client of Array.from(this.sseClients)) {
+      if (client.writableEnded || client.destroyed) {
+        this.removeSseClient(client);
+        continue;
+      }
       try {
         client.write(payload);
       } catch {
-        this.sseClients.delete(client);
+        this.removeSseClient(client);
       }
     }
   }
 
   private checkAuth(req: http.IncomingMessage, res: http.ServerResponse): boolean {
-    if (!this.pairingKey) return true;
+    // Fail-closed: never allow unauthenticated control when pairingKey is empty
+    if (!this.pairingKey) {
+      sendJson(res, 503, { ok: false, error: '節點尚未設定配對金鑰，已拒絕未授權連線' });
+      return false;
+    }
 
     const ip = req.socket.remoteAddress || 'unknown';
     const now = Date.now();
+    // Prune expired lockout entries opportunistically
+    if (this.authFailures.size > 64) {
+      for (const [k, rec] of this.authFailures.entries()) {
+        if (rec.lockedUntilMs > 0 && rec.lockedUntilMs <= now) {
+          this.authFailures.delete(k);
+        }
+      }
+    }
     const record = this.authFailures.get(ip);
     if (record && record.lockedUntilMs > now) {
       sendJson(res, 429, { ok: false, error: '配對金鑰錯誤次數過多，請稍後再試' });
@@ -300,7 +342,8 @@ export class AgentServer {
       return true;
     }
 
-    const nextCount = (record?.count ?? 0) + 1;
+    const prevCount = record && record.lockedUntilMs > 0 && record.lockedUntilMs <= now ? 0 : (record?.count ?? 0);
+    const nextCount = prevCount + 1;
     this.authFailures.set(ip, {
       count: nextCount,
       lockedUntilMs: nextCount >= MAX_AUTH_FAILURES ? now + AUTH_LOCK_MS : 0,
@@ -310,7 +353,7 @@ export class AgentServer {
   }
 
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    const reqUrl = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    const reqUrl = new URL(req.url || '/', 'http://localhost');
     const pathname = reqUrl.pathname;
     const method = (req.method || 'GET').toUpperCase();
 
@@ -343,9 +386,16 @@ export class AgentServer {
       return;
     }
 
+    if (method === 'GET' && pathname === '/api/v1/agent/steamcmd') {
+      const customPath = reqUrl.searchParams.get('customPath') || undefined;
+      sendJson(res, 200, { ok: true, ...detectSteamCmd(this.rootDir, customPath) });
+      return;
+    }
+
     if (method === 'POST' && pathname === '/api/v1/agent/shutdown-all') {
       const body = await readJsonBody(req);
-      const countdownSec = Math.max(0, Math.min(300, Number(body.countdownSec ?? 10)));
+      const rawCountdown = Number(body.countdownSec ?? 10);
+      const countdownSec = Number.isFinite(rawCountdown) ? Math.max(0, Math.min(300, Math.floor(rawCountdown))) : 10;
       await this.manager.shutdownAllManaged(countdownSec);
       sendJson(res, 200, { ok: true });
       return;
@@ -369,25 +419,15 @@ export class AgentServer {
       };
       res.write(`event: init\ndata: ${JSON.stringify(initPayload)}\n\n`);
 
-      req.on('close', () => {
-        this.sseClients.delete(res);
-        this.opts.onClientsChange?.(this.sseClients.size);
-      });
-      return;
-    }
-
-    if (method === 'GET' && pathname === '/api/v1/servers') {
-      sendJson(res, 200, {
-        ok: true,
-        profiles: this.manager.getProfiles(),
-        snapshots: this.manager.getSnapshots(false),
-      });
+      res.on('error', () => this.removeSseClient(res));
+      req.on('close', () => this.removeSseClient(res));
       return;
     }
 
     if (method === 'POST' && pathname === '/api/v1/profiles') {
       const body = await readJsonBody(req);
       const saved = this.manager.upsertProfile(body as unknown as ServerProfile);
+      this.broadcastProfilesChanged();
       sendJson(res, 200, { ok: true, profile: saved });
       return;
     }
@@ -399,7 +439,17 @@ export class AgentServer {
       return;
     }
 
-    const profileId = decodeURIComponent(match[1]);
+    let profileId = '';
+    try {
+      profileId = decodeURIComponent(match[1]);
+    } catch {
+      sendJson(res, 400, { ok: false, error: '無效的 URL 編碼' });
+      return;
+    }
+    if (!isValidProfileId(profileId)) {
+      sendJson(res, 400, { ok: false, error: '無效的伺服器設定檔 ID' });
+      return;
+    }
     const sub = match[2] || '';
 
     if (method === 'DELETE' && !sub) {
@@ -407,6 +457,7 @@ export class AgentServer {
         reqUrl.searchParams.get('deleteFiles') === '1' ||
         reqUrl.searchParams.get('deleteFiles') === 'true';
       const removed = this.manager.removeProfile(profileId, { deleteFiles });
+      this.broadcastProfilesChanged();
       sendJson(res, 200, { ok: removed, deletedFiles: deleteFiles });
       return;
     }
@@ -553,7 +604,19 @@ export class AgentServer {
         ? body.updates
         : body) as Record<string, string>;
       const result = writeServerProperties(profile.launch.workingDir, updates);
-      sendJson(res, 200, result);
+      let syncedNetworkPort: number | undefined;
+      if (profile.adapter === 'minecraft' && result.changedKeys.includes('server-port')) {
+        const nextPort = parseValidPort(updates['server-port']);
+        if (nextPort && nextPort !== profile.network.port) {
+          this.manager.upsertProfile({
+            ...profile,
+            network: { ...profile.network, port: nextPort },
+          });
+          syncedNetworkPort = nextPort;
+          this.broadcastProfilesChanged();
+        }
+      }
+      sendJson(res, 200, { ...result, ...(syncedNetworkPort ? { syncedNetworkPort } : {}) });
       return;
     }
 
@@ -563,7 +626,7 @@ export class AgentServer {
         sendJson(res, 404, { ok: false, error: '找不到伺服器設定檔' });
         return;
       }
-      sendJson(res, 200, { ok: true, mods: listMods(profile.launch.workingDir) });
+      sendJson(res, 200, { ok: true, ...listMods(profile.launch.workingDir) });
       return;
     }
 
@@ -583,25 +646,19 @@ export class AgentServer {
       return;
     }
 
-    if (method === 'POST' && sub === 'mods/import') {
-      const profile = this.manager.getProfile(profileId);
-      if (!profile) {
-        sendJson(res, 404, { ok: false, error: '找不到伺服器設定檔' });
-        return;
-      }
-      const body = await readJsonBody(req);
-      const paths = Array.isArray(body.sourcePaths) ? body.sourcePaths.map(String) : [];
-      sendJson(res, 200, { ok: true, ...importMods(profile.launch.workingDir, paths) });
-      return;
-    }
-
     if (method === 'DELETE' && sub.startsWith('mods/')) {
       const profile = this.manager.getProfile(profileId);
       if (!profile) {
         sendJson(res, 404, { ok: false, error: '找不到伺服器設定檔' });
         return;
       }
-      const fileName = decodeURIComponent(sub.slice('mods/'.length));
+      let fileName = '';
+      try {
+        fileName = decodeURIComponent(sub.slice('mods/'.length));
+      } catch {
+        sendJson(res, 400, { ok: false, error: '無效的模組檔名編碼' });
+        return;
+      }
       sendJson(res, 200, { ok: deleteMod(profile.launch.workingDir, fileName) });
       return;
     }

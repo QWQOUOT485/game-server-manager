@@ -173,6 +173,10 @@
                 try {
                   const saved = await window.gsm.upsertProfile({ ...p, enabled: false });
                   G.syncUpsertedProfile(saved);
+                  if (G.state.activeProfileId === saved.id) {
+                    const cb = document.getElementById('pf-enabled');
+                    if (cb) cb.checked = false;
+                  }
                   G.renderSidebar();
                   G.renderHeaderAndMetrics();
                   G.showToast(`已斷開「${p.name}」連線`, 'info');
@@ -188,6 +192,10 @@
                 try {
                   const saved = await window.gsm.upsertProfile({ ...p, enabled: true });
                   G.syncUpsertedProfile(saved);
+                  if (G.state.activeProfileId === saved.id) {
+                    const cb = document.getElementById('pf-enabled');
+                    if (cb) cb.checked = true;
+                  }
                   G.renderSidebar();
                   G.renderHeaderAndMetrics();
                   G.showToast(`已重新連線「${p.name}」`, 'success');
@@ -467,13 +475,24 @@
     const btnRestart = document.getElementById('btn-restart');
     const btnStop = document.getElementById('btn-stop');
 
-    if (!profile) {
+    if (!profile || G.state.isNewDraft) {
       nameEl.textContent = G.state.isNewDraft ? '新增伺服器設定檔' : '尚未選擇伺服器';
       pillEl.className = 'state-pill offline';
+      pillEl.querySelector('.dot').className = 'dot offline';
       stateTextEl.textContent = '—';
       managedTag.classList.add('hidden');
-      subtitleEl.textContent = '請在右側建立或於左側選擇一個伺服器設定檔';
+      subtitleEl.textContent = G.state.isNewDraft
+        ? '請在下方填寫新伺服器設定後按下儲存'
+        : '請在右側建立或於左側選擇一個伺服器設定檔';
       [btnStart, btnSave, btnBackup, btnRestart, btnStop].forEach((b) => (b.disabled = true));
+      document.getElementById('metric-state').textContent = '—';
+      document.getElementById('metric-state-sub').textContent = '等待選擇';
+      document.getElementById('metric-players').textContent = '—';
+      document.getElementById('metric-players-list').textContent = '—';
+      document.getElementById('metric-resources').textContent = '—';
+      document.getElementById('metric-uptime').textContent = '—';
+      document.getElementById('metric-version').textContent = '—';
+      document.getElementById('metric-latency').textContent = '—';
       return;
     }
 
@@ -501,9 +520,10 @@
       ? `遠端機台 ${remoteMeta.nodeName} (${remoteMeta.nodeHost}:${remoteMeta.nodePort}) · Port ${activePort}`
       : `${profile.adapter.toUpperCase()} · ${profile.network.host}:${activePort} (${profile.network.protocol.toUpperCase()}) · ${profile.launch.workingDir || '未設定路徑'}`;
 
-    btnStart.disabled = st !== 'offline';
+    const isMonitorOnly = !profile._remoteNode && !(profile.launch?.workingDir || '').trim() && !(profile.launch?.executable || '').trim();
+    btnStart.disabled = st !== 'offline' || isMonitorOnly;
     btnSave.disabled = st === 'offline';
-    btnBackup.disabled = !profile.backup?.enabled;
+    btnBackup.disabled = !profile.backup?.enabled || Boolean(snap?.backingUp);
     btnRestart.disabled = st === 'offline' || st === 'closing';
     btnStop.disabled = st === 'offline' || st === 'closing';
 
@@ -661,6 +681,8 @@
     document.getElementById('btn-backup').addEventListener('click', async () => {
       const id = G.state.activeProfileId;
       if (!id) return;
+      const btn = document.getElementById('btn-backup');
+      if (btn) btn.disabled = true;
       try {
         G.showToast('開始建立世界備份，請稍候...');
         const rec = await window.gsm.createBackup(id);
@@ -668,6 +690,11 @@
         await G.refreshBackups();
       } catch (err) {
         G.showToast(err.message, 'error');
+      } finally {
+        if (btn) {
+          const p = G.getActiveProfile();
+          btn.disabled = !p?.backup?.enabled;
+        }
       }
     });
 
@@ -752,7 +779,19 @@
       if (e.key === 'Escape') {
         closeProfileMenu();
         closeServerActionModal();
+        document.getElementById('modal-shutdown')?.classList.add('hidden');
+        document.getElementById('modal-quickcmd-params')?.classList.add('hidden');
+        document.getElementById('modal-quickcmd-mgr')?.classList.add('hidden');
       }
+    });
+    document.getElementById('modal-shutdown')?.querySelector('.modal-backdrop')?.addEventListener('click', () => {
+      document.getElementById('modal-shutdown')?.classList.add('hidden');
+    });
+    document.getElementById('modal-quickcmd-params')?.querySelector('.modal-backdrop')?.addEventListener('click', () => {
+      document.getElementById('modal-quickcmd-params')?.classList.add('hidden');
+    });
+    document.getElementById('modal-quickcmd-mgr')?.querySelector('.modal-backdrop')?.addEventListener('click', () => {
+      document.getElementById('modal-quickcmd-mgr')?.classList.add('hidden');
     });
     document.getElementById('profile-list')?.addEventListener('scroll', closeProfileMenu);
     window.addEventListener('resize', closeProfileMenu);

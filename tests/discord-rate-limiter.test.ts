@@ -112,4 +112,72 @@ describe('DiscordBotService.syncProfileChannel', () => {
       fs.rmSync(rootDir, { recursive: true, force: true });
     }
   });
+
+  it('resolves remote node:: profiles via remoteProvider instead of throwing missing profile error', async () => {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsm-dc-remote-'));
+    try {
+      const config = loadGlobalConfig(rootDir);
+      const manager = new ServerManager(config);
+      const baseProfile = validateProfile({
+        id: 'cobblemon-602',
+        name: 'Remote Cobblemon',
+        adapter: 'minecraft',
+        launch: { workingDir: '', executable: '', args: [] },
+        discord: {
+          statusChannelId: '123456789012345678',
+          channelNames: {
+            online: '🟢開',
+            starting: '🟠啟動中',
+            closing: '🟡關閉中',
+            offline: '🔴關',
+          },
+        },
+      });
+      const remoteProfile = { ...baseProfile, id: 'node::3f751909::cobblemon-602' };
+
+      const bot = new DiscordBotService(manager, config, {
+        remoteProvider: {
+          getProfiles: () => [remoteProfile],
+          getProfile: (id) => (id === remoteProfile.id ? remoteProfile : undefined),
+          getSnapshots: () => [
+            {
+              profileId: remoteProfile.id,
+              name: remoteProfile.name,
+              adapter: remoteProfile.adapter,
+              state: 'online',
+              managedByApp: true,
+              playerCount: 0,
+              players: [],
+              port: 25565,
+              updatedAt: new Date().toISOString(),
+            },
+          ],
+          getSnapshot: (id) =>
+            id === remoteProfile.id
+              ? {
+                  profileId: remoteProfile.id,
+                  name: remoteProfile.name,
+                  adapter: remoteProfile.adapter,
+                  state: 'online',
+                  managedByApp: true,
+                  playerCount: 0,
+                  players: [],
+                  port: 25565,
+                  updatedAt: new Date().toISOString(),
+                }
+              : undefined,
+          startServer: async () => {},
+          stopServer: async () => {},
+          saveWorld: async () => {},
+        },
+      });
+
+      const res = await bot.syncProfileChannel(remoteProfile.id, true);
+      expect(res.ok).toBe(false);
+      expect(res.error).not.toContain('找不到伺服器設定檔');
+      expect(res.error).toContain('尚未連線就緒');
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -103,6 +103,7 @@ const smartOpsGuard = new SmartOpsGuard(manager);
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
+let quitPromptInFlight = false;
 let latestUpdateCheck: UpdateCheckResult | null = null;
 let updateStartupTimer: NodeJS.Timeout | null = null;
 let updateIntervalTimer: NodeJS.Timeout | null = null;
@@ -121,6 +122,11 @@ const agentServer = new AgentServer(manager, {
   appVersion: currentAppVersion,
   crashLogsDir: config.crashLogsDir,
   onClientsChange: () => {
+    sendToRenderer('agent:stateUpdated', getAgentUiState());
+    refreshTray();
+  },
+  onProfilesChanged: () => {
+    scheduler.reloadProfiles();
     sendToRenderer('agent:stateUpdated', getAgentUiState());
     refreshTray();
   },
@@ -258,24 +264,29 @@ async function runAutoUpdateCheck(includeSkipped = false): Promise<UpdateCheckRe
 }
 
 async function handleSafeQuit(): Promise<void> {
-  if (isQuitting) return;
+  if (isQuitting || quitPromptInFlight) return;
   if (manager.hasRunningManagedServers()) {
-    showWindow();
-    const res = await dialog.showMessageBox(mainWindow!, {
-      type: 'warning',
-      buttons: ['安全存檔並關服後離開', '縮小至系統匣繼續運作', '取消'],
-      defaultId: 0,
-      cancelId: 2,
-      title: '尚有伺服器正在運行',
-      message: '偵測到本機仍有遊戲伺服器運行中。',
-      detail: '直接結束會中斷存檔保護！建議先安全存檔關服。',
-    });
-    if (res.response === 2) return;
-    if (res.response === 1) {
-      mainWindow?.hide();
-      return;
+    quitPromptInFlight = true;
+    try {
+      showWindow();
+      const res = await dialog.showMessageBox(mainWindow!, {
+        type: 'warning',
+        buttons: ['安全存檔並關服後離開', '縮小至系統匣繼續運作', '取消'],
+        defaultId: 0,
+        cancelId: 2,
+        title: '尚有伺服器正在運行',
+        message: '偵測到本機仍有遊戲伺服器運行中。',
+        detail: '直接結束會中斷存檔保護！建議先安全存檔關服。',
+      });
+      if (res.response === 2) return;
+      if (res.response === 1) {
+        mainWindow?.hide();
+        return;
+      }
+      await manager.shutdownAllManaged(10);
+    } finally {
+      quitPromptInFlight = false;
     }
-    await manager.shutdownAllManaged(10);
   }
   isQuitting = true;
   if (updateStartupTimer) clearTimeout(updateStartupTimer);
@@ -430,12 +441,25 @@ function registerIpc(): void {
   ipcMain.handle('agent:upsertProfile', (_evt, partial: Partial<ServerProfile>) => {
     const id = String(partial.id || '').trim();
     const existing = manager.getProfile(id);
+    const defaultBackupDir = path.join(rootDir, 'backups', id);
+    const nextBackup = existing?.backup
+      ? {
+          ...existing.backup,
+          outputDir: existing.backup.outputDir?.trim() || defaultBackupDir,
+        }
+      : {
+          enabled: true,
+          sourceDirs: ['world'],
+          outputDir: defaultBackupDir,
+          maxKeep: 10,
+          backupBeforeShutdown: false,
+        };
     const saved = manager.upsertProfile({
       id,
       name: String(partial.name || id).trim(),
       adapter: partial.adapter || existing?.adapter || 'minecraft',
-      enabled: true,
-      publicVisible: true,
+      enabled: existing?.enabled ?? true,
+      publicVisible: existing?.publicVisible ?? true,
       launch: {
         workingDir: String(partial.launch?.workingDir || '').trim(),
         executable: String(partial.launch?.executable || '').trim(),
@@ -444,18 +468,17 @@ function registerIpc(): void {
         shutdownTimeoutSec: existing?.launch.shutdownTimeoutSec ?? 180,
       },
       network: {
-        host: String(partial.network?.host || '127.0.0.1').trim(),
-        port: Number(partial.network?.port || 25565),
-        protocol: partial.network?.protocol === 'udp' ? 'udp' : 'tcp',
+        host: String(partial.network?.host || existing?.network.host || '127.0.0.1').trim(),
+        port: Number(partial.network?.port || existing?.network.port || 25565),
+        protocol:
+          partial.network?.protocol === 'udp' || partial.network?.protocol === 'tcp'
+            ? partial.network.protocol
+            : existing?.network.protocol || 'tcp',
       },
       adapterOptions: existing?.adapterOptions || {},
-      backup: existing?.backup || {
-        enabled: true,
-        sourceDirs: ['world'],
-        outputDir: '',
-        maxKeep: 10,
-        backupBeforeShutdown: false,
-      },
+      backup: nextBackup,
+      discord: existing?.discord,
+      publicInfo: existing?.publicInfo,
       schedules: existing?.schedules,
       quickCommands: existing?.quickCommands,
       steamUpdate: existing?.steamUpdate,
@@ -560,8 +583,6 @@ void app.whenReady().then(async () => {
   manager.startMonitoring();
   scheduler.start();
   smartOpsGuard.start();
-  await agentServer.start();
-  lanDiscovery.start();
 
   manager.events.on('server:snapshotUpdated', () => {
     sendToRenderer('agent:stateUpdated', getAgentUiState());
@@ -575,6 +596,17 @@ void app.whenReady().then(async () => {
   registerIpc();
   createWindow();
   initTray();
+
+  try {
+    await agentServer.start();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('[AgentServer] Failed to start:', msg);
+    dialog.showErrorBox('GSM 接收器啟動失敗', `無法啟動 Agent 網路服務 (Port ${config.agentPort})：\n${msg}`);
+  }
+  lanDiscovery.start();
+  sendToRenderer('agent:stateUpdated', getAgentUiState());
+  refreshTray();
 
   if (config.autoCheckUpdates !== false) {
     updateStartupTimer = setTimeout(() => void runAutoUpdateCheck(false), 6000);

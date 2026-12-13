@@ -29,6 +29,7 @@ import {
   type SteamUpdateResult,
 } from './SteamCmdManager.js';
 import { TelemetryStore } from './TelemetryStore.js';
+import { isSameOrParent, normalizePathForCompare } from '../utils/path.js';
 import { sleep } from '../utils/time.js';
 
 interface ManagedServerRuntime {
@@ -43,6 +44,8 @@ interface ManagedServerRuntime {
   startupTimer?: NodeJS.Timeout;
   closingTimer?: NodeJS.Timeout;
   isOperationBusy: boolean;
+  generation: number;
+  readyInFlight: boolean;
 }
 
 export interface StopOptions {
@@ -56,19 +59,6 @@ export interface RemoveProfileOptions {
   deleteFiles?: boolean;
 }
 
-function normalizeForCompare(p: string): string {
-  const resolved = path.resolve(p);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-}
-
-function isSameOrParent(candidate: string, target: string): boolean {
-  const cand = normalizeForCompare(candidate);
-  const tgt = normalizeForCompare(target);
-  if (cand === tgt) return true;
-  const rel = path.relative(cand, tgt);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
-}
-
 export function validateDeletableWorkingDir(
   workingDir: string,
   rootDir: string,
@@ -80,7 +70,7 @@ export function validateDeletableWorkingDir(
     throw new Error('此伺服器設定檔未設定工作目錄路徑，無法刪除伺服器檔案');
   }
 
-  const resolved = path.resolve(trimmed);
+  let resolved = path.resolve(trimmed);
   if (!fs.existsSync(resolved)) {
     throw new Error(`找不到伺服器資料夾：${resolved}`);
   }
@@ -88,35 +78,54 @@ export function validateDeletableWorkingDir(
   if (!stat.isDirectory()) {
     throw new Error(`指定的工作目錄不是資料夾：${resolved}`);
   }
+  try {
+    resolved = fs.realpathSync(resolved);
+  } catch {
+    throw new Error(`無法解析伺服器資料夾實際路徑：${resolved}`);
+  }
 
   const root = path.parse(resolved).root;
-  if (normalizeForCompare(resolved) === normalizeForCompare(root)) {
+  if (normalizePathForCompare(resolved) === normalizePathForCompare(root)) {
     throw new Error(`拒絕刪除磁碟根目錄：${resolved}`);
   }
 
   const protectedDirs = [os.homedir(), os.tmpdir(), process.cwd(), rootDir].filter(Boolean);
   for (const pd of protectedDirs) {
-    if (isSameOrParent(resolved, pd)) {
+    let resolvedPd = path.resolve(pd);
+    try {
+      if (fs.existsSync(resolvedPd)) resolvedPd = fs.realpathSync(resolvedPd);
+    } catch {
+      // keep resolvedPd
+    }
+    if (isSameOrParent(resolved, resolvedPd)) {
       throw new Error(`安全防護已拒絕刪除系統或程式重要目錄：${resolved}`);
     }
   }
 
-  const systemDirs =
+  const criticalOsSubtrees =
     process.platform === 'win32'
       ? [
           path.join(root, 'Windows'),
-          path.join(root, 'Windows', 'System32'),
           path.join(root, 'Program Files'),
           path.join(root, 'Program Files (x86)'),
           path.join(root, 'ProgramData'),
-          path.join(root, 'Users'),
           path.join(root, 'Boot'),
           path.join(root, 'Recovery'),
         ]
-      : ['/usr', '/etc', '/var', '/bin', '/sbin', '/home', '/root'];
+      : ['/usr', '/etc', '/var', '/bin', '/sbin'];
 
-  for (const sd of systemDirs) {
-    if (normalizeForCompare(resolved) === normalizeForCompare(sd)) {
+  for (const sd of criticalOsSubtrees) {
+    if (
+      normalizePathForCompare(resolved) === normalizePathForCompare(sd) ||
+      isSameOrParent(sd, resolved)
+    ) {
+      throw new Error(`安全防護已拒絕刪除系統目錄：${resolved}`);
+    }
+  }
+
+  const exactSystemDirs = process.platform === 'win32' ? [path.join(root, 'Users')] : ['/home', '/root'];
+  for (const sd of exactSystemDirs) {
+    if (normalizePathForCompare(resolved) === normalizePathForCompare(sd)) {
       throw new Error(`安全防護已拒絕刪除系統目錄：${resolved}`);
     }
   }
@@ -125,7 +134,12 @@ export function validateDeletableWorkingDir(
     if (p.id === targetProfileId) continue;
     const otherDir = p.launch?.workingDir?.trim();
     if (!otherDir) continue;
-    const otherResolved = path.resolve(otherDir);
+    let otherResolved = path.resolve(otherDir);
+    try {
+      if (fs.existsSync(otherResolved)) otherResolved = fs.realpathSync(otherResolved);
+    } catch {
+      // keep resolved path
+    }
     if (isSameOrParent(resolved, otherResolved) || isSameOrParent(otherResolved, resolved)) {
       throw new Error(
         `此資料夾與其他伺服器「${p.name}」共用或互為上下層目錄，已拒絕刪除以避免誤刪`
@@ -138,7 +152,7 @@ export function validateDeletableWorkingDir(
 
 export class ServerManager {
   public readonly events = new TypedEventBus();
-  public readonly backups = new BackupManager();
+  public readonly backups: BackupManager;
   public readonly telemetry: TelemetryStore;
 
   private readonly adapters = new Map<AdapterKind, GameAdapter>();
@@ -147,6 +161,7 @@ export class ServerManager {
   private isPolling = false;
 
   constructor(private readonly config: GlobalRuntimeConfig) {
+    this.backups = new BackupManager(path.join(config.rootDir, 'backups'));
     this.telemetry = new TelemetryStore(path.join(config.rootDir, 'data', 'telemetry.json'));
   }
 
@@ -170,9 +185,18 @@ export class ServerManager {
       loadedIds.add(profile.id);
       const existing = this.servers.get(profile.id);
       if (existing) {
+        const launchChanged =
+          existing.profile.adapter !== profile.adapter ||
+          existing.profile.launch.workingDir !== profile.launch.workingDir ||
+          existing.profile.launch.executable !== profile.launch.executable;
+        if (existing.profile.network.port !== profile.network.port) {
+          existing.detectedPort = undefined;
+        }
         existing.profile = profile;
-        const detectedVersion =
-          existing.snapshot.version || this.adapters.get(profile.adapter)?.detectInstalledVersion?.(profile);
+        existing.generation += 1;
+        const detectedVersion = launchChanged
+          ? this.adapters.get(profile.adapter)?.detectInstalledVersion?.(profile)
+          : existing.snapshot.version || this.adapters.get(profile.adapter)?.detectInstalledVersion?.(profile);
         existing.snapshot = {
           ...existing.snapshot,
           name: profile.name,
@@ -188,6 +212,7 @@ export class ServerManager {
     // 只移除未在執行中的已刪除 profile
     for (const [id, rt] of this.servers.entries()) {
       if (!loadedIds.has(id) && !rt.runner.isRunning) {
+        this.clearTimers(rt);
         this.servers.delete(id);
       }
     }
@@ -208,7 +233,12 @@ export class ServerManager {
     const existing = this.servers.get(saved.id);
     if (existing) {
       const portChanged = existing.profile.network.port !== saved.network.port;
+      const launchChanged =
+        existing.profile.adapter !== saved.adapter ||
+        existing.profile.launch.workingDir !== saved.launch.workingDir ||
+        existing.profile.launch.executable !== saved.launch.executable;
       existing.profile = saved;
+      existing.generation += 1;
       if (portChanged) {
         existing.detectedPort = undefined;
       }
@@ -217,7 +247,7 @@ export class ServerManager {
         existing.closing = undefined;
         existing.trackedPlayers.clear();
         existing.lastProbeError = undefined;
-        this.updateSnapshot(existing, {
+        const offlinePatch: Partial<ServerSnapshot> = {
           name: saved.name,
           adapter: saved.adapter,
           state: 'offline',
@@ -230,11 +260,18 @@ export class ServerManager {
           metrics: undefined,
           closing: undefined,
           port: saved.network.port,
-        });
-        this.transitionState(existing, 'offline');
+        };
+        if (existing.state !== 'offline') {
+          this.updateSnapshot(existing, offlinePatch);
+          this.transitionState(existing, 'offline');
+        } else {
+          this.updateSnapshot(existing, offlinePatch);
+          this.events.emit('server:snapshotUpdated', existing.snapshot);
+        }
       } else {
-        const detectedVersion =
-          existing.snapshot.version || this.adapters.get(saved.adapter)?.detectInstalledVersion?.(saved);
+        const detectedVersion = launchChanged
+          ? this.adapters.get(saved.adapter)?.detectInstalledVersion?.(saved)
+          : existing.snapshot.version || this.adapters.get(saved.adapter)?.detectInstalledVersion?.(saved);
         existing.snapshot = {
           ...existing.snapshot,
           name: saved.name,
@@ -256,6 +293,12 @@ export class ServerManager {
     const rt = this.servers.get(profileId);
     if (rt && rt.runner.isRunning) {
       throw new Error('伺服器仍在執行中，請先安全關服再刪除設定檔');
+    }
+    if (rt && rt.isOperationBusy) {
+      throw new Error('伺服器正在執行其他作業中，請稍候再刪除');
+    }
+    if (this.backups.isBackingUp(profileId)) {
+      throw new Error('伺服器正在執行備份中，請待備份完成後再刪除');
     }
     if (options?.deleteFiles === true) {
       if (rt && (rt.state === 'online' || rt.state === 'starting' || rt.state === 'closing')) {
@@ -317,81 +360,100 @@ export class ServerManager {
 
   async startServer(profileId: string): Promise<ServerSnapshot> {
     const rt = this.requireRuntime(profileId);
+    if (rt.isOperationBusy) {
+      throw new Error(`伺服器「${rt.profile.name}」正在執行其他作業中，請稍候再試`);
+    }
     if (rt.runner.isRunning || rt.state === 'starting' || rt.state === 'closing') {
       throw new Error(`伺服器「${rt.profile.name}」目前狀態為 ${rt.state}，無法重複啟動`);
     }
 
-    const adapter = this.getAdapter(rt.profile.adapter);
-    const channel = this.makeCommandChannel(rt);
+    rt.isOperationBusy = true;
+    try {
+      const adapter = this.getAdapter(rt.profile.adapter);
+      const channel = this.makeCommandChannel(rt);
 
-    // 啟動前先確認是不是已經被外部手動啟動了
-    const preProbe = await adapter.probeStatus(rt.profile, channel);
-    if (preProbe.reachable) {
-      this.updateSnapshot(rt, {
-        managedByApp: false,
-        version: preProbe.version,
-        motd: preProbe.motd,
-        players: preProbe.players ?? [],
-        playerCount: preProbe.playerCount ?? (preProbe.players?.length ?? 0),
-        maxPlayers: preProbe.maxPlayers,
-        latencyMs: preProbe.latencyMs,
-      });
-      this.transitionState(rt, 'online');
-      throw new Error(`偵測到伺服器「${rt.profile.name}」已在 Port ${rt.profile.network.port} 運行中（外部啟動），不重複啟動`);
-    }
+      // 啟動前先確認是不是已經被外部手動啟動了
+      const preProbe = await adapter.probeStatus(rt.profile, channel);
+      if (preProbe.reachable) {
+        this.updateSnapshot(rt, {
+          managedByApp: false,
+          version: preProbe.version,
+          motd: preProbe.motd,
+          players: preProbe.players ?? [],
+          playerCount: preProbe.playerCount ?? (preProbe.players?.length ?? 0),
+          maxPlayers: preProbe.maxPlayers,
+          latencyMs: preProbe.latencyMs,
+        });
+        this.transitionState(rt, 'online');
+        throw new Error(`偵測到伺服器「${rt.profile.name}」已在 Port ${rt.profile.network.port} 運行中（外部啟動），不重複啟動`);
+      }
 
-    if (!rt.profile.launch.executable || !rt.profile.launch.workingDir) {
-      throw new Error(
-        '此設定檔未設定本機執行檔路徑（跨電腦遠端監控模式），請在伺服器主機端啟動或開啟對方遠端管理頁。'
-      );
-    }
-
-    const spec = adapter.buildLaunchSpec(rt.profile);
-    rt.trackedPlayers.clear();
-    rt.closing = undefined;
-    rt.detectedPort = undefined;
-    rt.lastProbeError = undefined;
-
-    this.pushSystemLog(rt, `正在啟動「${rt.profile.name}」(${spec.command})`);
-
-    const pid = rt.runner.start(spec, {
-      onLine: (evt) => {
-        this.events.emit('server:consoleLog', evt);
-        this.handleConsoleLine(rt, adapter, evt.line);
-      },
-      onSpawnError: (err) => {
-        this.pushSystemLog(rt, `啟動失敗: ${err.message}`, 'error');
-        this.clearTimers(rt);
-        rt.closing = undefined;
-        this.updateSnapshot(rt, { managedByApp: false, pid: undefined, metrics: undefined, closing: undefined });
-        this.transitionState(rt, 'offline');
-      },
-      onExit: (code, signal) => {
-        this.handleProcessExit(rt, code, signal);
-      },
-    });
-
-    this.updateSnapshot(rt, {
-      managedByApp: true,
-      pid,
-      players: [],
-      playerCount: 0,
-      closing: undefined,
-    });
-    this.transitionState(rt, 'starting');
-
-    // 啟動逾時防護
-    rt.startupTimer = setTimeout(() => {
-      if (rt.state === 'starting') {
-        this.pushSystemLog(
-          rt,
-          `啟動等待已超過 ${rt.profile.launch.startupTimeoutSec} 秒，將持續透過網路探測確認狀態`,
-          'warn'
+      if (!rt.profile.launch.executable || !rt.profile.launch.workingDir) {
+        throw new Error(
+          '此設定檔未設定本機執行檔路徑（純監控模式），請在伺服器主機端或透過「機台看板」配對接收器節點後啟動。'
         );
       }
-    }, rt.profile.launch.startupTimeoutSec * 1000);
 
-    return rt.snapshot;
+      const spec = adapter.buildLaunchSpec(rt.profile);
+      rt.trackedPlayers.clear();
+      rt.closing = undefined;
+      rt.detectedPort = undefined;
+      rt.lastProbeError = undefined;
+      rt.readyInFlight = false;
+      rt.generation += 1;
+
+      this.pushSystemLog(rt, `正在啟動「${rt.profile.name}」(${spec.command})`);
+
+      const pid = rt.runner.start(spec, {
+        onLine: (evt) => {
+          this.events.emit('server:consoleLog', evt);
+          this.handleConsoleLine(rt, adapter, evt.line);
+        },
+        onSpawnError: (err) => {
+          this.pushSystemLog(rt, `啟動失敗: ${err.message}`, 'error');
+          this.clearTimers(rt);
+          rt.closing = undefined;
+          rt.generation += 1;
+          this.updateSnapshot(rt, {
+            managedByApp: false,
+            pid: undefined,
+            metrics: undefined,
+            closing: undefined,
+            probeError: undefined,
+          });
+          this.transitionState(rt, 'offline');
+        },
+        onExit: (code, signal) => {
+          this.handleProcessExit(rt, code, signal);
+        },
+      });
+
+      this.updateSnapshot(rt, {
+        managedByApp: true,
+        pid,
+        players: [],
+        playerCount: 0,
+        closing: undefined,
+        probeError: undefined,
+      });
+      this.transitionState(rt, 'starting');
+
+      // 啟動逾時防護
+      rt.startupTimer = setTimeout(() => {
+        if (rt.state === 'starting') {
+          this.pushSystemLog(
+            rt,
+            `啟動等待已超過 ${rt.profile.launch.startupTimeoutSec} 秒，將持續透過網路探測確認狀態`,
+            'warn'
+          );
+        }
+      }, rt.profile.launch.startupTimeoutSec * 1000);
+      rt.startupTimer.unref?.();
+
+      return rt.snapshot;
+    } finally {
+      rt.isOperationBusy = false;
+    }
   }
 
   async stopServer(profileId: string, options: StopOptions = {}): Promise<ServerSnapshot> {
@@ -418,6 +480,8 @@ export class ServerManager {
 
     rt.isOperationBusy = true;
     try {
+      this.clearTimers(rt);
+      rt.generation += 1;
       const until = new Date(Date.now() + countdownSec * 1000).toISOString();
       rt.closing = { until, message, isRestart };
       this.updateSnapshot(rt, { closing: rt.closing });
@@ -462,6 +526,7 @@ export class ServerManager {
         rt.closingTimer = setTimeout(() => {
           void this.pollSingleServer(rt);
         }, (countdownSec + 15) * 1000);
+        rt.closingTimer.unref?.();
       }
 
       return rt.snapshot;
@@ -472,6 +537,12 @@ export class ServerManager {
 
   async restartServer(profileId: string, options: Omit<StopOptions, 'isRestart'> = {}): Promise<ServerSnapshot> {
     const rt = this.requireRuntime(profileId);
+    if (rt.isOperationBusy) {
+      throw new Error(`伺服器「${rt.profile.name}」正在執行其他作業中`);
+    }
+    if (!rt.runner.isRunning && rt.state !== 'offline') {
+      throw new Error('外部啟動的伺服器不支援自動重啟，請先執行安全關服後再手動啟動');
+    }
     if (rt.state !== 'offline' || rt.runner.isRunning) {
       await this.stopServer(profileId, { ...options, isRestart: true });
     }
@@ -583,38 +654,52 @@ export class ServerManager {
       throw new Error('請先設定伺服器工作目錄或 Steam 安裝目錄');
     }
 
+    if (rt.isOperationBusy) {
+      throw new Error(`伺服器「${rt.profile.name}」正在執行其他作業中，無法同時執行 SteamCMD 更新`);
+    }
+
     if (rt.runner.isRunning) {
       this.pushSystemLog(rt, 'SteamCMD 更新前，正在安全倒數關閉伺服器...');
       await this.stopServer(profileId, {
         countdownSec: 15,
         message: '伺服器即將進行 SteamCMD 版本更新，請先下線保存進度',
         isRestart: false,
-        skipPreShutdownBackup: !steamCfg.backupBeforeUpdate,
+        skipPreShutdownBackup: true,
       });
-    } else if (steamCfg.backupBeforeUpdate && rt.profile.backup.enabled) {
-      this.pushSystemLog(rt, 'SteamCMD 更新前，正在自動備份世界檔案...');
-      await this.createBackup(profileId, 'pre-shutdown');
+      if (rt.runner.isRunning) {
+        throw new Error('伺服器尚未完全關閉，已中止 SteamCMD 更新以避免覆寫執行中檔案');
+      }
     }
 
-    const args = buildSteamCmdArgs(steamCfg, installDir);
-    this.pushSystemLog(rt, `開始執行 SteamCMD 更新 (AppID: ${steamCfg.appId})...`);
-    const result = await runSteamCmdProcess(detected.executablePath, args, (line) => {
-      this.pushSystemLog(rt, `[SteamCMD] ${line}`);
-      onLine?.(line);
-    });
+    rt.isOperationBusy = true;
+    try {
+      if (steamCfg.backupBeforeUpdate && rt.profile.backup.enabled) {
+        this.pushSystemLog(rt, 'SteamCMD 更新前，正在自動備份世界檔案...');
+        await this.createBackup(profileId, 'pre-shutdown');
+      }
 
-    if (result.ok) {
-      this.pushSystemLog(rt, `SteamCMD 更新完成 (AppID: ${steamCfg.appId})`);
-    } else {
-      this.pushSystemLog(rt, `SteamCMD 更新結束但回傳錯誤碼 (${result.exitCode ?? 'null'})`, 'error');
+      const args = buildSteamCmdArgs(steamCfg, installDir);
+      this.pushSystemLog(rt, `開始執行 SteamCMD 更新 (AppID: ${steamCfg.appId})...`);
+      const result = await runSteamCmdProcess(detected.executablePath, args, (line) => {
+        this.pushSystemLog(rt, `[SteamCMD] ${line}`);
+        onLine?.(line);
+      });
+
+      if (result.ok) {
+        this.pushSystemLog(rt, `SteamCMD 更新完成 (AppID: ${steamCfg.appId})`);
+      } else {
+        this.pushSystemLog(rt, `SteamCMD 更新結束但回傳錯誤碼 (${result.exitCode ?? 'null'})`, 'error');
+      }
+
+      return {
+        ...result,
+        executablePath: detected.executablePath,
+        appId: steamCfg.appId,
+        installDir,
+      };
+    } finally {
+      rt.isOperationBusy = false;
     }
-
-    return {
-      ...result,
-      executablePath: detected.executablePath,
-      appId: steamCfg.appId,
-      installDir,
-    };
   }
 
   /**
@@ -649,13 +734,12 @@ export class ServerManager {
   private async pollSingleServer(rt: ManagedServerRuntime): Promise<void> {
     const adapter = this.adapters.get(rt.profile.adapter);
     if (!adapter) return;
+    const pollGen = rt.generation;
 
     const channel = this.makeCommandChannel(rt);
-    const effectiveProfile =
-      rt.detectedPort && rt.detectedPort !== rt.profile.network.port
-        ? { ...rt.profile, network: { ...rt.profile.network, port: rt.detectedPort } }
-        : rt.profile;
+    const effectiveProfile = this.getEffectiveProfile(rt);
     const probe = await adapter.probeStatus(effectiveProfile, channel);
+    if (rt.generation !== pollGen) return;
 
     if (probe.reachable) {
       rt.lastProbeError = undefined;
@@ -673,6 +757,9 @@ export class ServerManager {
 
     const pid = rt.runner.pid;
     const metrics = pid ? await probeProcessMetrics(pid, rt.runner.uptimeSec) : undefined;
+    if (rt.generation !== pollGen) return;
+    const livePid = rt.runner.isRunning ? pid : undefined;
+    const liveMetrics = rt.runner.isRunning ? metrics : undefined;
 
     // 合併玩家列表：若探測有回傳玩家名單優先採用，否則保留主控台即時追蹤的名單
     const trackedList = Array.from(rt.trackedPlayers.values());
@@ -723,7 +810,7 @@ export class ServerManager {
 
     this.updateSnapshot(rt, {
       managedByApp: rt.runner.isRunning,
-      pid,
+      pid: livePid,
       version: probe.version ?? rt.snapshot.version,
       motd: probe.motd ?? rt.snapshot.motd,
       players: nextState === 'offline' ? [] : players,
@@ -736,7 +823,7 @@ export class ServerManager {
         nextState === 'offline'
           ? rt.profile.network.port
           : (probe.resolvedPort ?? rt.detectedPort ?? rt.profile.network.port),
-      metrics,
+      metrics: liveMetrics,
       closing: rt.closing,
     });
 
@@ -809,6 +896,8 @@ export class ServerManager {
     rt.closing = undefined;
     rt.detectedPort = undefined;
     rt.lastProbeError = undefined;
+    rt.readyInFlight = false;
+    rt.generation += 1;
 
     this.updateSnapshot(rt, {
       managedByApp: false,
@@ -816,6 +905,7 @@ export class ServerManager {
       players: [],
       playerCount: 0,
       latencyMs: undefined,
+      probeError: undefined,
       port: rt.profile.network.port,
       metrics: undefined,
       closing: undefined,
@@ -852,43 +942,51 @@ export class ServerManager {
   }
 
   private async handleServerReady(rt: ManagedServerRuntime): Promise<void> {
-    if (rt.state !== 'starting') return;
-    this.clearTimers(rt);
-    this.pushSystemLog(rt, `伺服器「${rt.profile.name}」啟動完成！`);
+    if (rt.state !== 'starting' || rt.readyInFlight) return;
+    rt.readyInFlight = true;
+    try {
+      this.clearTimers(rt);
+      this.pushSystemLog(rt, `伺服器「${rt.profile.name}」啟動完成！`);
 
-    const adapter = this.adapters.get(rt.profile.adapter);
-    if (adapter) {
-      const channel = this.makeCommandChannel(rt);
-      const effectiveProfile =
-        rt.detectedPort && rt.detectedPort !== rt.profile.network.port
-          ? { ...rt.profile, network: { ...rt.profile.network, port: rt.detectedPort } }
-          : rt.profile;
-      try {
-        const probe = await adapter.probeStatus(effectiveProfile, channel);
-        const pid = rt.runner.pid;
-        const metrics = pid ? await probeProcessMetrics(pid, rt.runner.uptimeSec) : undefined;
-        if (rt.state !== 'starting') return;
-        const trackedList = Array.from(rt.trackedPlayers.values());
-        const players = probe.players && probe.players.length > 0 ? probe.players : trackedList;
-        this.updateSnapshot(rt, {
-          managedByApp: rt.runner.isRunning,
-          pid,
-          version: probe.version ?? rt.snapshot.version,
-          motd: probe.motd ?? rt.snapshot.motd,
-          players,
-          playerCount: probe.playerCount ?? players.length,
-          maxPlayers: probe.maxPlayers ?? rt.snapshot.maxPlayers,
-          latencyMs: probe.reachable ? probe.latencyMs : undefined,
-          port: probe.resolvedPort ?? rt.detectedPort ?? rt.profile.network.port,
-          metrics,
-        });
-      } catch {
-        // Ignore probe errors during transition to online; regular polling will retry.
+      const adapter = this.adapters.get(rt.profile.adapter);
+      if (adapter) {
+        const channel = this.makeCommandChannel(rt);
+        const effectiveProfile = this.getEffectiveProfile(rt);
+        try {
+          const probe = await adapter.probeStatus(effectiveProfile, channel);
+          const pid = rt.runner.pid;
+          const metrics = pid ? await probeProcessMetrics(pid, rt.runner.uptimeSec) : undefined;
+          if (rt.state !== 'starting') return;
+          const trackedList = Array.from(rt.trackedPlayers.values());
+          const players = probe.players && probe.players.length > 0 ? probe.players : trackedList;
+          this.updateSnapshot(rt, {
+            managedByApp: rt.runner.isRunning,
+            pid,
+            version: probe.version ?? rt.snapshot.version,
+            motd: probe.motd ?? rt.snapshot.motd,
+            players,
+            playerCount: probe.playerCount ?? players.length,
+            maxPlayers: probe.maxPlayers ?? rt.snapshot.maxPlayers,
+            latencyMs: probe.reachable ? probe.latencyMs : undefined,
+            port: probe.resolvedPort ?? rt.detectedPort ?? rt.profile.network.port,
+            metrics,
+          });
+        } catch {
+          // Ignore probe errors during transition to online; regular polling will retry.
+        }
       }
-    }
 
-    if (rt.state !== 'starting') return;
-    this.transitionState(rt, 'online');
+      if (rt.state !== 'starting') return;
+      this.transitionState(rt, 'online');
+    } finally {
+      rt.readyInFlight = false;
+    }
+  }
+
+  private getEffectiveProfile(rt: ManagedServerRuntime): ServerProfile {
+    return rt.detectedPort && rt.detectedPort !== rt.profile.network.port
+      ? { ...rt.profile, network: { ...rt.profile.network, port: rt.detectedPort } }
+      : rt.profile;
   }
 
   private createRuntime(profile: ServerProfile): ManagedServerRuntime {
@@ -899,6 +997,8 @@ export class ServerManager {
       state: 'offline',
       trackedPlayers: new Map(),
       isOperationBusy: false,
+      generation: 0,
+      readyInFlight: false,
       snapshot: {
         profileId: profile.id,
         name: profile.name,

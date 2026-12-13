@@ -16,7 +16,7 @@
   - [x] `CrashGuard`：統一異常捕捉與診斷紀錄（`crash-logs/`）。
 - [x] 建立 `@gsm/adapters`：
   - [x] `MinecraftAdapter`（首發主力）：
-    - Java 子程序啟動（完整支援 `d:\pokemone\sever` 內建 JRE 與自訂 JVM 參數）
+    - Java 子程序啟動（完整支援 `<server-dir>` 內建 JRE 與自訂 JVM 參數）
     - TCP `25565` Server List Ping（原生解析狀態、版本、MOTD、線上人數與玩家清單）
     - 主控台解析（精準偵測 `Done (...)!`、玩家進出、存檔完成）
     - 安全倒數關服（`say` → `save-all flush` → `stop`）與熱備份鉤子（`save-off` / `save-on`）

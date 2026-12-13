@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
+import { StringDecoder } from 'node:string_decoder';
 import type { LaunchSpec } from '../adapters/GameAdapter.js';
 import type { ConsoleLogEvent, LogLevel } from '../events/EventBus.js';
 
@@ -29,6 +30,7 @@ export class ProcessRunner {
   private readonly maxBufferLines: number;
   private readonly logHistory: ConsoleLogEvent[] = [];
   private exitWaiters: Array<(result: { code: number | null; signal: NodeJS.Signals | null }) => void> = [];
+  private lastExit: { code: number | null; signal: NodeJS.Signals | null } = { code: 0, signal: null };
 
   constructor(
     private readonly profileId: string,
@@ -38,7 +40,7 @@ export class ProcessRunner {
   }
 
   get isRunning(): boolean {
-    return this.child !== null && this.child.exitCode === null && !this.child.killed;
+    return this.child !== null && this.child.exitCode === null && this.child.signalCode === null;
   }
 
   get pid(): number | undefined {
@@ -91,12 +93,32 @@ export class ProcessRunner {
 
     this.child = child;
     this.startedAt = Date.now();
+    this.lastExit = { code: null, signal: null };
 
+    // Prevent unhandled EPIPE crash if server exits while stdin.write is in flight
+    child.stdin.on('error', () => {});
+
+    const stdoutDecoder = new StringDecoder('utf8');
+    const stderrDecoder = new StringDecoder('utf8');
     let stdoutRemainder = '';
     let stderrRemainder = '';
+    let settled = false;
+
+    const emitFinalLine = (raw: string, isStderr: boolean) => {
+      const clean = stripAnsi(raw).trimEnd();
+      if (!clean) return;
+      const evt: ConsoleLogEvent = {
+        profileId: this.profileId,
+        timestamp: new Date().toISOString(),
+        level: classifyLogLevel(clean, isStderr),
+        line: clean,
+      };
+      this.recordLine(evt);
+      callbacks.onLine(evt);
+    };
 
     const emitLines = (chunk: Buffer, isStderr: boolean) => {
-      const text = chunk.toString('utf-8');
+      const text = isStderr ? stderrDecoder.write(chunk) : stdoutDecoder.write(chunk);
       const combined = (isStderr ? stderrRemainder : stdoutRemainder) + text;
       const parts = combined.split(/\r?\n/);
       const tail = parts.pop() ?? '';
@@ -107,16 +129,7 @@ export class ProcessRunner {
       }
 
       for (const rawLine of parts) {
-        const clean = stripAnsi(rawLine).trimEnd();
-        if (!clean) continue;
-        const evt: ConsoleLogEvent = {
-          profileId: this.profileId,
-          timestamp: new Date().toISOString(),
-          level: classifyLogLevel(clean, isStderr),
-          line: clean,
-        };
-        this.recordLine(evt);
-        callbacks.onLine(evt);
+        emitFinalLine(rawLine, isStderr);
       }
     };
 
@@ -124,39 +137,28 @@ export class ProcessRunner {
     child.stderr.on('data', (chunk: Buffer) => emitLines(chunk, true));
 
     child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
       this.child = null;
       this.startedAt = null;
+      this.lastExit = { code: null, signal: null };
       this.flushExitWaiters(null, null);
       callbacks.onSpawnError(err);
     });
 
-    child.on('exit', (code, signal) => {
-      if (stdoutRemainder.trim()) {
-        const clean = stripAnsi(stdoutRemainder).trimEnd();
-        const evt: ConsoleLogEvent = {
-          profileId: this.profileId,
-          timestamp: new Date().toISOString(),
-          level: classifyLogLevel(clean, false),
-          line: clean,
-        };
-        this.recordLine(evt);
-        callbacks.onLine(evt);
-      }
-      if (stderrRemainder.trim()) {
-        const clean = stripAnsi(stderrRemainder).trimEnd();
-        const evt: ConsoleLogEvent = {
-          profileId: this.profileId,
-          timestamp: new Date().toISOString(),
-          level: 'error',
-          line: clean,
-        };
-        this.recordLine(evt);
-        callbacks.onLine(evt);
-      }
+    // Listen on 'close' so stdout/stderr pipes finish draining final crash stack traces
+    child.on('close', (code, signal) => {
+      if (settled) return;
+      settled = true;
+      stdoutRemainder += stdoutDecoder.end();
+      stderrRemainder += stderrDecoder.end();
+      if (stdoutRemainder.trim()) emitFinalLine(stdoutRemainder, false);
+      if (stderrRemainder.trim()) emitFinalLine(stderrRemainder, true);
       stdoutRemainder = '';
       stderrRemainder = '';
       this.child = null;
       this.startedAt = null;
+      this.lastExit = { code, signal };
       this.flushExitWaiters(code, signal);
       callbacks.onExit(code, signal);
     });
@@ -168,19 +170,24 @@ export class ProcessRunner {
     if (!this.isRunning || !this.child || !this.child.stdin.writable) {
       return false;
     }
-    this.child.stdin.write(`${command}\n`, 'utf-8');
-    return true;
+    try {
+      this.child.stdin.write(`${command}\n`, 'utf-8');
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   waitForExit(timeoutMs: number): Promise<{ exited: boolean; code: number | null; signal: NodeJS.Signals | null }> {
     if (!this.isRunning) {
-      return Promise.resolve({ exited: true, code: 0, signal: null });
+      return Promise.resolve({ exited: true, code: this.lastExit.code, signal: this.lastExit.signal });
     }
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.exitWaiters = this.exitWaiters.filter((w) => w !== onExit);
         resolve({ exited: false, code: null, signal: null });
       }, timeoutMs);
+      timer.unref?.();
 
       const onExit = (result: { code: number | null; signal: NodeJS.Signals | null }) => {
         clearTimeout(timer);
@@ -188,18 +195,6 @@ export class ProcessRunner {
       };
       this.exitWaiters.push(onExit);
     });
-  }
-
-  /**
-   * 僅在安全關服逾時且使用者明確要求強制終止時才呼叫
-   */
-  forceKill(): boolean {
-    if (!this.isRunning || !this.child) return false;
-    try {
-      return this.child.kill('SIGKILL');
-    } catch {
-      return false;
-    }
   }
 
   private recordLine(evt: ConsoleLogEvent): void {

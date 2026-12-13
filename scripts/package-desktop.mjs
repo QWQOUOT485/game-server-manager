@@ -227,6 +227,7 @@ async function main() {
   ];
   const saved = [];
 
+  let succeeded = false;
   try {
     for (const t of dataTargets) {
       if (fs.existsSync(t.dir)) {
@@ -256,8 +257,12 @@ async function main() {
       includeDiscord: false,
     });
 
-    // Restore backed-up gsm-data AFTER packaging (never included in release zip)
-    for (const item of saved) {
+    // Restore backed-up gsm-data AFTER packaging (prioritize new master dir over legacy-master)
+    const restoreOrder = [...saved].sort((a, b) => {
+      const rank = (k) => (k === 'master' ? 0 : k === 'agent' ? 1 : 2);
+      return rank(a.key) - rank(b.key);
+    });
+    for (const item of restoreOrder) {
       const targetDir =
         item.key === 'agent'
           ? path.join(releaseDir, 'agent', 'win-unpacked', 'gsm-data')
@@ -267,11 +272,17 @@ async function main() {
       }
     }
 
-    console.log('\n[Package] 雙版本綠色免安裝封裝完成（已取消 portable.exe）！');
+    succeeded = true;
+    console.log('\n[Package] 雙版本綠色免安裝封裝完成！');
     console.log(`  主控端: ${path.join(releaseDir, 'master', 'win-unpacked')}`);
     console.log(`  接收器: ${path.join(releaseDir, 'agent', 'win-unpacked')}`);
+  } catch (err) {
+    console.error(`[Package] 封裝失敗，已保留 gsm-data 備份於：${backupRoot}`);
+    throw err;
   } finally {
-    fs.rmSync(backupRoot, { recursive: true, force: true });
+    if (succeeded) {
+      fs.rmSync(backupRoot, { recursive: true, force: true });
+    }
   }
 }
 

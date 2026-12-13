@@ -97,6 +97,34 @@ export function buildCapacityBar(current: number, max: number, width = 10): stri
   return `\`[${'█'.repeat(filled)}${'░'.repeat(empty)}]\` ${pct}%`;
 }
 
+function truncate(text: string, max: number): string {
+  const s = String(text ?? '');
+  return s.length > max ? `${s.slice(0, Math.max(0, max - 1))}…` : s;
+}
+
+function safeTimestampDate(raw?: string): Date | null {
+  if (!raw) return null;
+  const ms = new Date(raw).getTime();
+  return Number.isFinite(ms) ? new Date(ms) : null;
+}
+
+function formatPlayerTokens(players: Array<{ name: string; level?: number }>, maxChars = 980): string {
+  const parts: string[] = [];
+  let len = 0;
+  for (let i = 0; i < players.length; i += 1) {
+    const p = players[i]!;
+    const token = p.level != null ? `\`${p.name}\` (Lv.${p.level})` : `\`${p.name}\``;
+    const nextLen = len + (parts.length > 0 ? 2 : 0) + token.length;
+    if (nextLen > maxChars) {
+      parts.push(`…等共 ${players.length} 位`);
+      break;
+    }
+    parts.push(token);
+    len = nextLen;
+  }
+  return parts.join('  ');
+}
+
 export function buildStatusEmbed(
   snap: ServerSnapshot,
   theme?: Partial<DiscordEmbedTheme>
@@ -105,18 +133,23 @@ export function buildStatusEmbed(
   const isLive = snap.state === 'online' || snap.state === 'closing';
   const embed = new EmbedBuilder()
     .setColor(palette[snap.state])
-    .setAuthor({ name: `Game Server Manager • ${snap.adapter.toUpperCase()}` })
-    .setTitle(`${STATE_EMOJI[snap.state]} ${snap.name}`)
-    .setFooter({ text: `ID: ${snap.profileId} • 即時探測` })
-    .setTimestamp(new Date(snap.checkedAt));
+    .setAuthor({ name: truncate(`Game Server Manager • ${snap.adapter.toUpperCase()}`, 256) })
+    .setTitle(truncate(`${STATE_EMOJI[snap.state]} ${snap.name}`, 256))
+    .setFooter({ text: truncate(`ID: ${snap.profileId} • 即時探測`, 2048) });
+
+  const checkedDate = safeTimestampDate(snap.checkedAt);
+  if (checkedDate) embed.setTimestamp(checkedDate);
 
   if (snap.state === 'closing' && snap.closing) {
-    const unixSec = Math.floor(new Date(snap.closing.until).getTime() / 1000);
+    const untilDate = safeTimestampDate(snap.closing.until);
     const action = snap.closing.isRestart ? '重啟' : '關閉';
-    const notice = snap.closing.message ? `\n> 📢 ${snap.closing.message}` : '';
-    embed.setDescription(`⚠️ **預計 <t:${unixSec}:R> 安全${action}**${notice}`);
+    const notice = snap.closing.message ? `\n> 📢 ${truncate(snap.closing.message, 400)}` : '';
+    const whenText = untilDate
+      ? `<t:${Math.floor(untilDate.getTime() / 1000)}:R>`
+      : '即將';
+    embed.setDescription(truncate(`⚠️ **預計 ${whenText} 安全${action}**${notice}`, 4096));
   } else if (snap.motd) {
-    embed.setDescription(`> ✨ ${snap.motd}`);
+    embed.setDescription(truncate(`> ✨ ${snap.motd}`, 4096));
   }
 
   const playersValue =
@@ -149,13 +182,9 @@ export function buildStatusEmbed(
   }
 
   if (snap.players.length > 0) {
-    const shown = snap.players
-      .slice(0, 20)
-      .map((p) => (p.level != null ? `\`${p.name}\` (Lv.${p.level})` : `\`${p.name}\``));
-    const extra = snap.players.length > 20 ? ` …等共 ${snap.players.length} 位` : '';
     embed.addFields({
       name: '🎮 在線玩家',
-      value: `${shown.join('  ')}${extra}`,
+      value: formatPlayerTokens(snap.players.slice(0, 40), 960),
       inline: false,
     });
   }
@@ -181,17 +210,14 @@ export function buildPlayersEmbed(
     const countLabel = s.maxPlayers != null ? `${s.playerCount}/${s.maxPlayers}` : `${s.playerCount}`;
     const listText =
       s.players.length > 0
-        ? s.players
-            .slice(0, 25)
-            .map((p) => (p.level != null ? `\`${p.name}\` (Lv.${p.level})` : `\`${p.name}\``))
-            .join('  ')
+        ? formatPlayerTokens(s.players.slice(0, 40), 960)
         : s.state === 'online'
           ? '目前無人上線'
           : `（${STATE_LABEL[s.state]}）`;
 
     embed.addFields({
-      name: `${STATE_EMOJI[s.state]} ${s.name} (${countLabel}${latencyTag})`,
-      value: listText,
+      name: truncate(`${STATE_EMOJI[s.state]} ${s.name} (${countLabel}${latencyTag})`, 256),
+      value: truncate(listText, 1024),
     });
   }
 
@@ -199,7 +225,8 @@ export function buildPlayersEmbed(
 }
 
 export function buildStatusRefreshRow(profileId?: string): ActionRowBuilder<ButtonBuilder> {
-  const customId = profileId ? `${REFRESH_BUTTON_PREFIX}:${profileId}` : REFRESH_BUTTON_PREFIX;
+  const rawCustomId = profileId ? `${REFRESH_BUTTON_PREFIX}:${profileId}` : REFRESH_BUTTON_PREFIX;
+  const customId = rawCustomId.length <= 100 ? rawCustomId : REFRESH_BUTTON_PREFIX;
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder()
       .setCustomId(customId)

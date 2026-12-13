@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDefaultAdapters } from '@gsm/adapters';
@@ -14,6 +15,16 @@ import { DiscordBotService } from '@gsm/discord-bot';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = process.env.GSM_ROOT_DIR || path.resolve(__dirname, '../../..');
+
+let appVersion = '0.5.3';
+try {
+  const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf-8')) as {
+    version?: string;
+  };
+  if (pkg.version) appVersion = pkg.version;
+} catch {
+  // ignore
+}
 
 const config = loadGlobalConfig(rootDir);
 config.agentPairingKey = ensureAgentPairingKey(rootDir, false);
@@ -40,12 +51,26 @@ if (config.enableAgentServer) {
     port: config.agentPort,
     pairingKey: config.agentPairingKey,
     role: 'agent',
+    appVersion,
+    rootDir,
     crashLogsDir: config.crashLogsDir,
+    onProfilesChanged: () => scheduler.reloadProfiles(),
   });
-  await agentServer.start();
-  console.log(
-    `[Headless] Agent 控制協定已啟動: ${config.agentHost}:${config.agentPort} (配對金鑰: ${config.agentPairingKey})`
-  );
+  try {
+    await agentServer.start();
+    const maskedKey = config.agentPairingKey
+      ? `${config.agentPairingKey.slice(0, 2)}**-****`
+      : '(未設定)';
+    console.log(
+      `[Headless] Agent 控制協定已啟動: ${config.agentHost}:${config.agentPort} (配對金鑰: ${maskedKey}，完整金鑰請查閱 .env)`
+    );
+  } catch (err) {
+    smartOpsGuard.stop();
+    scheduler.stop();
+    manager.stopMonitoring();
+    console.error('[Headless] Agent 控制協定啟動失敗:', err);
+    process.exit(1);
+  }
 }
 
 let discordBot: DiscordBotService | null = null;
@@ -58,17 +83,24 @@ let shuttingDown = false;
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log(`\n[Headless] 收到 ${signal}，正在安全停止服務...`);
-  smartOpsGuard.stop();
-  scheduler.stop();
-  manager.stopMonitoring();
-  if (discordBot) await discordBot.stop();
-  if (agentServer) await agentServer.stop();
-  if (manager.hasRunningManagedServers()) {
-    console.log('[Headless] 偵測到有運行中的託管伺服器，正在執行安全存檔與關服...');
-    await manager.shutdownAllManaged(10);
+  let exitCode = 0;
+  try {
+    console.log(`\n[Headless] 收到 ${signal}，正在安全停止服務...`);
+    smartOpsGuard.stop();
+    scheduler.stop();
+    manager.stopMonitoring();
+    if (manager.hasRunningManagedServers()) {
+      console.log('[Headless] 偵測到有運行中的託管伺服器，正在執行安全存檔與關服...');
+      await manager.shutdownAllManaged(10);
+    }
+    if (discordBot) await discordBot.stop();
+    if (agentServer) await agentServer.stop();
+  } catch (err) {
+    exitCode = 1;
+    console.error('[Headless] 停止服務時發生錯誤:', err);
+  } finally {
+    process.exit(exitCode);
   }
-  process.exit(0);
 }
 
 process.on('SIGINT', () => void shutdown('SIGINT'));

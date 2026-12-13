@@ -128,6 +128,7 @@ export class Scheduler {
     this.timer = setInterval(() => {
       void this.tick();
     }, this.checkIntervalMs);
+    this.timer.unref?.();
   }
 
   stop(): void {
@@ -186,20 +187,24 @@ export class Scheduler {
         }
       }
 
-      // 2. 定時自動備份 (Cron)
+      // 2. 定時自動備份 (Cron) — 非同步執行避免阻塞其他伺服器的排程檢查
       const backupCron = profile.backup?.cronSchedule?.trim();
       if (profile.backup?.enabled && backupCron && matchesCron(backupCron, current)) {
         const onlyWhenOnline = sched?.backupOnlyWhenOnline !== false;
         if (!onlyWhenOnline || state === 'online') {
-          try {
-            await this.manager.createBackup(profile.id, 'scheduled');
-            this.manager.events.emit('scheduler:taskExecuted', {
-              profileId: profile.id,
-              task: 'backup',
-              occurredAt: current.toISOString(),
-            });
-          } catch (err) {
-            this.emitFailure(profile.id, 'backup', err, current);
+          if (!this.manager.backups.isBackingUp(profile.id)) {
+            void this.manager
+              .createBackup(profile.id, 'scheduled')
+              .then(() => {
+                this.manager.events.emit('scheduler:taskExecuted', {
+                  profileId: profile.id,
+                  task: 'backup',
+                  occurredAt: current.toISOString(),
+                });
+              })
+              .catch((err) => {
+                this.emitFailure(profile.id, 'backup', err, current);
+              });
           }
         }
       }
@@ -229,15 +234,19 @@ export class Scheduler {
         try {
           const countdownSec = sched?.restartCountdownSec ?? 60;
           const message = sched?.restartMessage || '排程自動重啟，請盡快下線保存進度';
-          // 非同步執行重啟倒數，避免阻塞其他伺服器排程
-          void this.manager.restartServer(profile.id, { countdownSec, message }).catch((err) => {
-            this.emitFailure(profile.id, 'restart', err, current);
-          });
-          this.manager.events.emit('scheduler:taskExecuted', {
-            profileId: profile.id,
-            task: 'restart',
-            occurredAt: current.toISOString(),
-          });
+          // 非同步執行重啟倒數，避免阻塞其他伺服器排程；成功後才發送 taskExecuted
+          void this.manager
+            .restartServer(profile.id, { countdownSec, message })
+            .then(() => {
+              this.manager.events.emit('scheduler:taskExecuted', {
+                profileId: profile.id,
+                task: 'restart',
+                occurredAt: current.toISOString(),
+              });
+            })
+            .catch((err) => {
+              this.emitFailure(profile.id, 'restart', err, current);
+            });
         } catch (err) {
           this.emitFailure(profile.id, 'restart', err, current);
         }

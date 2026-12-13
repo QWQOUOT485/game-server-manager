@@ -43,15 +43,27 @@ export function sendRconCommand(
     socket.setTimeout(timeoutMs);
     socket.on('timeout', () => done(new Error('RCON 連線逾時')));
     socket.on('error', (err) => done(new Error(`RCON 連線失敗: ${err.message}`)));
+    socket.on('end', () => done(new Error('RCON 連線已由遠端關閉')));
+    socket.on('close', () => done(new Error('RCON 連線已中斷')));
 
     socket.on('connect', () => {
       socket.write(encodeRconPacket(1, SERVERDATA_AUTH, password));
     });
 
+    const MAX_RCON_PACKET = 65_536;
+    const MAX_RCON_BUFFER = 256 * 1024;
     socket.on('data', (chunk: Buffer) => {
       recvBuffer = Buffer.concat([recvBuffer, chunk]);
+      if (recvBuffer.length > MAX_RCON_BUFFER) {
+        done(new Error('RCON 回應封包過大'));
+        return;
+      }
       while (recvBuffer.length >= 4) {
         const packetLen = recvBuffer.readInt32LE(0);
+        if (packetLen < 10 || packetLen > MAX_RCON_PACKET) {
+          done(new Error(`無效的 RCON 封包長度: ${packetLen}`));
+          return;
+        }
         if (recvBuffer.length < 4 + packetLen) break;
 
         const reqId = recvBuffer.readInt32LE(4);

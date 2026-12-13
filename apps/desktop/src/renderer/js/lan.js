@@ -7,18 +7,19 @@
     'subnet-scan': '網段掃描',
   };
 
-  function escapeHtml(str) {
-    return String(str ?? '')
+  const escapeHtml = G.escapeHtml || ((str) =>
+    String(str ?? '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;'));
 
   function formatLatencyHtml(ms) {
-    if (ms == null) return '<span class="muted">—</span>';
-    const cls = ms < 50 ? 'lan-latency-good' : ms < 150 ? 'lan-latency-mid' : 'lan-latency-bad';
-    return `<span class="${cls}">${ms} ms</span>`;
+    const num = Number(ms);
+    if (ms == null || !Number.isFinite(num)) return '<span class="muted">—</span>';
+    const cls = num < 50 ? 'lan-latency-good' : num < 150 ? 'lan-latency-mid' : 'lan-latency-bad';
+    return `<span class="${cls}">${Math.round(num)} ms</span>`;
   }
 
   function parsePortsInput() {
@@ -80,7 +81,7 @@
       head.innerHTML = `
         <div>
           <div class="lan-peer-title"><span class="dot ${stClass}" style="margin-right:6px;"></span>${escapeHtml(node.name)}</div>
-          <div class="lan-peer-sub">${escapeHtml(node.host)}:${node.port} · ${escapeHtml(stText)}${node.latencyMs != null ? ` · 延遲 ${node.latencyMs} ms` : ''}</div>
+          <div class="lan-peer-sub">${escapeHtml(node.host)}:${Number(node.port) || 0} · ${escapeHtml(stText)}${node.latencyMs != null ? ` · 延遲 ${Number(node.latencyMs)} ms` : ''}</div>
           <div class="lan-peer-sub" style="margin-top:4px;">${escapeHtml(hostStats)}</div>
         </div>
       `;
@@ -141,7 +142,7 @@
           row.innerHTML = `
             <div>
               <div style="font-weight:600;font-size:12.5px;">${icon} ${escapeHtml(s.name)}</div>
-              <div class="lan-peer-server-meta">${escapeHtml(s.version || '尚未取得版本')} · ${s.latencyMs != null ? `延遲 ${s.latencyMs} ms` : G.STATE_LABEL[st]} · ${s.playerCount || 0} 人</div>
+              <div class="lan-peer-server-meta">${escapeHtml(s.version || '尚未取得版本')} · ${s.latencyMs != null ? `延遲 ${Number(s.latencyMs)} ms` : escapeHtml(G.STATE_LABEL[st] || st)} · ${Number(s.playerCount) || 0} 人</div>
             </div>
           `;
           const openBtn = document.createElement('button');
@@ -231,8 +232,8 @@
           const roleLabel = peer.role === 'agent' ? '接收器節點' : '主控電腦';
           const info = document.createElement('div');
           info.innerHTML = `
-            <div class="lan-peer-title">💻 ${escapeHtml(peer.hostname)} <span class="muted" style="font-weight:400;font-size:11.5px;">(${roleLabel})</span></div>
-            <div class="lan-peer-sub">${escapeHtml(peer.ip)}:${peer.agentPort || 3456} · v${escapeHtml(peer.appVersion || '—')} · ${peer.peerLatencyMs != null ? `延遲 ${peer.peerLatencyMs} ms` : '等待量測延遲'}</div>
+            <div class="lan-peer-title">💻 ${escapeHtml(peer.hostname)} <span class="muted" style="font-weight:400;font-size:11.5px;">(${escapeHtml(roleLabel)})</span></div>
+            <div class="lan-peer-sub">${escapeHtml(peer.ip)}:${Number(peer.agentPort) || 3456} · v${escapeHtml(peer.appVersion || '—')} · ${peer.peerLatencyMs != null ? `延遲 ${Number(peer.peerLatencyMs)} ms` : '等待量測延遲'}</div>
           `;
           head.appendChild(info);
 
@@ -269,7 +270,7 @@
                 srv.state === 'online' ? '🟢' : srv.state === 'starting' ? '🟠' : srv.state === 'closing' ? '🟡' : '🔴';
               row.innerHTML = `
                 <div>
-                  <div style="font-weight:600;font-size:12.5px;">${stateIcon} ${escapeHtml(srv.name)} <span class="muted">:${srv.port}</span></div>
+                  <div style="font-weight:600;font-size:12.5px;">${stateIcon} ${escapeHtml(srv.name)} <span class="muted">:${Number(srv.port) || 0}</span></div>
                   <div class="lan-peer-server-meta">${escapeHtml(resParts.join(' · '))}</div>
                 </div>
               `;
@@ -307,7 +308,7 @@
         tr.innerHTML = `
           <td><span class="lan-source-badge src-${escapeHtml(srv.source)}">${escapeHtml(srcText)}</span></td>
           <td><strong>${stateIcon}${escapeHtml(srv.name)}</strong>${srv.hostLabel ? `<div class="muted" style="font-size:11px;">${escapeHtml(srv.hostLabel)}</div>` : ''}</td>
-          <td><code>${escapeHtml(srv.host)}:${srv.port}</code></td>
+          <td><code>${escapeHtml(srv.host)}:${Number(srv.port) || 0}</code></td>
           <td>${escapeHtml(srv.version || '尚未取得版本')}</td>
           <td>${escapeHtml(playersText)}</td>
           <td>${formatLatencyHtml(srv.latencyMs)}</td>

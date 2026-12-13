@@ -214,4 +214,95 @@ describe('agent-protocol (AgentServer + RemoteNodeManager)', () => {
       fs.rmSync(masterRoot, { recursive: true, force: true });
     }
   });
+
+  it('fails closed without pairing key, rejects traversal IDs, fixes mods shape, and supports remote backup with empty outputDir', async () => {
+    const agentRoot = makeTempDir('gsm-agent-sec-');
+    const masterRoot = makeTempDir('gsm-master-sec-');
+    const srvDir = path.join(agentRoot, 'srv');
+    fs.mkdirSync(path.join(srvDir, 'world'), { recursive: true });
+    fs.writeFileSync(path.join(srvDir, 'world', 'level.dat'), 'remote-world');
+    fs.mkdirSync(path.join(srvDir, 'mods'), { recursive: true });
+    fs.writeFileSync(path.join(srvDir, 'mods', 'example.jar'), 'jar-stub');
+
+    const cfg = loadGlobalConfig(agentRoot);
+    const manager = new ServerManager(cfg);
+    for (const a of createDefaultAdapters()) manager.registerAdapter(a);
+
+    // Fail closed (503) when pairingKey is empty
+    const openServer = new AgentServer(manager, {
+      host: '127.0.0.1',
+      port: 0,
+      pairingKey: '',
+      role: 'agent',
+      appVersion: '0.5.3',
+    });
+    await openServer.start();
+    try {
+      const openPort = openServer.getStatus().port;
+      const res = await fetch(`http://127.0.0.1:${openPort}/api/v1/agent/info`);
+      expect(res.status).toBe(503);
+    } finally {
+      await openServer.stop();
+    }
+
+    manager.upsertProfile(
+      validateProfile({
+        id: 'rem-bak',
+        name: 'Remote Backup Test',
+        adapter: 'minecraft',
+        launch: { workingDir: srvDir, executable: 'java', args: [] },
+        network: { host: '127.0.0.1', port: 25567, protocol: 'tcp' },
+        backup: { enabled: true, sourceDirs: ['world'], outputDir: '', maxKeep: 5 },
+      })
+    );
+
+    const server = new AgentServer(manager, {
+      host: '127.0.0.1',
+      port: 0,
+      pairingKey: 'SEC-1234',
+      role: 'agent',
+      appVersion: '0.5.3',
+    });
+    await server.start();
+    const { port } = server.getStatus();
+    const remoteMgr = new RemoteNodeManager(path.join(masterRoot, 'nodes.json'));
+    try {
+      // Traversal / invalid ID -> 400
+      const badIdRes = await fetch(`http://127.0.0.1:${port}/api/v1/servers/..%2Fetc/mods`, {
+        headers: { Authorization: 'Bearer SEC-1234' },
+      });
+      expect(badIdRes.status).toBe(400);
+
+      // GET /mods returns flat { ok, modsDir, mods }
+      const modsRes = await fetch(`http://127.0.0.1:${port}/api/v1/servers/rem-bak/mods`, {
+        headers: { Authorization: 'Bearer SEC-1234' },
+      });
+      expect(modsRes.status).toBe(200);
+      const modsJson = (await modsRes.json()) as { ok: boolean; mods: Array<{ fileName: string }> };
+      expect(modsJson.ok).toBe(true);
+      expect(Array.isArray(modsJson.mods)).toBe(true);
+      expect(modsJson.mods[0]?.fileName).toBe('example.jar');
+
+      remoteMgr.start();
+      const added = await remoteMgr.addNode({
+        name: 'SEC-NODE',
+        host: '127.0.0.1',
+        port,
+        pairingKey: 'SEC-1234',
+      });
+      const remoteMods = await remoteMgr.listMods(added.id, 'rem-bak');
+      expect(remoteMods.mods).toHaveLength(1);
+
+      const created = await remoteMgr.createBackup(added.id, 'rem-bak');
+      expect(created.profileId).toBe(buildRemoteServerId(added.id, 'rem-bak'));
+      const listed = await remoteMgr.listBackups(added.id, 'rem-bak');
+      expect(listed).toHaveLength(1);
+      expect(listed[0]!.profileId).toBe(buildRemoteServerId(added.id, 'rem-bak'));
+    } finally {
+      remoteMgr.stop();
+      await server.stop();
+      fs.rmSync(agentRoot, { recursive: true, force: true });
+      fs.rmSync(masterRoot, { recursive: true, force: true });
+    }
+  });
 });

@@ -93,8 +93,10 @@ export type FetchLike = typeof fetch;
 const DEFAULT_USER_AGENT = 'GameServerManager-Updater/1.0';
 
 function parseSemverParts(raw: string): { major: number; minor: number; patch: number; pre: string[] } {
-  const clean = String(raw || '').trim().replace(/^v/i, '');
-  const [corePart = '', prePart = ''] = clean.split('-', 2);
+  const withoutBuild = String(raw || '').trim().replace(/^v/i, '').split('+', 1)[0] ?? '';
+  const dashIdx = withoutBuild.indexOf('-');
+  const corePart = dashIdx >= 0 ? withoutBuild.slice(0, dashIdx) : withoutBuild;
+  const prePart = dashIdx >= 0 ? withoutBuild.slice(dashIdx + 1) : '';
   const nums = corePart.split('.').map((n) => {
     const parsed = Number.parseInt(n, 10);
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
@@ -171,16 +173,42 @@ export function selectReleaseAsset(
     assets.find((a) => /\.exe$/i.test(a.name));
 
   if (installMode === 'unpacked') {
-    return { asset: unpackedAsset ?? portableAsset, sha256Asset };
+    return { asset: unpackedAsset, sha256Asset };
   }
   return { asset: portableAsset ?? unpackedAsset, sha256Asset };
 }
 
 function escapePsSingle(value: string): string {
-  return String(value).replace(/'/g, "''");
+  return String(value).replace(/[\r\n]/g, '').replace(/'/g, "''");
+}
+
+function buildCleanUpdaterEnv(): NodeJS.ProcessEnv {
+  const cleanEnv = { ...process.env };
+  delete cleanEnv.ELECTRON_RUN_AS_NODE;
+  return cleanEnv;
+}
+
+function resolveWindowsUpdaterBinaries(): { psExe: string; wscriptExe: string } {
+  const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+  const systemPs = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const systemWscript = path.join(sysRoot, 'System32', 'wscript.exe');
+  return {
+    psExe: fs.existsSync(systemPs) ? systemPs : 'powershell.exe',
+    wscriptExe: fs.existsSync(systemWscript) ? systemWscript : 'wscript.exe',
+  };
+}
+
+function appendUpdaterLog(msg: string): void {
+  try {
+    const logFile = path.join(os.tmpdir(), 'gsm-last-update.log');
+    fs.appendFileSync(logFile, `[${new Date().toISOString()}] [Node] ${msg}\r\n`, 'utf-8');
+  } catch {
+    // ignore log error
+  }
 }
 
 export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): string {
+  const safePid = Number.isInteger(opts.pid) && opts.pid > 0 ? opts.pid : 0;
   const targetPs = escapePsSingle(opts.targetPath.replace(/[\\/]+$/, ''));
   const downloadedPs = escapePsSingle(opts.downloadedFile);
   const relaunchPs = escapePsSingle(opts.relaunchExe);
@@ -189,7 +217,7 @@ export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): stri
 
   const sharedHeader = [
     "$ErrorActionPreference = 'Stop'",
-    `$targetPid = ${Math.floor(opts.pid)}`,
+    `$targetPid = ${safePid}`,
     `$relaunchExe = '${relaunchPs}'`,
     `$runningExeDir = '${runningDirPs}'`,
     `$workDir = '${workDirPs}'`,
@@ -197,6 +225,13 @@ export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): stri
     "$startedFlag = Join-Path $workDir 'ps-started.flag'",
     'try { Set-Content -LiteralPath $startedFlag -Value $PID -ErrorAction SilentlyContinue } catch {}',
     'function Write-UpdLog([string]$msg) { Add-Content -LiteralPath $logFile -Value ("[" + (Get-Date -Format "s") + "] [PS] " + $msg) -ErrorAction SilentlyContinue }',
+    '$mutex = New-Object System.Threading.Mutex($false, "Global\\GSM-AppUpdater-Lock")',
+    '$hasLock = $false',
+    'try { $hasLock = $mutex.WaitOne(0, $false) } catch [System.Threading.AbandonedMutexException] { $hasLock = $true } catch { $hasLock = $true }',
+    'if (-not $hasLock) {',
+    '  Write-UpdLog "Another updater instance already holds GSM-AppUpdater-Lock; exiting duplicate PID=$PID"',
+    '  exit 0',
+    '}',
     'Write-UpdLog "=== PowerShell updater started (PID=$PID) ==="',
     'function Invoke-Relaunch([string]$exe, [string]$wd) {',
     '  Start-Sleep -Milliseconds 1200',
@@ -220,7 +255,7 @@ export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): stri
     '      Write-UpdLog ("Relaunch started via Start-Process PID=" + $p.Id)',
     '    } catch {',
     '      Write-UpdLog ("Start-Process fallback via cmd.exe: " + $_.Exception.Message)',
-    '      Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "start", "", "`"$exe`"") -WorkingDirectory $wd -WindowStyle Hidden',
+    '      Start-Process -FilePath "cmd.exe" -ArgumentList ("/d /c start \"\" \"" + $exe + "\"") -WorkingDirectory $wd -WindowStyle Hidden',
     '    }',
     '  }',
     '  if ($exe.EndsWith(".exe", [System.StringComparison]::OrdinalIgnoreCase)) {',
@@ -357,7 +392,9 @@ export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): stri
     '  }',
     '',
     '  $extractClean = $extractDir.TrimEnd("\\")',
-    '  $roboOut = & robocopy $extractClean $targetClean /E /IS /IT /R:20 /W:1 /NP /NFL /NDL /XD gsm-data profiles backups data logs crash-logs /XF .env',
+    '  $excludeDirs = @("gsm-data", "profiles", "backups", "data", "logs", "crash-logs") | ForEach-Object { Join-Path $targetClean $_ }',
+    '  $roboArgs = @($extractClean, $targetClean, "/E", "/IS", "/IT", "/R:20", "/W:1", "/NP", "/NFL", "/NDL", "/XD") + $excludeDirs + @("/XF", (Join-Path $targetClean ".env"))',
+    '  $roboOut = & robocopy @roboArgs',
     '  $rc = $LASTEXITCODE',
     '  Write-UpdLog ("robocopy exit=" + $rc)',
     '  if ($rc -ge 8) {',
@@ -374,6 +411,8 @@ export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): stri
     '} catch {',
     '  Write-UpdLog ("FATAL: " + $_.Exception.Message)',
     '  exit 1',
+    '} finally {',
+    '  if ($hasLock -and $mutex) { try { $mutex.ReleaseMutex() } catch {} }',
     '}',
     '',
   ].join('\r\n');
@@ -549,7 +588,10 @@ export class AppUpdater {
     fs.mkdirSync(destDir, { recursive: true });
     const filePath = path.join(destDir, path.basename(check.asset.name));
     const req = this.getAssetRequestTarget(check.asset);
-    const res = await fetchImpl(req.url, { headers: req.headers });
+    const res = await fetchImpl(req.url, {
+      headers: req.headers,
+      signal: AbortSignal.timeout(120_000),
+    });
     if (!res.ok || !res.body) {
       throw new Error(`下載更新檔失敗 (HTTP ${res.status})`);
     }
@@ -559,17 +601,43 @@ export class AppUpdater {
     let transferredBytes = 0;
 
     const writeStream = fs.createWriteStream(filePath);
+    let streamError: Error | null = null;
+    writeStream.on('error', (err) => {
+      streamError = err instanceof Error ? err : new Error(String(err));
+    });
     const reader = res.body.getReader();
 
     try {
       while (true) {
+        if (streamError) throw streamError;
         const { done, value } = await reader.read();
         if (done) break;
         if (value && value.byteLength > 0) {
           hash.update(value);
           transferredBytes += value.byteLength;
           if (!writeStream.write(value)) {
-            await new Promise<void>((resolve) => writeStream.once('drain', resolve));
+            await new Promise<void>((resolve, reject) => {
+              const onDrain = () => {
+                cleanup();
+                resolve();
+              };
+              const onErr = (err: Error) => {
+                cleanup();
+                reject(err);
+              };
+              const onClose = () => {
+                cleanup();
+                resolve();
+              };
+              const cleanup = () => {
+                writeStream.off('drain', onDrain);
+                writeStream.off('error', onErr);
+                writeStream.off('close', onClose);
+              };
+              writeStream.once('drain', onDrain);
+              writeStream.once('error', onErr);
+              writeStream.once('close', onClose);
+            });
           }
           const percent =
             totalBytes > 0 ? Math.min(99, Math.round((transferredBytes / totalBytes) * 100)) : 0;
@@ -585,14 +653,29 @@ export class AppUpdater {
           });
         }
       }
+      if (streamError) throw streamError;
       await new Promise<void>((resolve, reject) => {
         writeStream.once('error', reject);
         writeStream.once('finish', resolve);
         writeStream.end();
       });
     } catch (err) {
-      writeStream.destroy();
-      fs.rmSync(filePath, { force: true });
+      try {
+        await reader.cancel();
+      } catch {
+        // ignore
+      }
+      if (!writeStream.destroyed && !writeStream.closed) {
+        await new Promise<void>((resolve) => {
+          writeStream.once('close', resolve);
+          writeStream.destroy();
+        });
+      }
+      try {
+        fs.rmSync(filePath, { force: true });
+      } catch {
+        // ignore cleanup error
+      }
       throw err;
     }
 
@@ -607,18 +690,31 @@ export class AppUpdater {
         totalBytes: totalBytes || transferredBytes,
         message: '正在驗證 SHA-256 檔案完整性...',
       });
-      const sumReq = this.getAssetRequestTarget(check.sha256Asset);
-      const sumRes = await fetchImpl(sumReq.url, { headers: sumReq.headers });
-      if (sumRes.ok) {
+      try {
+        const sumReq = this.getAssetRequestTarget(check.sha256Asset);
+        const sumRes = await fetchImpl(sumReq.url, {
+          headers: sumReq.headers,
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (!sumRes.ok) {
+          throw new Error(`無法下載校驗檔 SHA256SUMS.txt (HTTP ${sumRes.status})`);
+        }
         const sums = parseSha256Sums(await sumRes.text());
         const expected = sums[path.basename(check.asset.name)];
-        if (expected) {
-          if (expected !== actualSha256) {
-            fs.rmSync(filePath, { force: true });
-            throw new Error(`SHA-256 校驗失敗，更新檔可能已毀損 (預期 ${expected.slice(0, 12)}...)`);
-          }
-          verifiedWithSums = true;
+        if (!expected) {
+          throw new Error(`SHA256SUMS.txt 缺少 ${path.basename(check.asset.name)} 的校驗碼`);
         }
+        if (expected !== actualSha256) {
+          throw new Error(`SHA-256 校驗失敗，更新檔可能已毀損 (預期 ${expected.slice(0, 12)}...)`);
+        }
+        verifiedWithSums = true;
+      } catch (err) {
+        try {
+          fs.rmSync(filePath, { force: true });
+        } catch {
+          // ignore
+        }
+        throw err;
       }
     }
 
@@ -647,33 +743,14 @@ export class AppUpdater {
     fs.rmSync(startedFlag, { force: true });
     const scriptPath = path.join(opts.workDir, 'apply-update.ps1');
     const scriptContent = buildWindowsUpdateScript(opts);
-    // Write UTF-8 with BOM so Windows PowerShell 5.1 reads non-ASCII paths cleanly
     fs.writeFileSync(scriptPath, `\uFEFF${scriptContent}`, 'utf-8');
 
-    const cleanEnv = { ...process.env };
-    delete cleanEnv.PORTABLE_EXECUTABLE_FILE;
-    delete cleanEnv.PORTABLE_EXECUTABLE_DIR;
-    delete cleanEnv.PORTABLE_EXECUTABLE_APP_FILENAME;
-    delete cleanEnv.ELECTRON_RUN_AS_NODE;
+    const cleanEnv = buildCleanUpdaterEnv();
+    const { psExe, wscriptExe } = resolveWindowsUpdaterBinaries();
+    appendUpdaterLog(
+      `Spawning updater helper mode=${opts.installMode} pid=${opts.pid} target=${opts.targetPath} relaunch=${opts.relaunchExe} script=${scriptPath}`
+    );
 
-    const logFile = path.join(os.tmpdir(), 'gsm-last-update.log');
-    try {
-      fs.appendFileSync(
-        logFile,
-        `[${new Date().toISOString()}] [Node] Spawning updater helper mode=${opts.installMode} pid=${opts.pid} target=${opts.targetPath} relaunch=${opts.relaunchExe} script=${scriptPath}\r\n`,
-        'utf-8'
-      );
-    } catch {
-      // ignore log error
-    }
-
-    const sysRoot = process.env.SystemRoot || 'C:\\Windows';
-    const systemPs = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const psExe = fs.existsSync(systemPs) ? systemPs : 'powershell.exe';
-    const systemWscript = path.join(sysRoot, 'System32', 'wscript.exe');
-    const wscriptExe = fs.existsSync(systemWscript) ? systemWscript : 'wscript.exe';
-
-    // Launch PowerShell via GUI-subsystem wscript.exe so Node's detached spawn does not silently abort on Windows
     const psCmd = `"${psExe}" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${scriptPath}"`;
     const vbsEscaped = psCmd.replace(/"/g, '""');
     const vbsContent = `CreateObject("WScript.Shell").Run "${vbsEscaped}", 0, False\r\n`;
@@ -689,43 +766,17 @@ export class AppUpdater {
       detached: true,
       stdio: 'ignore',
     });
-    child.on('error', (err) => {
-      try {
-        fs.appendFileSync(
-          logFile,
-          `[${new Date().toISOString()}] [Node] Helper spawn error: ${err.message}\r\n`,
-          'utf-8'
-        );
-      } catch {
-        // ignore log error
-      }
-    });
-    try {
-      fs.appendFileSync(
-        logFile,
-        `[${new Date().toISOString()}] [Node] Helper spawned wscript=${wscriptExe} vbs=${vbsPath} pid=${child.pid ?? 'unknown'}\r\n`,
-        'utf-8'
-      );
-    } catch {
-      // ignore log error
-    }
+    child.on('error', (err) => appendUpdaterLog(`Helper spawn error: ${err.message}`));
+    appendUpdaterLog(`Helper spawned wscript=${wscriptExe} vbs=${vbsPath} pid=${child.pid ?? 'unknown'}`);
     child.unref();
     return scriptPath;
   }
 
   async spawnAndVerifyWindowsUpdateHelper(
     opts: WindowsUpdateScriptOptions,
-    timeoutMs = 2500
+    timeoutMs = 3500
   ): Promise<{ scriptPath: string; launcher: 'wscript' | 'powershell' | 'cmd' }> {
     const startedFlag = path.join(opts.workDir, 'ps-started.flag');
-    const logFile = path.join(os.tmpdir(), 'gsm-last-update.log');
-    const writeLog = (msg: string) => {
-      try {
-        fs.appendFileSync(logFile, `[${new Date().toISOString()}] [Node] ${msg}\r\n`, 'utf-8');
-      } catch {
-        // ignore
-      }
-    };
     const waitForStartedFlag = async (limitMs: number): Promise<boolean> => {
       const deadline = Date.now() + limitMs;
       while (Date.now() < deadline) {
@@ -735,24 +786,16 @@ export class AppUpdater {
       return fs.existsSync(startedFlag);
     };
 
-    const sysRoot = process.env.SystemRoot || 'C:\\Windows';
-    const systemPs = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const psExe = fs.existsSync(systemPs) ? systemPs : 'powershell.exe';
-    const cleanEnv = { ...process.env };
-    delete cleanEnv.PORTABLE_EXECUTABLE_FILE;
-    delete cleanEnv.PORTABLE_EXECUTABLE_DIR;
-    delete cleanEnv.PORTABLE_EXECUTABLE_APP_FILENAME;
-    delete cleanEnv.ELECTRON_RUN_AS_NODE;
+    const { psExe } = resolveWindowsUpdaterBinaries();
+    const cleanEnv = buildCleanUpdaterEnv();
 
-    // 1) Primary: wscript.exe + UTF-16 LE VBS
     const scriptPath = this.spawnWindowsUpdateHelper(opts);
     if (await waitForStartedFlag(timeoutMs)) {
-      writeLog('Verified background PowerShell updater started via wscript');
+      appendUpdaterLog('Verified background PowerShell updater started via wscript');
       return { scriptPath, launcher: 'wscript' };
     }
 
-    // 2) Fallback: direct powershell.exe
-    writeLog('wscript launcher did not create ps-started.flag in time; trying direct powershell.exe');
+    appendUpdaterLog('wscript launcher did not create ps-started.flag in time; trying direct powershell.exe');
     try {
       const psChild = spawn(
         psExe,
@@ -765,55 +808,38 @@ export class AppUpdater {
           windowsHide: true,
         }
       );
-      psChild.on('error', (err) => writeLog(`powershell fallback error: ${err.message}`));
+      psChild.on('error', (err) => appendUpdaterLog(`powershell fallback error: ${err.message}`));
       psChild.unref();
       if (await waitForStartedFlag(timeoutMs)) {
-        writeLog('Verified background PowerShell updater started via powershell');
+        appendUpdaterLog('Verified background PowerShell updater started via powershell');
         return { scriptPath, launcher: 'powershell' };
       }
     } catch (err) {
-      writeLog(`powershell fallback threw: ${err instanceof Error ? err.message : String(err)}`);
+      appendUpdaterLog(`powershell fallback threw: ${err instanceof Error ? err.message : String(err)}`);
     }
 
-    // 3) Fallback: cmd.exe start
-    writeLog('powershell fallback did not create ps-started.flag in time; trying cmd.exe start');
+    appendUpdaterLog('powershell fallback did not create ps-started.flag in time; trying cmd.exe start');
     try {
-      const cmdChild = spawn(
-        'cmd.exe',
-        [
-          '/d',
-          '/c',
-          'start',
-          '""',
-          '/min',
-          psExe,
-          '-NoProfile',
-          '-ExecutionPolicy',
-          'Bypass',
-          '-WindowStyle',
-          'Hidden',
-          '-File',
-          scriptPath,
-        ],
-        {
-          cwd: opts.workDir,
-          env: cleanEnv,
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: true,
-        }
-      );
-      cmdChild.on('error', (err) => writeLog(`cmd fallback error: ${err.message}`));
+      const cmdLine = `/d /c start "" /min "${psExe}" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${scriptPath}"`;
+      const cmdChild = spawn('cmd.exe', [cmdLine], {
+        cwd: opts.workDir,
+        env: cleanEnv,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+        windowsVerbatimArguments: true,
+      });
+      cmdChild.on('error', (err) => appendUpdaterLog(`cmd fallback error: ${err.message}`));
       cmdChild.unref();
       if (await waitForStartedFlag(timeoutMs)) {
-        writeLog('Verified background PowerShell updater started via cmd');
+        appendUpdaterLog('Verified background PowerShell updater started via cmd');
         return { scriptPath, launcher: 'cmd' };
       }
     } catch (err) {
-      writeLog(`cmd fallback threw: ${err instanceof Error ? err.message : String(err)}`);
+      appendUpdaterLog(`cmd fallback threw: ${err instanceof Error ? err.message : String(err)}`);
     }
 
-    writeLog('ERROR: All updater launchers (wscript/powershell/cmd) failed to start PowerShell');
+    appendUpdaterLog('ERROR: All updater launchers (wscript/powershell/cmd) failed to start PowerShell');
     throw new Error(
       '無法啟動背景更新程序（已嘗試 wscript / powershell / cmd），請點「查看更新日誌」或「前往 GitHub」手動下載更新'
     );

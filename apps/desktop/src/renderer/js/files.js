@@ -5,6 +5,8 @@
   let cachedMods = [];
   let cachedLogs = [];
   let currentErrorSummary = '';
+  let logSearchTimer = null;
+  let logReadSeq = 0;
 
   function formatBytes(bytes) {
     if (!Number.isFinite(bytes)) return '0 B';
@@ -29,7 +31,13 @@
     const id = G.state.activeProfileId;
     const grid = document.getElementById('props-grid');
     const status = document.getElementById('props-file-status');
-    if (!grid || !status || !id) return;
+    if (!grid || !status) return;
+    if (!id) {
+      cachedProps = [];
+      status.textContent = '請先選擇伺服器';
+      grid.innerHTML = '<div class="muted">請先選擇伺服器。</div>';
+      return;
+    }
 
     try {
       const res = await window.gsm.readServerProperties(id);
@@ -212,7 +220,26 @@
 
   async function refreshMods() {
     const id = G.state.activeProfileId;
-    if (!id) return;
+    const isRemote = G.isRemoteServerId(id);
+    const pickBtn = document.getElementById('btn-mods-pick');
+    const openBtn = document.getElementById('btn-mods-open');
+    const dropzone = document.getElementById('mods-dropzone');
+    if (pickBtn) {
+      pickBtn.disabled = !id || isRemote;
+      pickBtn.title = isRemote ? '遠端機台暫不支援直接上傳本機 .jar，但仍可切換啟用/停用與刪除' : '';
+    }
+    if (openBtn) {
+      openBtn.disabled = !id || isRemote;
+      openBtn.title = isRemote ? '遠端機台檔案位於對方電腦' : '';
+    }
+    if (dropzone) {
+      dropzone.classList.toggle('disabled', isRemote);
+    }
+    if (!id) {
+      cachedMods = [];
+      renderModsList();
+      return;
+    }
     try {
       const res = await window.gsm.listMods(id);
       cachedMods = res.mods || [];
@@ -238,9 +265,11 @@
     }
 
     try {
+      const seq = ++logReadSeq;
       const errorsOnly = document.getElementById('logs-errors-only')?.checked === true;
       const search = document.getElementById('logs-search')?.value || '';
       const res = await window.gsm.readLogFile(id, filePath, { errorsOnly, search, maxLines: 1000 });
+      if (seq !== logReadSeq) return;
       currentErrorSummary = res.errorSummary || '';
       viewer.textContent = res.content || '（沒有符合篩選條件的日誌內容）';
       const errCount = currentErrorSummary ? currentErrorSummary.split('\n').length : 0;
@@ -254,7 +283,16 @@
   async function refreshLogsList() {
     const id = G.state.activeProfileId;
     const select = document.getElementById('logs-file-select');
-    if (!id || !select) return;
+    if (!select) return;
+    if (!id) {
+      cachedLogs = [];
+      select.innerHTML = '';
+      const viewer = document.getElementById('logs-viewer');
+      const meta = document.getElementById('logs-meta');
+      if (viewer) viewer.textContent = '';
+      if (meta) meta.textContent = '請先選擇伺服器';
+      return;
+    }
     try {
       cachedLogs = await window.gsm.listLogFiles(id);
       const prev = select.value;
@@ -299,13 +337,25 @@
     document.getElementById('btn-mods-pick')?.addEventListener('click', async () => {
       const id = G.state.activeProfileId;
       if (!id) return;
-      const res = await window.gsm.pickModFiles(id);
-      if (res?.canceled) return;
-      G.showToast(`已安裝 ${res.imported.length} 個模組（略過 ${res.skipped.length} 個）`, 'success');
-      await refreshMods();
+      if (G.isRemoteServerId(id)) {
+        G.showToast('遠端機台暫不支援直接安裝本機 .jar 模組', 'info');
+        return;
+      }
+      try {
+        const res = await window.gsm.pickModFiles(id);
+        if (res?.canceled) return;
+        G.showToast(`已安裝 ${res.imported.length} 個模組（略過 ${res.skipped.length} 個）`, 'success');
+        await refreshMods();
+      } catch (err) {
+        G.showToast(`安裝模組失敗：${err.message}`, 'error');
+      }
     });
     document.getElementById('btn-mods-open')?.addEventListener('click', () => {
       const p = G.getActiveProfile();
+      if (!p || G.isRemoteServerId(p.id)) {
+        G.showToast('遠端機台無法直接開啟本機資料夾', 'info');
+        return;
+      }
       if (p?.launch?.workingDir) {
         void window.gsm.openFolder(`${p.launch.workingDir}\\mods`);
       }
@@ -315,6 +365,7 @@
     if (dropzone) {
       dropzone.addEventListener('dragover', (e) => {
         e.preventDefault();
+        if (G.isRemoteServerId(G.state.activeProfileId)) return;
         dropzone.classList.add('dragover');
       });
       dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
@@ -323,6 +374,10 @@
         dropzone.classList.remove('dragover');
         const id = G.state.activeProfileId;
         if (!id || !e.dataTransfer?.files?.length) return;
+        if (G.isRemoteServerId(id)) {
+          G.showToast('遠端機台暫不支援拖曳安裝本機 .jar 模組', 'info');
+          return;
+        }
         const paths = Array.from(e.dataTransfer.files)
           .map((f) => window.gsm.getPathForFile(f))
           .filter(Boolean);
@@ -330,15 +385,22 @@
           G.showToast('無法取得拖曳檔案的本機路徑', 'error');
           return;
         }
-        const res = await window.gsm.importMods(id, paths);
-        G.showToast(`已拖曳安裝 ${res.imported.length} 個模組`, 'success');
-        await refreshMods();
+        try {
+          const res = await window.gsm.importMods(id, paths);
+          G.showToast(`已拖曳安裝 ${res.imported.length} 個模組`, 'success');
+          await refreshMods();
+        } catch (err) {
+          G.showToast(`拖曳安裝失敗：${err.message}`, 'error');
+        }
       });
     }
 
     document.getElementById('logs-file-select')?.addEventListener('change', () => void readSelectedLog());
     document.getElementById('logs-errors-only')?.addEventListener('change', () => void readSelectedLog());
-    document.getElementById('logs-search')?.addEventListener('input', () => void readSelectedLog());
+    document.getElementById('logs-search')?.addEventListener('input', () => {
+      if (logSearchTimer) clearTimeout(logSearchTimer);
+      logSearchTimer = setTimeout(() => void readSelectedLog(), 250);
+    });
     document.getElementById('btn-logs-refresh')?.addEventListener('click', () => void refreshLogsList());
     document.getElementById('btn-logs-copy-errors')?.addEventListener('click', async () => {
       if (!currentErrorSummary) {

@@ -4,7 +4,13 @@ import {
   ButtonStyle,
   EmbedBuilder,
 } from 'discord.js';
-import type { ServerLifecycleState, ServerSnapshot } from '@gsm/core';
+import {
+  formatPlaytime,
+  type DiscordEmbedTheme,
+  type PlayerPlaytimeStats,
+  type ServerLifecycleState,
+  type ServerSnapshot,
+} from '@gsm/core';
 
 export const STATE_EMOJI: Record<ServerLifecycleState, string> = {
   online: '🟢',
@@ -32,6 +38,34 @@ export const EMBED_ACCENT_COLOR = {
   crashed: 0xd90429,
   empty: 0x8b5cf6,
 } as const;
+
+export interface ResolvedEmbedPalette {
+  online: number;
+  starting: number;
+  closing: number;
+  offline: number;
+  players: number;
+  crashed: number;
+  empty: number;
+}
+
+export function hexColorToInt(hex: string | undefined, fallback: number): number {
+  const clean = String(hex ?? '').trim().replace(/^#/, '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return fallback;
+  return Number.parseInt(clean, 16);
+}
+
+export function resolveEmbedPalette(theme?: Partial<DiscordEmbedTheme>): ResolvedEmbedPalette {
+  return {
+    online: hexColorToInt(theme?.online, STATE_COLOR.online),
+    starting: hexColorToInt(theme?.starting, STATE_COLOR.starting),
+    closing: hexColorToInt(theme?.closing, STATE_COLOR.closing),
+    offline: hexColorToInt(theme?.offline, STATE_COLOR.offline),
+    players: hexColorToInt(theme?.players, EMBED_ACCENT_COLOR.players),
+    crashed: hexColorToInt(theme?.crashed, EMBED_ACCENT_COLOR.crashed),
+    empty: hexColorToInt(theme?.empty, EMBED_ACCENT_COLOR.empty),
+  };
+}
 
 export const REFRESH_BUTTON_PREFIX = 'gsm_refresh_status';
 
@@ -62,10 +96,14 @@ export function buildCapacityBar(current: number, max: number, width = 10): stri
   return `\`[${'█'.repeat(filled)}${'░'.repeat(empty)}]\` ${pct}%`;
 }
 
-export function buildStatusEmbed(snap: ServerSnapshot): EmbedBuilder {
+export function buildStatusEmbed(
+  snap: ServerSnapshot,
+  theme?: Partial<DiscordEmbedTheme>
+): EmbedBuilder {
+  const palette = resolveEmbedPalette(theme);
   const isLive = snap.state === 'online' || snap.state === 'closing';
   const embed = new EmbedBuilder()
-    .setColor(STATE_COLOR[snap.state])
+    .setColor(palette[snap.state])
     .setAuthor({ name: `Game Server Manager • ${snap.adapter.toUpperCase()}` })
     .setTitle(`${STATE_EMOJI[snap.state]} ${snap.name}`)
     .setFooter({ text: `ID: ${snap.profileId} • 即時探測` })
@@ -124,10 +162,14 @@ export function buildStatusEmbed(snap: ServerSnapshot): EmbedBuilder {
   return embed;
 }
 
-export function buildPlayersEmbed(snaps: ServerSnapshot[]): EmbedBuilder {
+export function buildPlayersEmbed(
+  snaps: ServerSnapshot[],
+  theme?: Partial<DiscordEmbedTheme>
+): EmbedBuilder {
+  const palette = resolveEmbedPalette(theme);
   const totalOnline = snaps.reduce((sum, s) => sum + (s.playerCount || 0), 0);
   const embed = new EmbedBuilder()
-    .setColor(EMBED_ACCENT_COLOR.players)
+    .setColor(palette.players)
     .setAuthor({ name: 'Game Server Manager • 玩家列表' })
     .setTitle(`👥 目前共有 ${totalOnline} 位玩家在線`)
     .setTimestamp();
@@ -169,11 +211,13 @@ export function buildAnnouncementEmbed(
   kind: 'start' | 'closing' | 'stopped' | 'crashed',
   profileName: string,
   snapshot?: ServerSnapshot,
-  extra?: { exitCode?: number | null }
+  extra?: { exitCode?: number | null },
+  theme?: Partial<DiscordEmbedTheme>
 ): EmbedBuilder {
+  const palette = resolveEmbedPalette(theme);
   if (kind === 'start') {
     const embed = new EmbedBuilder()
-      .setColor(STATE_COLOR.online)
+      .setColor(palette.online)
       .setAuthor({ name: '伺服器狀態通知' })
       .setTitle(`🟢 ${profileName} 已開服`)
       .setDescription('伺服器已就緒，歡迎連線遊玩！')
@@ -199,7 +243,7 @@ export function buildAnnouncementEmbed(
     const unixSec = Math.floor(untilMs / 1000);
     const msg = snapshot?.closing?.message || `伺服器正在倒數${action}，請盡快下線保存進度。`;
     return new EmbedBuilder()
-      .setColor(STATE_COLOR.closing)
+      .setColor(palette.closing)
       .setAuthor({ name: '伺服器狀態通知' })
       .setTitle(`🟡 ${profileName} 即將${action}`)
       .setDescription(`預計 <t:${unixSec}:R> 執行${action}\n> 📢 ${msg}`)
@@ -208,7 +252,7 @@ export function buildAnnouncementEmbed(
 
   if (kind === 'stopped') {
     return new EmbedBuilder()
-      .setColor(STATE_COLOR.offline)
+      .setColor(palette.offline)
       .setAuthor({ name: '伺服器狀態通知' })
       .setTitle(`🔴 ${profileName} 已安全關閉`)
       .setDescription('世界存檔已完成並安全停止服務。')
@@ -216,11 +260,60 @@ export function buildAnnouncementEmbed(
   }
 
   return new EmbedBuilder()
-    .setColor(EMBED_ACCENT_COLOR.crashed)
+    .setColor(palette.crashed)
     .setAuthor({ name: '伺服器異常告警' })
     .setTitle(`⚠️ ${profileName} 異常終止`)
     .setDescription(
       `進程非預期結束 (exit code: \`${extra?.exitCode ?? 'unknown'}\`)，請管理員檢查 \`crash-logs/\` 崩潰紀錄。`
     )
     .setTimestamp();
+}
+
+export function buildStatsEmbed(
+  profileName: string,
+  stats: PlayerPlaytimeStats[],
+  targetPlayer?: string,
+  theme?: Partial<DiscordEmbedTheme>
+): EmbedBuilder {
+  const palette = resolveEmbedPalette(theme);
+  const embed = new EmbedBuilder()
+    .setColor(palette.players)
+    .setAuthor({ name: 'Game Server Manager • 玩家遊玩統計' })
+    .setTimestamp();
+
+  const query = targetPlayer?.trim().toLowerCase();
+  if (query) {
+    const matched = stats.find((s) => s.name.toLowerCase() === query) ||
+      stats.find((s) => s.name.toLowerCase().includes(query));
+    if (!matched) {
+      return embed
+        .setTitle(`📊 ${profileName} - 找不到玩家紀錄`)
+        .setDescription(`目前尚未累積到 \`${targetPlayer}\` 的上線紀錄。`);
+    }
+    const lastTs = Math.floor(new Date(matched.lastSeen).getTime() / 1000);
+    return embed
+      .setTitle(`📊 ${matched.name} 的遊玩統計`)
+      .setDescription(`${matched.isOnline ? '🟢 目前在線中' : '⚪ 目前離線'} · 所屬伺服器：**${profileName}**`)
+      .addFields(
+        { name: '⏱️ 累計遊玩時長', value: `**${formatPlaytime(matched.totalPlaySeconds)}**`, inline: true },
+        { name: '🔁 登入次數', value: `${matched.sessions} 次`, inline: true },
+        { name: '🌟 最常出沒時段', value: `${String(matched.peakHour).padStart(2, '0')}:00`, inline: true },
+        { name: '🕒 最後上線', value: `<t:${lastTs}:R>`, inline: true }
+      );
+  }
+
+  embed.setTitle(`📊 ${profileName} 玩家排行統計`);
+  if (stats.length === 0) {
+    return embed.setDescription('目前尚未累積任何玩家在線紀錄，待玩家登入後會自動統計！');
+  }
+
+  const medals = ['🥇', '🥈', '🥉'];
+  const lines = stats.slice(0, 12).map((s, idx) => {
+    const prefix = medals[idx] ?? `\`#${idx + 1}\``;
+    const onlineTag = s.isOnline ? '🟢' : '';
+    const lastTs = Math.floor(new Date(s.lastSeen).getTime() / 1000);
+    return `${prefix} ${onlineTag}\`${s.name}\` · **${formatPlaytime(s.totalPlaySeconds)}** · ${s.sessions} 次 · 活躍 \`${String(s.peakHour).padStart(2, '0')}:00\` · <t:${lastTs}:R>`;
+  });
+
+  return embed.setDescription(lines.join('\n'));
 }

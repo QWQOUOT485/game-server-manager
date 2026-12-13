@@ -1,0 +1,50 @@
+{
+  "id": "satisfactory-main",
+  "name": "Satisfactory 幸福工廠伺服器",
+  "adapter": "satisfactory",
+  "enabled": false,
+  "publicVisible": true,
+  "launch": {
+    "workingDir": "D:\\SteamLibrary\\steamapps\\common\\SatisfactoryDedicatedServer",
+    "executable": "D:\\SteamLibrary\\steamapps\\common\\SatisfactoryDedicatedServer\\FactoryServer.exe",
+    "args": ["-log", "-unattended"],
+    "startupTimeoutSec": 150,
+    "shutdownTimeoutSec": 90
+  },
+  "network": {
+    "host": "127.0.0.1",
+    "port": 7777,
+    "protocol": "udp"
+  },
+  "adapterOptions": {
+    "defaultShutdownCountdownSec": 30,
+    "defaultShutdownMessage": "伺服器即將關閉，請注意保存進度"
+  },
+  "backup": {
+    "enabled": true,
+    "sourceDirs": ["FactoryGame\\Saved\\SaveGames"],
+    "outputDir": "D:\\backups\\satisfactory-main",
+    "maxKeep": 10,
+    "backupBeforeShutdown": false,
+    "cronSchedule": ""
+  },
+  "discord": {
+    "statusChannelId": "",
+    "announceChannelId": "",
+    "channelNames": {
+      "online": "🟢開-satisfactory",
+      "starting": "🟠啟動中-satisfactory",
+      "closing": "🟡關閉中-satisfactory",
+      "offline": "🔴關-satisfactory"
+    },
+    "notifyOnStart": true,
+    "notifyOnShutdown": true,
+    "notifyOnCrash": true
+  },
+  "steamUpdate": {
+    "enabled": true,
+    "appId": "1690800",
+    "backupBeforeUpdate": true,
+    "validate": false
+  }
+}

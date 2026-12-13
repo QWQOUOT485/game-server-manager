@@ -45,13 +45,37 @@ const GENERIC_DEFAULTS: QuickCommandItem[] = [
   { id: 'gen-save', label: '立即存檔', command: 'save', category: '常用' },
 ];
 
+const ADAPTER_DEFAULTS: Partial<Record<AdapterKind, QuickCommandItem[]>> = {
+  minecraft: MINECRAFT_DEFAULTS,
+  palworld: PALWORLD_DEFAULTS,
+  terraria: [
+    { id: 'tr-save', label: '儲存世界', command: 'save', category: '常用' },
+    { id: 'tr-playing', label: '在線玩家', command: 'playing', category: '常用' },
+    { id: 'tr-say', label: '全服廣播', command: 'say {公告內容}', category: '常用' },
+    { id: 'tr-dawn', label: '切換黎明', command: 'dawn', category: '世界' },
+    { id: 'tr-settle', label: '結算液體', command: 'settle', category: '世界' },
+  ],
+  valheim: [
+    { id: 'vh-save', label: '保存世界', command: 'save', category: '常用' },
+    { id: 'vh-info', label: '狀態資訊', command: 'info', category: '常用' },
+  ],
+  satisfactory: [
+    { id: 'sf-save', label: '儲存存檔', command: 'server.SaveGame {存檔名稱}', category: '常用' },
+  ],
+  '7dtd': [
+    { id: '7d-lp', label: '在線玩家', command: 'listplayers', category: '常用' },
+    { id: '7d-save', label: '儲存世界', command: 'saveworld', category: '常用' },
+    { id: '7d-say', label: '全服廣播', command: 'say "{公告內容}"', category: '常用' },
+  ],
+  factorio: [
+    { id: 'fac-save', label: '立即存檔', command: '/server-save', category: '常用' },
+    { id: 'fac-players', label: '在線玩家', command: '/players online', category: '常用' },
+    { id: 'fac-shout', label: '全服公告', command: '{公告內容}', category: '常用' },
+  ],
+};
+
 export function getDefaultQuickCommands(adapter: AdapterKind): QuickCommandItem[] {
-  const source =
-    adapter === 'minecraft'
-      ? MINECRAFT_DEFAULTS
-      : adapter === 'palworld'
-        ? PALWORLD_DEFAULTS
-        : GENERIC_DEFAULTS;
+  const source = ADAPTER_DEFAULTS[adapter] ?? GENERIC_DEFAULTS;
   return source.map((item) => ({ ...item }));
 }
 

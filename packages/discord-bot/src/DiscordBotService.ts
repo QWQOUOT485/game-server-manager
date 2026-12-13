@@ -12,12 +12,13 @@ import {
 import type { GlobalRuntimeConfig, ServerManager, ServerSnapshot } from '@gsm/core';
 import { ChannelRenameQueue } from './ChannelRenameQueue.js';
 import {
-  EMBED_ACCENT_COLOR,
   buildAnnouncementEmbed,
   buildPlayersEmbed,
+  buildStatsEmbed,
   buildStatusEmbed,
   buildStatusRefreshRow,
   REFRESH_BUTTON_PREFIX,
+  resolveEmbedPalette,
 } from './embedBuilder.js';
 
 export interface DiscordBotRuntimeInfo {
@@ -175,12 +176,12 @@ export class DiscordBotService {
         if (evt.currentState === 'online' && evt.previousState !== 'online' && profile.discord.notifyOnStart) {
           void this.sendAnnouncement(
             profile.discord.announceChannelId,
-            buildAnnouncementEmbed('start', profile.name, evt.snapshot)
+            buildAnnouncementEmbed('start', profile.name, evt.snapshot, undefined, this.config.discordEmbedTheme)
           );
         } else if (evt.currentState === 'closing' && profile.discord.notifyOnShutdown) {
           void this.sendAnnouncement(
             profile.discord.announceChannelId,
-            buildAnnouncementEmbed('closing', profile.name, evt.snapshot)
+            buildAnnouncementEmbed('closing', profile.name, evt.snapshot, undefined, this.config.discordEmbedTheme)
           );
         } else if (
           evt.currentState === 'offline' &&
@@ -189,7 +190,7 @@ export class DiscordBotService {
         ) {
           void this.sendAnnouncement(
             profile.discord.announceChannelId,
-            buildAnnouncementEmbed('stopped', profile.name, evt.snapshot)
+            buildAnnouncementEmbed('stopped', profile.name, evt.snapshot, undefined, this.config.discordEmbedTheme)
           );
         }
       }
@@ -200,7 +201,7 @@ export class DiscordBotService {
       if (!profile?.discord?.announceChannelId || !profile.discord.notifyOnCrash) return;
       void this.sendAnnouncement(
         profile.discord.announceChannelId,
-        buildAnnouncementEmbed('crashed', profile.name, undefined, { exitCode: evt.exitCode })
+        buildAnnouncementEmbed('crashed', profile.name, undefined, { exitCode: evt.exitCode }, this.config.discordEmbedTheme)
       );
     });
 
@@ -288,6 +289,11 @@ export class DiscordBotService {
         .setDescription('查詢目前線上玩家名單')
         .addStringOption((opt) => opt.setName('server').setDescription('指定伺服器 ID（可留空）').setRequired(false)),
       new SlashCommandBuilder()
+        .setName('stats')
+        .setDescription('查詢伺服器玩家累計遊玩時間與活躍統計')
+        .addStringOption((opt) => opt.setName('server').setDescription('指定伺服器 ID（可留空）').setRequired(false))
+        .addStringOption((opt) => opt.setName('player').setDescription('指定玩家名稱（可留空查看排行榜）').setRequired(false)),
+      new SlashCommandBuilder()
         .setName('save')
         .setDescription('[管理員] 立即執行遊戲世界存檔')
         .addStringOption((opt) => opt.setName('server').setDescription('目標伺服器 ID').setRequired(true)),
@@ -326,7 +332,22 @@ export class DiscordBotService {
         await interaction.reply({ content: '找不到公開的伺服器資料。', ephemeral: true });
         return;
       }
-      await interaction.reply({ embeds: [buildPlayersEmbed(snaps)] });
+      await interaction.reply({ embeds: [buildPlayersEmbed(snaps, this.config.discordEmbedTheme)] });
+      return;
+    }
+
+    if (interaction.commandName === 'stats') {
+      const snaps = this.filterPublicSnapshots(serverArg);
+      if (snaps.length === 0) {
+        await interaction.reply({ content: '找不到公開的伺服器資料。', ephemeral: true });
+        return;
+      }
+      const targetSnap = snaps[0]!;
+      const playerArg = interaction.options.getString('player')?.trim();
+      const stats = this.manager.telemetry.getPlayerStats(targetSnap.profileId, 20);
+      await interaction.reply({
+        embeds: [buildStatsEmbed(targetSnap.name, stats, playerArg, this.config.discordEmbedTheme)],
+      });
       return;
     }
 
@@ -378,14 +399,14 @@ export class DiscordBotService {
     if (snaps.length === 0) {
       return [
         new EmbedBuilder()
-          .setColor(EMBED_ACCENT_COLOR.empty)
+          .setColor(resolveEmbedPalette(this.config.discordEmbedTheme).empty)
           .setTitle('伺服器狀態')
           .setDescription('目前沒有設定任何公開伺服器。')
           .setTimestamp(),
       ];
     }
 
-    return snaps.slice(0, 10).map((s) => buildStatusEmbed(s));
+    return snaps.slice(0, 10).map((s) => buildStatusEmbed(s, this.config.discordEmbedTheme));
   }
 }
 

@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 function subscribe(channel, callback) {
   const listener = (_event, payload) => callback(payload);
@@ -37,6 +37,35 @@ contextBridge.exposeInMainWorld('gsm', {
   testDiscordChannelSync: (profileId) => ipcRenderer.invoke('gsm:testDiscordChannelSync', profileId),
   updateGlobalSettings: (settings) => ipcRenderer.invoke('gsm:updateGlobalSettings', settings),
   setLoginItemSetting: (enabled) => ipcRenderer.invoke('gsm:setLoginItemSetting', enabled),
+  getDiscordBotProfile: (tokenOverride) => ipcRenderer.invoke('gsm:getDiscordBotProfile', tokenOverride),
+  updateDiscordBotProfile: (update, tokenOverride) =>
+    ipcRenderer.invoke('gsm:updateDiscordBotProfile', update, tokenOverride),
+  pickImageDataUri: () => ipcRenderer.invoke('gsm:pickImageDataUri'),
+  getPathForFile: (file) =>
+    webUtils && typeof webUtils.getPathForFile === 'function'
+      ? webUtils.getPathForFile(file)
+      : file?.path || '',
+
+  // Server files, mods & logs
+  readServerProperties: (profileId) => ipcRenderer.invoke('gsm:readServerProperties', profileId),
+  writeServerProperties: (profileId, updates) =>
+    ipcRenderer.invoke('gsm:writeServerProperties', profileId, updates),
+  listMods: (profileId) => ipcRenderer.invoke('gsm:listMods', profileId),
+  toggleMod: (profileId, fileName, enable) =>
+    ipcRenderer.invoke('gsm:toggleMod', profileId, fileName, enable),
+  importMods: (profileId, sourcePaths) => ipcRenderer.invoke('gsm:importMods', profileId, sourcePaths),
+  pickModFiles: (profileId) => ipcRenderer.invoke('gsm:pickModFiles', profileId),
+  deleteMod: (profileId, fileName) => ipcRenderer.invoke('gsm:deleteMod', profileId, fileName),
+  listLogFiles: (profileId) => ipcRenderer.invoke('gsm:listLogFiles', profileId),
+  readLogFile: (profileId, filePath, opts) =>
+    ipcRenderer.invoke('gsm:readLogFile', profileId, filePath, opts),
+
+  // Telemetry & SteamCMD
+  getMetricsHistory: (profileId, rangeHours) =>
+    ipcRenderer.invoke('gsm:getMetricsHistory', profileId, rangeHours),
+  getPlayerStats: (profileId) => ipcRenderer.invoke('gsm:getPlayerStats', profileId),
+  detectSteamCmd: (customPath) => ipcRenderer.invoke('gsm:detectSteamCmd', customPath),
+  runSteamUpdate: (profileId) => ipcRenderer.invoke('gsm:runSteamUpdate', profileId),
 
   // Live event subscriptions
   onSnapshotUpdated: (cb) => subscribe('gsm:snapshotUpdated', cb),

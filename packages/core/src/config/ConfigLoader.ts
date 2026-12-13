@@ -4,6 +4,26 @@ import dotenv from 'dotenv';
 import type { AdapterKind, ServerLifecycleState, ServerProfile } from '../types/server.js';
 import { getDefaultQuickCommands, sanitizeQuickCommands } from './quickCommands.js';
 
+export interface DiscordEmbedTheme {
+  online: string;
+  starting: string;
+  closing: string;
+  offline: string;
+  players: string;
+  crashed: string;
+  empty: string;
+}
+
+export const DEFAULT_DISCORD_EMBED_THEME: DiscordEmbedTheme = {
+  online: '#00f5a0',
+  starting: '#ff7b00',
+  closing: '#ffd60a',
+  offline: '#ff2e63',
+  players: '#00d9ff',
+  crashed: '#d90429',
+  empty: '#8b5cf6',
+};
+
 export interface GlobalRuntimeConfig {
   rootDir: string;
   profilesDir: string;
@@ -12,13 +32,56 @@ export interface GlobalRuntimeConfig {
   discordToken: string;
   discordAdminRoleIds: string[];
   discordAdminUserIds: string[];
+  discordEmbedTheme: DiscordEmbedTheme;
   enableStatusWeb: boolean;
   statusWebHost: string;
   statusWebPort: number;
   pollIntervalMs: number;
 }
 
-const VALID_ADAPTERS: ReadonlySet<AdapterKind> = new Set(['minecraft', 'palworld', 'generic']);
+export function sanitizeHexColor(raw: unknown, fallback: string): string {
+  const str = String(raw ?? '').trim().replace(/^#/, '');
+  if (/^[0-9a-fA-F]{6}$/.test(str)) {
+    return `#${str.toLowerCase()}`;
+  }
+  return fallback;
+}
+
+export function sanitizeDiscordEmbedTheme(
+  raw?: Partial<Record<keyof DiscordEmbedTheme, unknown>>
+): DiscordEmbedTheme {
+  return {
+    online: sanitizeHexColor(raw?.online, DEFAULT_DISCORD_EMBED_THEME.online),
+    starting: sanitizeHexColor(raw?.starting, DEFAULT_DISCORD_EMBED_THEME.starting),
+    closing: sanitizeHexColor(raw?.closing, DEFAULT_DISCORD_EMBED_THEME.closing),
+    offline: sanitizeHexColor(raw?.offline, DEFAULT_DISCORD_EMBED_THEME.offline),
+    players: sanitizeHexColor(raw?.players, DEFAULT_DISCORD_EMBED_THEME.players),
+    crashed: sanitizeHexColor(raw?.crashed, DEFAULT_DISCORD_EMBED_THEME.crashed),
+    empty: sanitizeHexColor(raw?.empty, DEFAULT_DISCORD_EMBED_THEME.empty),
+  };
+}
+
+const VALID_ADAPTERS: ReadonlySet<AdapterKind> = new Set([
+  'minecraft',
+  'palworld',
+  'terraria',
+  'valheim',
+  'satisfactory',
+  '7dtd',
+  'factorio',
+  'generic',
+]);
+
+const DEFAULT_ADAPTER_PORT: Record<AdapterKind, number> = {
+  minecraft: 25565,
+  palworld: 8211,
+  terraria: 7777,
+  valheim: 2456,
+  satisfactory: 7777,
+  '7dtd': 26900,
+  factorio: 34197,
+  generic: 8211,
+};
 const DEFAULT_CHANNEL_NAMES = (id: string): Record<ServerLifecycleState, string> => ({
   online: `🟢開-${id}`,
   starting: `🟠啟動中-${id}`,
@@ -94,6 +157,15 @@ export function loadGlobalConfig(rootDir: string): GlobalRuntimeConfig {
     discordToken: process.env.DISCORD_TOKEN || '',
     discordAdminRoleIds: parseCsvList(process.env.DISCORD_ADMIN_ROLE_IDS),
     discordAdminUserIds: parseCsvList(process.env.DISCORD_ADMIN_USER_IDS),
+    discordEmbedTheme: sanitizeDiscordEmbedTheme({
+      online: process.env.DISCORD_COLOR_ONLINE,
+      starting: process.env.DISCORD_COLOR_STARTING,
+      closing: process.env.DISCORD_COLOR_CLOSING,
+      offline: process.env.DISCORD_COLOR_OFFLINE,
+      players: process.env.DISCORD_COLOR_PLAYERS,
+      crashed: process.env.DISCORD_COLOR_CRASHED,
+      empty: process.env.DISCORD_COLOR_EMPTY,
+    }),
     enableStatusWeb: process.env.ENABLE_STATUS_WEB !== 'false',
     statusWebHost: process.env.STATUS_WEB_HOST || '0.0.0.0',
     statusWebPort: Number(process.env.STATUS_WEB_PORT || 3000),
@@ -121,6 +193,7 @@ export function validateProfile(raw: unknown, fileLabel = 'profile'): ServerProf
   const backupRaw = (obj.backup ?? {}) as Record<string, unknown>;
   const discordRaw = obj.discord as Record<string, unknown> | undefined;
   const schedulesRaw = (obj.schedules ?? {}) as Record<string, unknown>;
+  const steamRaw = obj.steamUpdate as Record<string, unknown> | undefined;
 
   const channelNamesRaw = (discordRaw?.channelNames ?? {}) as Record<string, unknown>;
   const defaults = DEFAULT_CHANNEL_NAMES(id);
@@ -150,7 +223,7 @@ export function validateProfile(raw: unknown, fileLabel = 'profile'): ServerProf
     },
     network: {
       host: String(networkRaw.host || '127.0.0.1'),
-      port: Number(networkRaw.port || (adapter === 'minecraft' ? 25565 : 8211)),
+      port: Number(networkRaw.port || DEFAULT_ADAPTER_PORT[adapter]),
       protocol: networkRaw.protocol === 'udp' ? 'udp' : 'tcp',
     },
     adapterOptions:
@@ -193,6 +266,19 @@ export function validateProfile(raw: unknown, fileLabel = 'profile'): ServerProf
     quickCommands: Array.isArray(obj.quickCommands)
       ? sanitizeQuickCommands(obj.quickCommands)
       : getDefaultQuickCommands(adapter),
+    ...(steamRaw && typeof steamRaw === 'object'
+      ? {
+          steamUpdate: {
+            enabled: steamRaw.enabled === true,
+            appId: String(steamRaw.appId || '').trim(),
+            ...(steamRaw.branch ? { branch: String(steamRaw.branch).trim() } : {}),
+            ...(steamRaw.installDir ? { installDir: String(steamRaw.installDir).trim() } : {}),
+            backupBeforeUpdate: steamRaw.backupBeforeUpdate !== false,
+            validate: steamRaw.validate === true,
+            ...(steamRaw.steamCmdPath ? { steamCmdPath: String(steamRaw.steamCmdPath).trim() } : {}),
+          },
+        }
+      : {}),
   };
 }
 

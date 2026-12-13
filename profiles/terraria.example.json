@@ -1,0 +1,50 @@
+{
+  "id": "terraria-main",
+  "name": "Terraria 泰拉瑞亞伺服器",
+  "adapter": "terraria",
+  "enabled": false,
+  "publicVisible": true,
+  "launch": {
+    "workingDir": "D:\\GameServers\\Terraria",
+    "executable": "D:\\GameServers\\Terraria\\TerrariaServer.exe",
+    "args": ["-config", "serverconfig.txt"],
+    "startupTimeoutSec": 90,
+    "shutdownTimeoutSec": 60
+  },
+  "network": {
+    "host": "127.0.0.1",
+    "port": 7777,
+    "protocol": "tcp"
+  },
+  "adapterOptions": {
+    "defaultShutdownCountdownSec": 30,
+    "defaultShutdownMessage": "伺服器即將關閉，請注意保存進度"
+  },
+  "backup": {
+    "enabled": true,
+    "sourceDirs": ["Worlds"],
+    "outputDir": "D:\\backups\\terraria-main",
+    "maxKeep": 10,
+    "backupBeforeShutdown": false,
+    "cronSchedule": ""
+  },
+  "discord": {
+    "statusChannelId": "",
+    "announceChannelId": "",
+    "channelNames": {
+      "online": "🟢開-terraria",
+      "starting": "🟠啟動中-terraria",
+      "closing": "🟡關閉中-terraria",
+      "offline": "🔴關-terraria"
+    },
+    "notifyOnStart": true,
+    "notifyOnShutdown": true,
+    "notifyOnCrash": true
+  },
+  "steamUpdate": {
+    "enabled": false,
+    "appId": "105600",
+    "backupBeforeUpdate": true,
+    "validate": false
+  }
+}

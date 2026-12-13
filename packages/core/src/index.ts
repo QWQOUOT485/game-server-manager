@@ -8,5 +8,8 @@ export * from './engine/ProcessRunner.js';
 export * from './engine/MetricsProbe.js';
 export * from './engine/BackupManager.js';
 export * from './engine/Scheduler.js';
+export * from './engine/ServerFilesManager.js';
+export * from './engine/TelemetryStore.js';
+export * from './engine/SteamCmdManager.js';
 export * from './engine/ServerManager.js';
 export * from './utils/time.js';

@@ -74,27 +74,27 @@
 ## Phase 5：桌面進階管理、機器人外觀與即時數據分析
 **目標**：把日常調參、模組排錯、機器人客製化與效能／玩家數據分析全部收斂進桌面端操作。
 
-- [ ] **App 內建 Discord 機器人外觀管理**：
-  - [ ] 於「全域整合設定」提供圖形化介面，直接更換機器人頭像 / App Icon、簡介（About Me）與個人資料橫幅（Banner）。
-  - [ ] 支援於 App 內自訂 Discord Embed 四態（`online` / `starting` / `closing` / `offline`）與玩家列表／崩潰告警卡片的側邊主題配色。
-- [ ] **伺服器設定與模組／日誌中心（Config & Mod Manager）**：
-  - [ ] `server.properties` 圖形化編輯器（人數上限、難度、PvP、視距、MOTD、RCON 開關等），並標示需重啟才會生效的項目。
-  - [ ] `mods/` 模組清單與管理（支援一鍵切換啟用／停用 `.disabled` 與拖曳匯入 `.jar` 模組）。
-  - [ ] 歷史日誌與崩潰檢視器（直接瀏覽 `logs/` 與 `crash-logs/`，支援一鍵篩選 `ERROR` / `Exception` 與複製錯誤摘要）。
-- [ ] **即時監控圖表與玩家統計（Telemetry & Analytics）**：
-  - [ ] 記錄並繪製近 1 小時／24 小時的 CPU、RAM、延遲（ms）與在線人數琉璃風趨勢折線圖。
-  - [ ] 統計每位玩家的累計上線時數、最後登入時間與活躍時段，支援桌面端檢視與 Discord `/stats` 指令查詢。
+- [x] **App 內建 Discord 機器人外觀管理**：
+  - [x] 於「全域整合設定」提供圖形化介面，直接更換機器人頭像 / App Icon、簡介（About Me）與個人資料橫幅（Banner）。
+  - [x] 支援於 App 內自訂 Discord Embed 四態（`online` / `starting` / `closing` / `offline`）與玩家列表／崩潰告警卡片的側邊主題配色。
+- [x] **伺服器設定與模組／日誌中心（Config & Mod Manager）**：
+  - [x] `server.properties` 圖形化編輯器（人數上限、難度、PvP、視距、MOTD、RCON 開關等），並標示需重啟才會生效的項目。
+  - [x] `mods/` 模組清單與管理（支援一鍵切換啟用／停用 `.disabled` 與拖曳匯入 `.jar` 模組）。
+  - [x] 歷史日誌與崩潰檢視器（直接瀏覽 `logs/` 與 `crash-logs/`，支援一鍵篩選 `ERROR` / `Exception` 與複製錯誤摘要）。
+- [x] **即時監控圖表與玩家統計（Telemetry & Analytics）**：
+  - [x] 記錄並繪製近 1 小時／24 小時的 CPU、RAM、延遲（ms）與在線人數琉璃風趨勢折線圖。
+  - [x] 統計每位玩家的累計上線時數、最後登入時間與活躍時段，支援桌面端檢視與 Discord `/stats` 指令查詢。
 
 ---
 
 ## Phase 6：多遊戲生態系擴充與 SteamCMD 自動更新
 **目標**：讓通用架構能直接管理更多主流 Steam 與獨立聯機遊戲伺服器。
 
-- [ ] **SteamCMD 自動更新引擎**：
-  - [ ] 支援本機 SteamCMD 偵測與引導安裝，並可在開服前或排程內透過指定 AppID 自動檢查並更新伺服器檔案。
-  - [ ] 執行更新前自動觸發安全存檔與世界備份，降低版本升級風險。
-- [ ] **更多遊戲適配器（Game Adapters）**：
-  - [ ] 擴充支援 Terraria、Valheim、Satisfactory、7 Days to Die、Factorio 等常見聯機遊戲適配器。
-  - [ ] 補齊各適配器對應的 `profiles/*.example.json` 範本、狀態探測與自動化單元測試。
+- [x] **SteamCMD 自動更新引擎**：
+  - [x] 支援本機 SteamCMD 偵測與引導安裝，並可在開服前或排程內透過指定 AppID 自動檢查並更新伺服器檔案。
+  - [x] 執行更新前自動觸發安全存檔與世界備份，降低版本升級風險。
+- [x] **更多遊戲適配器（Game Adapters）**：
+  - [x] 擴充支援 Terraria、Valheim、Satisfactory、7 Days to Die、Factorio 等常見聯機遊戲適配器。
+  - [x] 補齊各適配器對應的 `profiles/*.example.json` 範本、狀態探測與自動化單元測試。
 
 > **備註**：AI 客服模組目前不列入實作排程，架構層已保留事件匯流排與介面擴充點，未來若有需要可作為獨立套件外掛加入。

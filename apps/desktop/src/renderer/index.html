@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://cdn.discordapp.com; style-src 'self' 'unsafe-inline'; script-src 'self';" />
   <title>Game Server Manager - 通用遊戲伺服器管理中心</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
@@ -85,6 +85,8 @@
         <button class="tab" data-tab="players">玩家管理</button>
         <button class="tab" data-tab="backups">世界備份</button>
         <button class="tab" data-tab="schedules">排程自動化</button>
+        <button class="tab" data-tab="files">設定與模組</button>
+        <button class="tab" data-tab="telemetry">監控與統計</button>
         <button class="tab" data-tab="settings">伺服器設定</button>
         <button class="tab" data-tab="integrations">全域整合設定</button>
       </nav>
@@ -306,6 +308,134 @@
         </form>
       </section>
 
+      <!-- Tab: 設定與模組／日誌中心 -->
+      <section class="tab-panel" id="tab-files">
+        <div class="panel-card files-shell">
+          <div class="panel-head">
+            <div>
+              <h2>伺服器設定與模組／日誌中心</h2>
+              <p class="muted">直接調整 server.properties、管理 mods 啟用狀態，或篩選歷史日誌與崩潰錯誤摘要。</p>
+            </div>
+            <div class="subtabs" id="files-subtabs">
+              <button type="button" class="subtab active" data-subtab="props">server.properties</button>
+              <button type="button" class="subtab" data-subtab="mods">模組管理 (mods)</button>
+              <button type="button" class="subtab" data-subtab="logs">日誌與崩潰檢視</button>
+            </div>
+          </div>
+
+          <!-- Subtab 1: server.properties -->
+          <div class="subtab-panel active" id="files-sub-props">
+            <div class="files-toolbar">
+              <span class="muted" id="props-file-status">讀取中...</span>
+              <div class="btn-group">
+                <button type="button" id="btn-props-reload" class="btn btn-secondary">重新讀取</button>
+                <button type="button" id="btn-props-save" class="btn btn-primary">儲存 properties</button>
+              </div>
+            </div>
+            <div id="props-grid" class="props-grid"></div>
+          </div>
+
+          <!-- Subtab 2: mods manager -->
+          <div class="subtab-panel" id="files-sub-mods">
+            <div class="mods-dropzone" id="mods-dropzone">
+              <div>📦 將 <code>.jar</code> 模組拖曳到此處即可安裝到 <code>mods/</code></div>
+              <div class="btn-group">
+                <button type="button" id="btn-mods-pick" class="btn btn-info">挑選 .jar 安裝</button>
+                <button type="button" id="btn-mods-open" class="btn btn-secondary">開啟 mods 資料夾</button>
+                <button type="button" id="btn-mods-refresh" class="btn btn-secondary">重新整理</button>
+              </div>
+            </div>
+            <div class="files-toolbar">
+              <input type="text" id="mods-search" class="input-sm" placeholder="搜尋模組名稱..." style="max-width: 280px;" />
+              <span class="muted" id="mods-count">0 個模組</span>
+            </div>
+            <div id="mods-list" class="mods-list"></div>
+          </div>
+
+          <!-- Subtab 3: logs & crash reports -->
+          <div class="subtab-panel" id="files-sub-logs">
+            <div class="logs-toolbar">
+              <select id="logs-file-select" class="logs-select"></select>
+              <input type="text" id="logs-search" class="input-sm" placeholder="搜尋關鍵字..." />
+              <label class="checkbox-inline">
+                <input type="checkbox" id="logs-errors-only" /> 只看 ERROR / Exception
+              </label>
+              <button type="button" id="btn-logs-refresh" class="btn btn-secondary">重讀</button>
+              <button type="button" id="btn-logs-copy-errors" class="btn btn-info">複製錯誤摘要</button>
+            </div>
+            <div class="muted" id="logs-meta">請選擇日誌檔案</div>
+            <pre id="logs-viewer" class="logs-viewer"></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab: 即時監控圖表與玩家統計 -->
+      <section class="tab-panel" id="tab-telemetry">
+        <div class="panel-card telemetry-card">
+          <div class="panel-head">
+            <div>
+              <h2>即時監控圖表與玩家統計</h2>
+              <p class="muted">背景自動取樣每分鐘效能與玩家上線時長（近 24 小時保留）。</p>
+            </div>
+            <div class="btn-group">
+              <div class="subtabs" id="telemetry-range-tabs">
+                <button type="button" class="subtab active" data-range="1">近 1 小時</button>
+                <button type="button" class="subtab" data-range="24">近 24 小時</button>
+              </div>
+              <button type="button" id="btn-telemetry-refresh" class="btn btn-secondary">重新整理</button>
+            </div>
+          </div>
+
+          <div class="charts-grid">
+            <div class="chart-card">
+              <div class="chart-head">
+                <span class="chart-title">CPU 使用率 (%)</span>
+                <span class="chart-latest" id="chart-val-cpu">—</span>
+              </div>
+              <div class="chart-svg-wrap" id="chart-cpu"></div>
+            </div>
+            <div class="chart-card">
+              <div class="chart-head">
+                <span class="chart-title">記憶體用量 (MB)</span>
+                <span class="chart-latest" id="chart-val-ram">—</span>
+              </div>
+              <div class="chart-svg-wrap" id="chart-ram"></div>
+            </div>
+            <div class="chart-card">
+              <div class="chart-head">
+                <span class="chart-title">伺服器延遲 (ms)</span>
+                <span class="chart-latest" id="chart-val-latency">—</span>
+              </div>
+              <div class="chart-svg-wrap" id="chart-latency"></div>
+            </div>
+            <div class="chart-card">
+              <div class="chart-head">
+                <span class="chart-title">在線玩家人數</span>
+                <span class="chart-latest" id="chart-val-players">—</span>
+              </div>
+              <div class="chart-svg-wrap" id="chart-players"></div>
+            </div>
+          </div>
+
+          <div class="section-divider" style="margin-top: 6px;">玩家遊玩時間統計</div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>玩家名稱</th>
+                  <th>狀態</th>
+                  <th>累計時長</th>
+                  <th>登入次數</th>
+                  <th>最常出沒時段</th>
+                  <th>最後上線</th>
+                </tr>
+              </thead>
+              <tbody id="stats-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <!-- Tab 3: 伺服器設定 -->
       <section class="tab-panel" id="tab-settings">
         <form id="profile-form" class="panel-card form-grid" novalidate>
@@ -333,6 +463,11 @@
             <select id="pf-adapter">
               <option value="minecraft">Minecraft (Java / Fabric / Forge / Cobblemon)</option>
               <option value="palworld">Palworld (幻獸帕魯)</option>
+              <option value="terraria">Terraria (泰拉瑞亞)</option>
+              <option value="valheim">Valheim (瓦爾海姆)</option>
+              <option value="satisfactory">Satisfactory (幸福工廠)</option>
+              <option value="7dtd">7 Days to Die (七日殺)</option>
+              <option value="factorio">Factorio (異星工廠)</option>
               <option value="generic">Generic (通用自訂遊戲)</option>
             </select>
           </label>
@@ -425,6 +560,31 @@
             <input type="text" id="pf-dc-name-offline" />
           </label>
 
+          <div class="section-divider span-2">SteamCMD 自動更新（Steam 遊戲專用）</div>
+          <div class="field row-checks">
+            <label class="checkbox-inline"><input type="checkbox" id="pf-steam-enabled" /> 啟用 SteamCMD 更新設定</label>
+            <label class="checkbox-inline"><input type="checkbox" id="pf-steam-prebackup" checked /> 更新前自動備份世界</label>
+          </div>
+          <label class="field">
+            <span>Steam AppID</span>
+            <input type="text" id="pf-steam-appid" placeholder="例如 2394010 (Palworld) / 896660 (Valheim)" />
+          </label>
+          <label class="field">
+            <span>測試分支 (Branch，可留空)</span>
+            <input type="text" id="pf-steam-branch" placeholder="例如 public / beta" />
+          </label>
+          <label class="field">
+            <span>SteamCMD 路徑（留空自動偵測）</span>
+            <input type="text" id="pf-steam-cmdpath" placeholder="例如 C:\steamcmd\steamcmd.exe" />
+          </label>
+          <div class="field span-2">
+            <div class="inline-sync-row">
+              <span class="muted" id="steam-status-hint" style="flex: 1;">可偵測本機 SteamCMD 或立即執行更新（更新前會安全關服）。</span>
+              <button type="button" id="btn-steam-detect" class="btn btn-secondary">偵測 SteamCMD</button>
+              <button type="button" id="btn-steam-update" class="btn btn-warning">立即檢查並更新</button>
+            </div>
+          </div>
+
           <div class="sticky-save-bar span-2">
             <span id="pf-dirty-hint" class="muted">設定修改後請記得儲存</span>
             <button type="submit" class="btn btn-primary">儲存設定檔</button>
@@ -498,6 +658,147 @@
             <input type="password" id="gl-secret-pal" />
           </label>
         </form>
+
+        <!-- Discord 機器人外觀管理 -->
+        <div class="panel-card dc-appearance-card">
+          <div class="panel-head">
+            <div>
+              <h2>Discord 機器人外觀管理</h2>
+              <p class="muted">直接在此更換機器人名稱、簡介（關於我）、頭像、個人資料橫幅，與狀態卡片主題色。</p>
+            </div>
+            <div class="btn-group">
+              <button type="button" id="btn-dc-load-profile" class="btn btn-secondary">重新讀取目前外觀</button>
+              <button type="button" id="btn-dc-apply-profile" class="btn btn-primary">套用外觀到 Discord</button>
+            </div>
+          </div>
+
+          <div class="dc-appearance-grid">
+            <div class="dc-preview-card">
+              <div class="dc-preview-banner" id="dc-preview-banner"></div>
+              <div class="dc-preview-body">
+                <div class="dc-preview-avatar-wrap">
+                  <img id="dc-preview-avatar" class="dc-preview-avatar hidden" alt="Bot Avatar" />
+                  <div id="dc-preview-avatar-fallback" class="dc-preview-avatar dc-avatar-placeholder">🐾</div>
+                </div>
+                <div class="dc-preview-name" id="dc-preview-name">尚未讀取機器人資料</div>
+                <div class="dc-preview-hint" id="dc-preview-status">請先確認上方已填入並儲存 Discord Bot Token</div>
+                <div class="dc-preview-bio-label">關於我 (About Me)</div>
+                <pre class="dc-preview-bio" id="dc-preview-bio">—</pre>
+              </div>
+            </div>
+
+            <div class="dc-controls-col">
+              <label class="field">
+                <span>機器人顯示名稱 (Username)</span>
+                <input type="text" id="dc-app-username" maxlength="32" placeholder="2～32 字元" />
+              </label>
+
+              <div class="field">
+                <div class="dc-field-head">
+                  <span>機器人簡介（關於我 / 上限 400 字）</span>
+                  <span class="muted" id="dc-app-bio-count">0 / 400</span>
+                </div>
+                <textarea id="dc-app-bio" rows="5" maxlength="400" placeholder="輸入機器人簡介，支援 Markdown 粗體、反引號與 Emoji"></textarea>
+              </div>
+
+              <div class="dc-media-row">
+                <div class="dc-media-box">
+                  <span class="dc-media-title">頭像 / App 圖示</span>
+                  <div class="btn-group">
+                    <button type="button" id="btn-dc-pick-avatar" class="btn btn-secondary">選擇頭像圖片</button>
+                  </div>
+                  <div class="muted dc-media-meta" id="dc-avatar-file-label">沿用目前頭像</div>
+                  <label class="checkbox-inline" style="margin-top: 4px;">
+                    <input type="checkbox" id="dc-app-sync-icon" checked />
+                    同步更新 App 圖示 (Icon)
+                  </label>
+                </div>
+
+                <div class="dc-media-box">
+                  <span class="dc-media-title">個人資料橫幅 (Banner)</span>
+                  <div class="btn-group">
+                    <button type="button" id="btn-dc-pick-banner" class="btn btn-secondary">選擇橫幅圖片</button>
+                    <button type="button" id="btn-dc-clear-banner" class="btn btn-danger">清除橫幅</button>
+                  </div>
+                  <div class="muted dc-media-meta" id="dc-banner-file-label">沿用目前橫幅</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-divider">Discord 狀態卡片（Embed）主題配色</div>
+          <div class="dc-theme-toolbar">
+            <div class="dc-preset-row">
+              <span class="muted">快速預設：</span>
+              <button type="button" class="btn-ghost-sm dc-preset-btn" data-preset="neon">霓虹亮眼（預設）</button>
+              <button type="button" class="btn-ghost-sm dc-preset-btn" data-preset="glass">柔和琉璃</button>
+              <button type="button" class="btn-ghost-sm dc-preset-btn" data-preset="cyber">賽博紫青</button>
+            </div>
+            <button type="button" id="btn-dc-save-colors" class="btn btn-info">套用卡片配色</button>
+          </div>
+
+          <div class="dc-color-grid">
+            <label class="dc-color-item">
+              <span class="dc-color-name">🟢 運行中 (online)</span>
+              <div class="dc-color-input-wrap">
+                <input type="color" id="dc-col-online" value="#00f5a0" />
+                <code class="dc-color-hex" id="dc-hex-online">#00f5a0</code>
+              </div>
+            </label>
+            <label class="dc-color-item">
+              <span class="dc-color-name">🟠 啟動載入中 (starting)</span>
+              <div class="dc-color-input-wrap">
+                <input type="color" id="dc-col-starting" value="#ff7b00" />
+                <code class="dc-color-hex" id="dc-hex-starting">#ff7b00</code>
+              </div>
+            </label>
+            <label class="dc-color-item">
+              <span class="dc-color-name">🟡 倒數關服中 (closing)</span>
+              <div class="dc-color-input-wrap">
+                <input type="color" id="dc-col-closing" value="#ffd60a" />
+                <code class="dc-color-hex" id="dc-hex-closing">#ffd60a</code>
+              </div>
+            </label>
+            <label class="dc-color-item">
+              <span class="dc-color-name">🔴 離線 / 關服 (offline)</span>
+              <div class="dc-color-input-wrap">
+                <input type="color" id="dc-col-offline" value="#ff2e63" />
+                <code class="dc-color-hex" id="dc-hex-offline">#ff2e63</code>
+              </div>
+            </label>
+            <label class="dc-color-item">
+              <span class="dc-color-name">👥 玩家名單 (/players)</span>
+              <div class="dc-color-input-wrap">
+                <input type="color" id="dc-col-players" value="#00d9ff" />
+                <code class="dc-color-hex" id="dc-hex-players">#00d9ff</code>
+              </div>
+            </label>
+            <label class="dc-color-item">
+              <span class="dc-color-name">⚠️ 異常崩潰告警</span>
+              <div class="dc-color-input-wrap">
+                <input type="color" id="dc-col-crashed" value="#d90429" />
+                <code class="dc-color-hex" id="dc-hex-crashed">#d90429</code>
+              </div>
+            </label>
+            <label class="dc-color-item">
+              <span class="dc-color-name">🌫️ 無公開伺服器空白頁</span>
+              <div class="dc-color-input-wrap">
+                <input type="color" id="dc-col-empty" value="#8b5cf6" />
+                <code class="dc-color-hex" id="dc-hex-empty">#8b5cf6</code>
+              </div>
+            </label>
+          </div>
+
+          <div class="dc-embed-strip" id="dc-embed-strip">
+            <span class="dc-strip-chip" data-key="online">運行中</span>
+            <span class="dc-strip-chip" data-key="starting">啟動中</span>
+            <span class="dc-strip-chip" data-key="closing">倒數中</span>
+            <span class="dc-strip-chip" data-key="offline">離線</span>
+            <span class="dc-strip-chip" data-key="players">玩家名單</span>
+            <span class="dc-strip-chip" data-key="crashed">異常告警</span>
+            <span class="dc-strip-chip" data-key="empty">空白提示</span>
+          </div>
+        </div>
       </section>
     </main>
   </div>
@@ -598,6 +899,8 @@
   <script src="./js/players.js" charset="UTF-8"></script>
   <script src="./js/backups.js" charset="UTF-8"></script>
   <script src="./js/schedules.js" charset="UTF-8"></script>
+  <script src="./js/files.js" charset="UTF-8"></script>
+  <script src="./js/telemetry.js" charset="UTF-8"></script>
   <script src="./js/settings.js" charset="UTF-8"></script>
   <script src="./js/app.js" charset="UTF-8"></script>
 </body>

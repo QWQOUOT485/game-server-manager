@@ -1,0 +1,50 @@
+{
+  "id": "7dtd-main",
+  "name": "7 Days to Die 七日殺伺服器",
+  "adapter": "7dtd",
+  "enabled": false,
+  "publicVisible": true,
+  "launch": {
+    "workingDir": "D:\\SteamLibrary\\steamapps\\common\\7 Days to Die Dedicated Server",
+    "executable": "D:\\SteamLibrary\\steamapps\\common\\7 Days to Die Dedicated Server\\7DaysToDieServer.exe",
+    "args": ["-configfile=serverconfig.xml", "-logfile", "logs\\output.log", "-quit", "-batchmode", "-nographics", "-dedicated"],
+    "startupTimeoutSec": 180,
+    "shutdownTimeoutSec": 90
+  },
+  "network": {
+    "host": "127.0.0.1",
+    "port": 26900,
+    "protocol": "udp"
+  },
+  "adapterOptions": {
+    "defaultShutdownCountdownSec": 30,
+    "defaultShutdownMessage": "伺服器即將關閉，請注意保存進度"
+  },
+  "backup": {
+    "enabled": true,
+    "sourceDirs": ["Saves"],
+    "outputDir": "D:\\backups\\7dtd-main",
+    "maxKeep": 10,
+    "backupBeforeShutdown": false,
+    "cronSchedule": ""
+  },
+  "discord": {
+    "statusChannelId": "",
+    "announceChannelId": "",
+    "channelNames": {
+      "online": "🟢開-7dtd",
+      "starting": "🟠啟動中-7dtd",
+      "closing": "🟡關閉中-7dtd",
+      "offline": "🔴關-7dtd"
+    },
+    "notifyOnStart": true,
+    "notifyOnShutdown": true,
+    "notifyOnCrash": true
+  },
+  "steamUpdate": {
+    "enabled": true,
+    "appId": "294420",
+    "backupBeforeUpdate": true,
+    "validate": false
+  }
+}

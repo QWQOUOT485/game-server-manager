@@ -1,18 +1,35 @@
 import fs from 'node:fs';
-import { app, ipcMain, shell } from 'electron';
+import path from 'node:path';
+import { app, dialog, ipcMain, shell } from 'electron';
 import { readMinecraftPlayerLists } from '@gsm/adapters';
 import {
+  deleteMod,
+  detectSteamCmd,
   getDefaultQuickCommands,
+  importMods,
+  listLogFiles,
+  listMods,
   loadGlobalConfig,
+  readLogFile,
+  readServerProperties,
+  sanitizeDiscordEmbedTheme,
   sleep,
+  toggleMod,
   updateEnvValues,
+  writeServerProperties,
   type AdapterKind,
+  type DiscordEmbedTheme,
   type Scheduler,
   type ServerManager,
   type ServerProfile,
   type StopOptions,
 } from '@gsm/core';
-import type { DiscordBotService } from '@gsm/discord-bot';
+import {
+  fetchDiscordBotProfile,
+  updateDiscordBotProfile,
+  type DiscordBotAppearanceUpdate,
+  type DiscordBotService,
+} from '@gsm/discord-bot';
 
 export type PlayerActionKind =
   | 'kick'
@@ -31,6 +48,7 @@ export interface GlobalSettingsPayload {
   discordToken: string;
   discordAdminUserIds: string;
   discordAdminRoleIds: string;
+  discordEmbedTheme?: Partial<DiscordEmbedTheme>;
   secretMcRcon: string;
   secretPalworldRest: string;
 }
@@ -131,6 +149,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       discordToken: fresh.discordToken,
       discordAdminUserIds: fresh.discordAdminUserIds.join(','),
       discordAdminRoleIds: fresh.discordAdminRoleIds.join(','),
+      discordEmbedTheme: fresh.discordEmbedTheme,
       secretMcRcon:
         process.env.SECRET_MC_RCON_PASSWORD || process.env.SECRET_COBBLEMON_RCON_PASSWORD || '',
       secretPalworldRest: process.env.SECRET_PALWORLD_REST_PASSWORD || '',
@@ -236,8 +255,183 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     if (process.env.SECRET_COBBLEMON_RCON_PASSWORD !== undefined) {
       updates.SECRET_COBBLEMON_RCON_PASSWORD = settings.secretMcRcon || '';
     }
+    if (settings.discordEmbedTheme) {
+      const theme = sanitizeDiscordEmbedTheme(settings.discordEmbedTheme);
+      updates.DISCORD_COLOR_ONLINE = theme.online;
+      updates.DISCORD_COLOR_STARTING = theme.starting;
+      updates.DISCORD_COLOR_CLOSING = theme.closing;
+      updates.DISCORD_COLOR_OFFLINE = theme.offline;
+      updates.DISCORD_COLOR_PLAYERS = theme.players;
+      updates.DISCORD_COLOR_CRASHED = theme.crashed;
+      updates.DISCORD_COLOR_EMPTY = theme.empty;
+    }
     updateEnvValues(rootDir, updates);
     await deps.syncIntegrations();
     return deps.getServiceStatusPayload();
   });
+
+  ipcMain.handle('gsm:getDiscordBotProfile', async (_evt, tokenOverride?: string) => {
+    try {
+      const token = String(tokenOverride || '').trim() || loadGlobalConfig(rootDir).discordToken;
+      if (!token) {
+        return { ok: false, error: '尚未設定 Discord Bot Token' };
+      }
+      const profile = await fetchDiscordBotProfile(token);
+      return { ok: true, profile };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle(
+    'gsm:updateDiscordBotProfile',
+    async (_evt, update: DiscordBotAppearanceUpdate, tokenOverride?: string) => {
+      try {
+        const token = String(tokenOverride || '').trim() || loadGlobalConfig(rootDir).discordToken;
+        if (!token) {
+          return { ok: false, error: '尚未設定 Discord Bot Token' };
+        }
+        const profile = await updateDiscordBotProfile(token, update);
+        return { ok: true, profile };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+  );
+
+  ipcMain.handle('gsm:pickImageDataUri', async () => {
+    const result = await dialog.showOpenDialog({
+      title: '選擇圖片',
+      properties: ['openFile'],
+      filters: [{ name: '圖片檔案', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
+    });
+    if (result.canceled || result.filePaths.length === 0) {
+      return { ok: false, canceled: true };
+    }
+    const filePath = result.filePaths[0]!;
+    const stats = fs.statSync(filePath);
+    if (stats.size > 8 * 1024 * 1024) {
+      return { ok: false, error: '圖片檔案大小不可超過 8 MB' };
+    }
+    const ext = path.extname(filePath).toLowerCase();
+    const mimeMap: Record<string, string> = {
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif',
+    };
+    const mime = mimeMap[ext];
+    if (!mime) {
+      return { ok: false, error: '僅支援 PNG、JPG、WEBP 或 GIF 圖片' };
+    }
+    const buf = fs.readFileSync(filePath);
+    return {
+      ok: true,
+      fileName: path.basename(filePath),
+      dataUri: `data:${mime};base64,${buf.toString('base64')}`,
+    };
+  });
+
+  // ---- Phase 5.2: server.properties / Mods / Logs ----
+  ipcMain.handle('gsm:readServerProperties', (_evt, profileId: string) => {
+    const profile = manager.getProfile(profileId);
+    if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
+    return readServerProperties(profile.launch.workingDir);
+  });
+
+  ipcMain.handle(
+    'gsm:writeServerProperties',
+    (_evt, profileId: string, updates: Record<string, string>) => {
+      const profile = manager.getProfile(profileId);
+      if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
+      return writeServerProperties(profile.launch.workingDir, updates);
+    }
+  );
+
+  ipcMain.handle('gsm:listMods', (_evt, profileId: string) => {
+    const profile = manager.getProfile(profileId);
+    if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
+    return listMods(profile.launch.workingDir);
+  });
+
+  ipcMain.handle('gsm:toggleMod', (_evt, profileId: string, fileName: string, enable: boolean) => {
+    const profile = manager.getProfile(profileId);
+    if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
+    return toggleMod(profile.launch.workingDir, fileName, enable);
+  });
+
+  ipcMain.handle('gsm:importMods', (_evt, profileId: string, sourcePaths: string[]) => {
+    const profile = manager.getProfile(profileId);
+    if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
+    return importMods(profile.launch.workingDir, sourcePaths);
+  });
+
+  ipcMain.handle('gsm:pickModFiles', async (_evt, profileId: string) => {
+    const profile = manager.getProfile(profileId);
+    if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
+    const result = await dialog.showOpenDialog({
+      title: '選擇要安裝的模組 (.jar)',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Minecraft Mod (*.jar)', extensions: ['jar'] }],
+    });
+    if (result.canceled || result.filePaths.length === 0) {
+      return { canceled: true, imported: [], skipped: [] };
+    }
+    return {
+      canceled: false,
+      ...importMods(profile.launch.workingDir, result.filePaths),
+    };
+  });
+
+  ipcMain.handle('gsm:deleteMod', (_evt, profileId: string, fileName: string) => {
+    const profile = manager.getProfile(profileId);
+    if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
+    return deleteMod(profile.launch.workingDir, fileName);
+  });
+
+  ipcMain.handle('gsm:listLogFiles', (_evt, profileId: string) => {
+    const profile = manager.getProfile(profileId);
+    if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
+    const crashLogsDir = loadGlobalConfig(rootDir).crashLogsDir;
+    return listLogFiles(profile.launch.workingDir, crashLogsDir);
+  });
+
+  ipcMain.handle(
+    'gsm:readLogFile',
+    (
+      _evt,
+      profileId: string,
+      filePath: string,
+      opts?: { errorsOnly?: boolean; search?: string; maxLines?: number }
+    ) => {
+      const profile = manager.getProfile(profileId);
+      if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
+      const crashLogsDir = loadGlobalConfig(rootDir).crashLogsDir;
+      const allowedDirs = [
+        path.join(profile.launch.workingDir, 'logs'),
+        path.join(profile.launch.workingDir, 'crash-reports'),
+        crashLogsDir,
+      ].filter(Boolean);
+      return readLogFile(filePath, allowedDirs, opts);
+    }
+  );
+
+  // ---- Phase 5.3: Telemetry & Player Stats ----
+  ipcMain.handle('gsm:getMetricsHistory', (_evt, profileId: string, rangeHours: 1 | 24 = 1) =>
+    manager.telemetry.getMetricsHistory(profileId, rangeHours)
+  );
+
+  ipcMain.handle('gsm:getPlayerStats', (_evt, profileId: string) =>
+    manager.telemetry.getPlayerStats(profileId, 100)
+  );
+
+  // ---- Phase 6: SteamCMD Detection & Update ----
+  ipcMain.handle('gsm:detectSteamCmd', (_evt, customPath?: string) =>
+    detectSteamCmd(rootDir, customPath)
+  );
+
+  ipcMain.handle('gsm:runSteamUpdate', (_evt, profileId: string) =>
+    manager.runSteamUpdate(profileId)
+  );
 }

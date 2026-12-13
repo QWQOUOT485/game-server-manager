@@ -12,6 +12,12 @@
       void G.refreshBackups();
     } else if (tabName === 'players') {
       void G.refreshPlayersTab();
+    } else if (tabName === 'files') {
+      void G.refreshFilesTab?.();
+    } else if (tabName === 'telemetry') {
+      void G.refreshTelemetryTab?.();
+    } else if (tabName === 'integrations') {
+      void G.loadDiscordBotAppearance?.(true);
     }
   }
 
@@ -29,7 +35,12 @@
     G.renderQuickCommands();
     G.populateProfileForm(active);
     G.populateScheduleForm(active);
-    await Promise.all([G.refreshBackups(), G.refreshPlayersTab()]);
+    await Promise.all([
+      G.refreshBackups(),
+      G.refreshPlayersTab(),
+      G.refreshFilesTab?.(),
+      G.refreshTelemetryTab?.(),
+    ]);
   }
 
   function wireNavigation() {
@@ -107,6 +118,8 @@
     G.wirePlayersEvents();
     G.wireBackupsEvents();
     G.wireSchedulesEvents();
+    G.wireFilesEvents?.();
+    G.wireTelemetryEvents?.();
     G.wireSettingsEvents();
 
     window.gsm.onSnapshotUpdated((snap) => {

@@ -1,0 +1,50 @@
+{
+  "id": "valheim-main",
+  "name": "Valheim 瓦爾海姆私服",
+  "adapter": "valheim",
+  "enabled": false,
+  "publicVisible": true,
+  "launch": {
+    "workingDir": "D:\\SteamLibrary\\steamapps\\common\\Valheim dedicated server",
+    "executable": "D:\\SteamLibrary\\steamapps\\common\\Valheim dedicated server\\valheim_server.exe",
+    "args": ["-nographics", "-batchmode", "-name", "My Valheim", "-port", "2456", "-world", "Dedicated", "-password", "secret"],
+    "startupTimeoutSec": 120,
+    "shutdownTimeoutSec": 90
+  },
+  "network": {
+    "host": "127.0.0.1",
+    "port": 2456,
+    "protocol": "udp"
+  },
+  "adapterOptions": {
+    "defaultShutdownCountdownSec": 30,
+    "defaultShutdownMessage": "伺服器即將關閉，請注意保存進度"
+  },
+  "backup": {
+    "enabled": true,
+    "sourceDirs": ["worlds_local"],
+    "outputDir": "D:\\backups\\valheim-main",
+    "maxKeep": 10,
+    "backupBeforeShutdown": false,
+    "cronSchedule": ""
+  },
+  "discord": {
+    "statusChannelId": "",
+    "announceChannelId": "",
+    "channelNames": {
+      "online": "🟢開-valheim",
+      "starting": "🟠啟動中-valheim",
+      "closing": "🟡關閉中-valheim",
+      "offline": "🔴關-valheim"
+    },
+    "notifyOnStart": true,
+    "notifyOnShutdown": true,
+    "notifyOnCrash": true
+  },
+  "steamUpdate": {
+    "enabled": true,
+    "appId": "896660",
+    "backupBeforeUpdate": true,
+    "validate": false
+  }
+}

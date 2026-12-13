@@ -91,6 +91,20 @@
     document.getElementById('pf-dc-name-offline').value =
       p.discord?.channelNames?.offline || `🔴關-${p.id}`;
 
+    const setVal = (elId, val) => {
+      const el = document.getElementById(elId);
+      if (el) el.value = val;
+    };
+    const setChecked = (elId, checked) => {
+      const el = document.getElementById(elId);
+      if (el) el.checked = checked;
+    };
+    setChecked('pf-steam-enabled', p.steamUpdate?.enabled === true);
+    setChecked('pf-steam-prebackup', p.steamUpdate?.backupBeforeUpdate !== false);
+    setVal('pf-steam-appid', p.steamUpdate?.appId || '');
+    setVal('pf-steam-branch', p.steamUpdate?.branch || '');
+    setVal('pf-steam-cmdpath', p.steamUpdate?.steamCmdPath || '');
+
     document.getElementById('btn-delete-profile').disabled = isNew;
     setProfileDirty(false);
   }
@@ -172,6 +186,14 @@
       },
       schedules: existing?.schedules,
       quickCommands: existing?.quickCommands,
+      steamUpdate: {
+        enabled: document.getElementById('pf-steam-enabled')?.checked === true,
+        appId: document.getElementById('pf-steam-appid')?.value.trim() || '',
+        branch: document.getElementById('pf-steam-branch')?.value.trim() || '',
+        steamCmdPath: document.getElementById('pf-steam-cmdpath')?.value.trim() || '',
+        backupBeforeUpdate: document.getElementById('pf-steam-prebackup')?.checked !== false,
+        validate: existing?.steamUpdate?.validate === true,
+      },
     };
 
     try {
@@ -205,6 +227,174 @@
     document.getElementById('gl-secret-rcon').value =
       settings.secretMcRcon || settings.secretCobblemonRcon || '';
     document.getElementById('gl-secret-pal').value = settings.secretPalworldRest || '';
+
+    applyThemeToInputs(settings.discordEmbedTheme);
+    void loadDiscordBotAppearance(true);
+  }
+
+  const THEME_KEYS = ['online', 'starting', 'closing', 'offline', 'players', 'crashed', 'empty'];
+  const THEME_PRESETS = {
+    neon: {
+      online: '#00f5a0',
+      starting: '#ff7b00',
+      closing: '#ffd60a',
+      offline: '#ff2e63',
+      players: '#00d9ff',
+      crashed: '#d90429',
+      empty: '#8b5cf6',
+    },
+    glass: {
+      online: '#34d399',
+      starting: '#fb923c',
+      closing: '#facc15',
+      offline: '#f87171',
+      players: '#60a5fa',
+      crashed: '#ef4444',
+      empty: '#94a3b8',
+    },
+    cyber: {
+      online: '#22d3ee',
+      starting: '#f472b6',
+      closing: '#fde047',
+      offline: '#fb7185',
+      players: '#a78bfa',
+      crashed: '#f43f5e',
+      empty: '#6366f1',
+    },
+  };
+
+  const botAppearanceDraft = {
+    avatarDataUri: undefined,
+    bannerDataUri: undefined,
+    currentAvatarUrl: null,
+    currentBannerUrl: null,
+  };
+
+  function collectEmbedThemeFromInputs() {
+    const theme = {};
+    for (const key of THEME_KEYS) {
+      const el = document.getElementById(`dc-col-${key}`);
+      if (el?.value) theme[key] = el.value;
+    }
+    return theme;
+  }
+
+  function refreshEmbedColorPreview() {
+    for (const key of THEME_KEYS) {
+      const input = document.getElementById(`dc-col-${key}`);
+      const hexLabel = document.getElementById(`dc-hex-${key}`);
+      const chip = document.querySelector(`.dc-strip-chip[data-key="${key}"]`);
+      const val = input?.value || THEME_PRESETS.neon[key];
+      if (hexLabel) hexLabel.textContent = val.toLowerCase();
+      if (chip) chip.style.borderLeftColor = val;
+    }
+  }
+
+  function applyThemeToInputs(theme) {
+    const merged = { ...THEME_PRESETS.neon, ...(theme || {}) };
+    for (const key of THEME_KEYS) {
+      const input = document.getElementById(`dc-col-${key}`);
+      if (input) input.value = merged[key];
+    }
+    refreshEmbedColorPreview();
+  }
+
+  function renderBotAppearancePreview() {
+    const avatarEl = document.getElementById('dc-preview-avatar');
+    const fallbackEl = document.getElementById('dc-preview-avatar-fallback');
+    const bannerEl = document.getElementById('dc-preview-banner');
+    const nameEl = document.getElementById('dc-preview-name');
+    const bioEl = document.getElementById('dc-preview-bio');
+    const countEl = document.getElementById('dc-app-bio-count');
+
+    const usernameInput = document.getElementById('dc-app-username');
+    const bioInput = document.getElementById('dc-app-bio');
+
+    if (nameEl) nameEl.textContent = usernameInput?.value.trim() || 'Discord 機器人';
+    const bioText = bioInput?.value || '';
+    if (bioEl) bioEl.textContent = bioText || '（尚未設定簡介）';
+    if (countEl) countEl.textContent = `${bioText.length} / 400`;
+
+    const avatarSrc =
+      botAppearanceDraft.avatarDataUri !== undefined
+        ? botAppearanceDraft.avatarDataUri
+        : botAppearanceDraft.currentAvatarUrl;
+    if (avatarEl && fallbackEl) {
+      if (avatarSrc) {
+        avatarEl.src = avatarSrc;
+        avatarEl.classList.remove('hidden');
+        fallbackEl.classList.add('hidden');
+      } else {
+        avatarEl.removeAttribute('src');
+        avatarEl.classList.add('hidden');
+        fallbackEl.classList.remove('hidden');
+      }
+    }
+
+    if (bannerEl) {
+      const bannerSrc =
+        botAppearanceDraft.bannerDataUri !== undefined
+          ? botAppearanceDraft.bannerDataUri
+          : botAppearanceDraft.currentBannerUrl;
+      bannerEl.style.backgroundImage = bannerSrc ? `url("${bannerSrc}")` : '';
+    }
+  }
+
+  async function loadDiscordBotAppearance(silent = false) {
+    const statusEl = document.getElementById('dc-preview-status');
+    const token = document.getElementById('gl-dc-token')?.value.trim() || '';
+    const res = await window.gsm.getDiscordBotProfile(token || undefined);
+    if (!res?.ok || !res.profile) {
+      if (statusEl) {
+        statusEl.textContent = res?.error || '尚未讀取機器人資料';
+      }
+      if (!silent) {
+        G.showToast(`讀取機器人外觀失敗：${res?.error || '未知錯誤'}`, 'error');
+      }
+      return;
+    }
+
+    const p = res.profile;
+    botAppearanceDraft.avatarDataUri = undefined;
+    botAppearanceDraft.bannerDataUri = undefined;
+    botAppearanceDraft.currentAvatarUrl = p.avatarUrl || null;
+    botAppearanceDraft.currentBannerUrl = p.bannerUrl || null;
+
+    const usernameInput = document.getElementById('dc-app-username');
+    const bioInput = document.getElementById('dc-app-bio');
+    if (usernameInput) usernameInput.value = p.username || '';
+    if (bioInput) bioInput.value = p.description || '';
+
+    const avatarLabel = document.getElementById('dc-avatar-file-label');
+    const bannerLabel = document.getElementById('dc-banner-file-label');
+    if (avatarLabel) avatarLabel.textContent = p.avatarHash ? '使用目前線上頭像' : '尚未設定頭像';
+    if (bannerLabel) bannerLabel.textContent = p.bannerHash ? '使用目前線上橫幅' : '尚未設定橫幅';
+    if (statusEl) statusEl.textContent = `App ID: ${p.id || '—'}`;
+
+    renderBotAppearancePreview();
+    if (!silent) {
+      G.showToast(`已載入機器人「${p.username}」目前外觀`, 'success');
+    }
+  }
+
+  async function saveGlobalSettingsWithTheme() {
+    const autoStart = document.getElementById('gl-autostart').checked;
+    await window.gsm.setLoginItemSetting(autoStart);
+
+    const svc = await window.gsm.updateGlobalSettings({
+      enableStatusWeb: document.getElementById('gl-web-enabled').checked,
+      statusWebHost: '0.0.0.0',
+      statusWebPort: Number(document.getElementById('gl-web-port').value || 3000),
+      enableDiscordBot: document.getElementById('gl-dc-enabled').checked,
+      discordToken: document.getElementById('gl-dc-token').value.trim(),
+      discordAdminUserIds: document.getElementById('gl-dc-admins').value.trim(),
+      discordAdminRoleIds: document.getElementById('gl-dc-roles').value.trim(),
+      discordEmbedTheme: collectEmbedThemeFromInputs(),
+      secretMcRcon: document.getElementById('gl-secret-rcon').value,
+      secretPalworldRest: document.getElementById('gl-secret-pal').value,
+    });
+    G.state.services = svc;
+    G.renderSidebar();
   }
 
   function wireSettingsEvents() {
@@ -254,25 +444,153 @@
     document.getElementById('global-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
-        const autoStart = document.getElementById('gl-autostart').checked;
-        await window.gsm.setLoginItemSetting(autoStart);
-
-        const svc = await window.gsm.updateGlobalSettings({
-          enableStatusWeb: document.getElementById('gl-web-enabled').checked,
-          statusWebHost: '0.0.0.0',
-          statusWebPort: Number(document.getElementById('gl-web-port').value || 3000),
-          enableDiscordBot: document.getElementById('gl-dc-enabled').checked,
-          discordToken: document.getElementById('gl-dc-token').value.trim(),
-          discordAdminUserIds: document.getElementById('gl-dc-admins').value.trim(),
-          discordAdminRoleIds: document.getElementById('gl-dc-roles').value.trim(),
-          secretMcRcon: document.getElementById('gl-secret-rcon').value,
-          secretPalworldRest: document.getElementById('gl-secret-pal').value,
-        });
-        G.state.services = svc;
-        G.renderSidebar();
+        await saveGlobalSettingsWithTheme();
         G.showToast('全域整合設定已儲存並即時套用', 'success');
+        void loadDiscordBotAppearance(true);
       } catch (err) {
         G.showToast(`套用失敗：${err.message}`, 'error');
+      }
+    });
+
+    document.getElementById('dc-app-username')?.addEventListener('input', renderBotAppearancePreview);
+    document.getElementById('dc-app-bio')?.addEventListener('input', renderBotAppearancePreview);
+
+    document.getElementById('btn-dc-load-profile')?.addEventListener('click', () => {
+      void loadDiscordBotAppearance(false);
+    });
+
+    document.getElementById('btn-dc-pick-avatar')?.addEventListener('click', async () => {
+      const picked = await window.gsm.pickImageDataUri();
+      if (!picked?.ok) {
+        if (picked?.error) G.showToast(picked.error, 'error');
+        return;
+      }
+      botAppearanceDraft.avatarDataUri = picked.dataUri;
+      const label = document.getElementById('dc-avatar-file-label');
+      if (label) label.textContent = `待套用：${picked.fileName}`;
+      renderBotAppearancePreview();
+    });
+
+    document.getElementById('btn-dc-pick-banner')?.addEventListener('click', async () => {
+      const picked = await window.gsm.pickImageDataUri();
+      if (!picked?.ok) {
+        if (picked?.error) G.showToast(picked.error, 'error');
+        return;
+      }
+      botAppearanceDraft.bannerDataUri = picked.dataUri;
+      const label = document.getElementById('dc-banner-file-label');
+      if (label) label.textContent = `待套用：${picked.fileName}`;
+      renderBotAppearancePreview();
+    });
+
+    document.getElementById('btn-dc-clear-banner')?.addEventListener('click', () => {
+      botAppearanceDraft.bannerDataUri = null;
+      const label = document.getElementById('dc-banner-file-label');
+      if (label) label.textContent = '待套用：清除目前橫幅';
+      renderBotAppearancePreview();
+    });
+
+    document.getElementById('btn-dc-apply-profile')?.addEventListener('click', async () => {
+      const btn = document.getElementById('btn-dc-apply-profile');
+      const token = document.getElementById('gl-dc-token')?.value.trim() || '';
+      const payload = {
+        username: document.getElementById('dc-app-username')?.value.trim(),
+        description: document.getElementById('dc-app-bio')?.value ?? '',
+        syncAppIcon: document.getElementById('dc-app-sync-icon')?.checked !== false,
+      };
+      if (botAppearanceDraft.avatarDataUri !== undefined) {
+        payload.avatarDataUri = botAppearanceDraft.avatarDataUri;
+      }
+      if (botAppearanceDraft.bannerDataUri !== undefined) {
+        payload.bannerDataUri = botAppearanceDraft.bannerDataUri;
+      }
+
+      if (btn) btn.disabled = true;
+      try {
+        const res = await window.gsm.updateDiscordBotProfile(payload, token || undefined);
+        if (!res?.ok || !res.profile) {
+          G.showToast(`套用外觀失敗：${res?.error || '未知錯誤'}`, 'error');
+          return;
+        }
+        botAppearanceDraft.avatarDataUri = undefined;
+        botAppearanceDraft.bannerDataUri = undefined;
+        botAppearanceDraft.currentAvatarUrl = res.profile.avatarUrl || null;
+        botAppearanceDraft.currentBannerUrl = res.profile.bannerUrl || null;
+
+        const avatarLabel = document.getElementById('dc-avatar-file-label');
+        const bannerLabel = document.getElementById('dc-banner-file-label');
+        if (avatarLabel) avatarLabel.textContent = res.profile.avatarHash ? '已更新線上頭像' : '尚未設定頭像';
+        if (bannerLabel) bannerLabel.textContent = res.profile.bannerHash ? '已更新線上橫幅' : '尚未設定橫幅';
+
+        renderBotAppearancePreview();
+        G.showToast('Discord 機器人外觀已成功更新！', 'success');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    for (const key of THEME_KEYS) {
+      document.getElementById(`dc-col-${key}`)?.addEventListener('input', refreshEmbedColorPreview);
+    }
+
+    document.querySelectorAll('.dc-preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = THEME_PRESETS[btn.dataset.preset];
+        if (preset) applyThemeToInputs(preset);
+      });
+    });
+
+    document.getElementById('btn-dc-save-colors')?.addEventListener('click', async () => {
+      try {
+        await saveGlobalSettingsWithTheme();
+        G.showToast('Discord 狀態卡片主題配色已儲存並套用！', 'success');
+      } catch (err) {
+        G.showToast(`儲存配色失敗：${err.message}`, 'error');
+      }
+    });
+
+    document.getElementById('btn-steam-detect')?.addEventListener('click', async () => {
+      const customPath = document.getElementById('pf-steam-cmdpath')?.value.trim() || '';
+      const res = await window.gsm.detectSteamCmd(customPath || undefined);
+      const hintEl = document.getElementById('steam-status-hint');
+      if (res.found) {
+        if (hintEl) hintEl.textContent = `已偵測到 SteamCMD：${res.executablePath}`;
+        if (!customPath) {
+          const input = document.getElementById('pf-steam-cmdpath');
+          if (input) input.value = res.executablePath;
+        }
+        G.showToast(`已找到 SteamCMD：${res.executablePath}`, 'success');
+      } else {
+        if (hintEl) hintEl.textContent = `未找到 SteamCMD（可放置於 tools/steamcmd/steamcmd.exe 或填入完整路徑）`;
+        G.showToast('找不到本機 SteamCMD，請先確認安裝路徑', 'error');
+      }
+    });
+
+    document.getElementById('btn-steam-update')?.addEventListener('click', async () => {
+      const saved = await saveProfileFromForm();
+      if (!saved) return;
+      if (!saved.steamUpdate?.appId) {
+        G.showToast('請先填入有效的 Steam AppID', 'error');
+        return;
+      }
+      const btn = document.getElementById('btn-steam-update');
+      const hintEl = document.getElementById('steam-status-hint');
+      if (btn) btn.disabled = true;
+      if (hintEl) hintEl.textContent = `正在執行 AppID ${saved.steamUpdate.appId} 更新（過程即時寫入主控台）...`;
+      try {
+        const res = await window.gsm.runSteamUpdate(saved.id);
+        if (res.ok) {
+          if (hintEl) hintEl.textContent = `SteamCMD 更新完成 (AppID: ${res.appId})`;
+          G.showToast(`SteamCMD 更新完成 (AppID: ${res.appId})`, 'success');
+        } else {
+          if (hintEl) hintEl.textContent = `SteamCMD 結束 (exit code: ${res.exitCode})`;
+          G.showToast(`SteamCMD 更新異常 (code: ${res.exitCode})`, 'error');
+        }
+      } catch (err) {
+        if (hintEl) hintEl.textContent = `更新失敗：${err.message}`;
+        G.showToast(`SteamCMD 更新失敗：${err.message}`, 'error');
+      } finally {
+        if (btn) btn.disabled = false;
       }
     });
   }
@@ -282,6 +600,7 @@
     populateProfileForm,
     saveProfileFromForm,
     loadGlobalForm,
+    loadDiscordBotAppearance,
     wireSettingsEvents,
   });
 })();

@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { CommandChannel, GameAdapter } from '../adapters/GameAdapter.js';
 import {
   deleteProfileFile,
@@ -19,6 +20,13 @@ import { BackupManager } from './BackupManager.js';
 import { writeCrashLog } from './CrashGuard.js';
 import { clearProcessMetricSample, probeProcessMetrics } from './MetricsProbe.js';
 import { ProcessRunner } from './ProcessRunner.js';
+import {
+  buildSteamCmdArgs,
+  detectSteamCmd,
+  runSteamCmdProcess,
+  type SteamUpdateResult,
+} from './SteamCmdManager.js';
+import { TelemetryStore } from './TelemetryStore.js';
 import { sleep } from '../utils/time.js';
 
 interface ManagedServerRuntime {
@@ -43,13 +51,16 @@ export interface StopOptions {
 export class ServerManager {
   public readonly events = new TypedEventBus();
   public readonly backups = new BackupManager();
+  public readonly telemetry: TelemetryStore;
 
   private readonly adapters = new Map<AdapterKind, GameAdapter>();
   private readonly servers = new Map<string, ManagedServerRuntime>();
   private pollTimer: NodeJS.Timeout | null = null;
   private isPolling = false;
 
-  constructor(private readonly config: GlobalRuntimeConfig) {}
+  constructor(private readonly config: GlobalRuntimeConfig) {
+    this.telemetry = new TelemetryStore(path.join(config.rootDir, 'data', 'telemetry.json'));
+  }
 
   registerAdapter(adapter: GameAdapter): void {
     this.adapters.set(adapter.kind, adapter);
@@ -166,6 +177,7 @@ export class ServerManager {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    this.telemetry.flush();
   }
 
   async startServer(profileId: string): Promise<ServerSnapshot> {
@@ -406,6 +418,62 @@ export class ServerManager {
     return this.backups.deleteBackup(rt.profile, fileName);
   }
 
+  async runSteamUpdate(
+    profileId: string,
+    onLine?: (line: string) => void
+  ): Promise<SteamUpdateResult> {
+    const rt = this.requireRuntime(profileId);
+    const steamCfg = rt.profile.steamUpdate;
+    if (!steamCfg?.appId) {
+      throw new Error('此設定檔尚未設定 Steam AppID，無法執行 SteamCMD 更新');
+    }
+
+    const detected = detectSteamCmd(this.config.rootDir, steamCfg.steamCmdPath);
+    if (!detected.found) {
+      throw new Error(
+        `找不到 SteamCMD 執行檔。請先安裝至 tools/steamcmd/steamcmd.exe 或指定路徑 (${detected.downloadUrl})`
+      );
+    }
+
+    const installDir = steamCfg.installDir?.trim() || rt.profile.launch.workingDir;
+    if (!installDir) {
+      throw new Error('請先設定伺服器工作目錄或 Steam 安裝目錄');
+    }
+
+    if (rt.runner.isRunning) {
+      this.pushSystemLog(rt, 'SteamCMD 更新前，正在安全倒數關閉伺服器...');
+      await this.stopServer(profileId, {
+        countdownSec: 15,
+        message: '伺服器即將進行 SteamCMD 版本更新，請先下線保存進度',
+        isRestart: false,
+        skipPreShutdownBackup: !steamCfg.backupBeforeUpdate,
+      });
+    } else if (steamCfg.backupBeforeUpdate && rt.profile.backup.enabled) {
+      this.pushSystemLog(rt, 'SteamCMD 更新前，正在自動備份世界檔案...');
+      await this.createBackup(profileId, 'pre-shutdown');
+    }
+
+    const args = buildSteamCmdArgs(steamCfg, installDir);
+    this.pushSystemLog(rt, `開始執行 SteamCMD 更新 (AppID: ${steamCfg.appId})...`);
+    const result = await runSteamCmdProcess(detected.executablePath, args, (line) => {
+      this.pushSystemLog(rt, `[SteamCMD] ${line}`);
+      onLine?.(line);
+    });
+
+    if (result.ok) {
+      this.pushSystemLog(rt, `SteamCMD 更新完成 (AppID: ${steamCfg.appId})`);
+    } else {
+      this.pushSystemLog(rt, `SteamCMD 更新結束但回傳錯誤碼 (${result.exitCode ?? 'null'})`, 'error');
+    }
+
+    return {
+      ...result,
+      executablePath: detected.executablePath,
+      appId: steamCfg.appId,
+      installDir,
+    };
+  }
+
   /**
    * 關閉應用程式前呼叫：依序安全關閉所有由 App 託管的伺服器
    */
@@ -630,6 +698,7 @@ export class ServerManager {
       ...patch,
       checkedAt: new Date().toISOString(),
     };
+    this.telemetry.recordSnapshot(rt.snapshot);
   }
 
   private transitionState(rt: ManagedServerRuntime, nextState: ServerLifecycleState): void {
@@ -640,6 +709,7 @@ export class ServerManager {
       state: nextState,
       checkedAt: new Date().toISOString(),
     };
+    this.telemetry.recordSnapshot(rt.snapshot);
     this.events.emit('server:stateChanged', {
       profileId: rt.profile.id,
       previousState,

@@ -1,0 +1,50 @@
+{
+  "id": "factorio-main",
+  "name": "Factorio 異星工廠伺服器",
+  "adapter": "factorio",
+  "enabled": false,
+  "publicVisible": true,
+  "launch": {
+    "workingDir": "D:\\GameServers\\Factorio",
+    "executable": "D:\\GameServers\\Factorio\\bin\\x64\\factorio.exe",
+    "args": ["--start-server-load-latest", "--server-settings", "data\\server-settings.json"],
+    "startupTimeoutSec": 90,
+    "shutdownTimeoutSec": 60
+  },
+  "network": {
+    "host": "127.0.0.1",
+    "port": 34197,
+    "protocol": "udp"
+  },
+  "adapterOptions": {
+    "defaultShutdownCountdownSec": 30,
+    "defaultShutdownMessage": "伺服器即將關閉，請注意保存進度"
+  },
+  "backup": {
+    "enabled": true,
+    "sourceDirs": ["saves"],
+    "outputDir": "D:\\backups\\factorio-main",
+    "maxKeep": 10,
+    "backupBeforeShutdown": false,
+    "cronSchedule": ""
+  },
+  "discord": {
+    "statusChannelId": "",
+    "announceChannelId": "",
+    "channelNames": {
+      "online": "🟢開-factorio",
+      "starting": "🟠啟動中-factorio",
+      "closing": "🟡關閉中-factorio",
+      "offline": "🔴關-factorio"
+    },
+    "notifyOnStart": true,
+    "notifyOnShutdown": true,
+    "notifyOnCrash": true
+  },
+  "steamUpdate": {
+    "enabled": false,
+    "appId": "427520",
+    "backupBeforeUpdate": true,
+    "validate": false
+  }
+}

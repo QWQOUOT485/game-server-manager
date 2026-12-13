@@ -3,7 +3,15 @@
  */
 export type ServerLifecycleState = 'offline' | 'starting' | 'online' | 'closing';
 
-export type AdapterKind = 'minecraft' | 'palworld' | 'generic';
+export type AdapterKind =
+  | 'minecraft'
+  | 'palworld'
+  | 'terraria'
+  | 'valheim'
+  | 'satisfactory'
+  | '7dtd'
+  | 'factorio'
+  | 'generic';
 
 export type NetworkProtocol = 'tcp' | 'udp';
 
@@ -108,6 +116,16 @@ export interface QuickCommandItem {
   fillOnly?: boolean;
 }
 
+export interface SteamUpdateConfig {
+  enabled: boolean;
+  appId: string;
+  branch?: string;
+  installDir?: string;
+  backupBeforeUpdate: boolean;
+  validate?: boolean;
+  steamCmdPath?: string;
+}
+
 export interface ServerProfile {
   id: string;
   name: string;
@@ -121,4 +139,5 @@ export interface ServerProfile {
   discord?: DiscordProfileConfig;
   schedules?: ScheduleConfig;
   quickCommands?: QuickCommandItem[];
+  steamUpdate?: SteamUpdateConfig;
 }

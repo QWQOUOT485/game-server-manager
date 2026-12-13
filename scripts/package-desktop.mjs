@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
@@ -7,8 +8,6 @@ import { build as electronBuild } from 'electron-builder';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
-const desktopDir = path.join(rootDir, 'apps', 'desktop');
-const stageDir = path.join(desktopDir, 'stage');
 const releaseDir = path.join(rootDir, 'release');
 
 const rootPkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf-8'));
@@ -46,51 +45,37 @@ function pngChunk(type, data) {
   return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
 }
 
-function generateGsmIconPng(size = 256) {
+function generateIconPng(variant = 'master', size = 256) {
   const raw = Buffer.alloc(size * (1 + size * 4));
   const radius = size * 0.22;
+  const c1 = variant === 'agent' ? [16, 185, 129] : [59, 130, 246];
+  const c2 = variant === 'agent' ? [6, 182, 212] : [16, 185, 129];
 
   for (let y = 0; y < size; y += 1) {
     const rowStart = y * (1 + size * 4);
     raw[rowStart] = 0;
     for (let x = 0; x < size; x += 1) {
       const px = rowStart + 1 + x * 4;
-      // Rounded square mask
       const dx = Math.max(0, radius - x, x - (size - 1 - radius));
       const dy = Math.max(0, radius - y, y - (size - 1 - radius));
-      const cornerDist = Math.sqrt(dx * dx + dy * dy);
-      if (cornerDist > radius) {
-        raw[px] = 0;
-        raw[px + 1] = 0;
-        raw[px + 2] = 0;
-        raw[px + 3] = 0;
+      if (Math.sqrt(dx * dx + dy * dy) > radius) {
+        raw[px] = raw[px + 1] = raw[px + 2] = raw[px + 3] = 0;
         continue;
       }
-
-      // Gradient blue (#3b82f6) -> emerald (#10b981)
       const t = (x + y) / (2 * size);
-      let r = Math.round(59 * (1 - t) + 16 * t);
-      let g = Math.round(130 * (1 - t) + 185 * t);
-      let b = Math.round(246 * (1 - t) + 129 * t);
+      let r = Math.round(c1[0] * (1 - t) + c2[0] * t);
+      let g = Math.round(c1[1] * (1 - t) + c2[1] * t);
+      let b = Math.round(c1[2] * (1 - t) + c2[2] * t);
 
-      // Inner dark badge circle + glowing status ring
       const cx = x - size / 2;
       const cy = y - size / 2;
-      const distCenter = Math.sqrt(cx * cx + cy * cy);
-      if (distCenter < size * 0.28 && distCenter > size * 0.19) {
-        r = 255;
-        g = 255;
-        b = 255;
-      } else if (distCenter <= size * 0.12) {
-        r = 52;
-        g = 211;
-        b = 153;
+      const dist = Math.sqrt(cx * cx + cy * cy);
+      if (dist < size * 0.28 && dist > size * 0.19) {
+        r = g = b = 255;
+      } else if (dist <= size * 0.12) {
+        r = 52; g = 211; b = 153;
       }
-
-      raw[px] = r;
-      raw[px + 1] = g;
-      raw[px + 2] = b;
-      raw[px + 3] = 255;
+      raw[px] = r; raw[px + 1] = g; raw[px + 2] = b; raw[px + 3] = 255;
     }
   }
 
@@ -100,7 +85,6 @@ function generateGsmIconPng(size = 256) {
   ihdr[8] = 8;
   ihdr[9] = 6;
   const compressed = zlib.deflateSync(raw);
-
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
     pngChunk('IHDR', ihdr),
@@ -111,49 +95,67 @@ function generateGsmIconPng(size = 256) {
 
 function wrapPngAsIco(pngBuf) {
   const header = Buffer.alloc(6);
-  header.writeUInt16LE(0, 0); // reserved
-  header.writeUInt16LE(1, 2); // ICO type
-  header.writeUInt16LE(1, 4); // 1 image
-
+  header.writeUInt16LE(0, 0);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(1, 4);
   const entry = Buffer.alloc(16);
-  entry[0] = 0; // 0 => 256px
-  entry[1] = 0; // 0 => 256px
-  entry[2] = 0;
-  entry[3] = 0;
-  entry.writeUInt16LE(1, 4); // color planes
-  entry.writeUInt16LE(32, 6); // bpp
+  entry[0] = 0; entry[1] = 0; entry[2] = 0; entry[3] = 0;
+  entry.writeUInt16LE(1, 4);
+  entry.writeUInt16LE(32, 6);
   entry.writeUInt32LE(pngBuf.length, 8);
-  entry.writeUInt32LE(22, 12); // offset = 6 + 16
-
+  entry.writeUInt32LE(22, 12);
   return Buffer.concat([header, entry, pngBuf]);
 }
 
-async function main() {
-  console.log('[Package] 1/4 準備 stage 目錄...');
-  try {
-    fs.rmSync(stageDir, { recursive: true, force: true });
-    fs.rmSync(releaseDir, { recursive: true, force: true });
-    fs.mkdirSync(path.join(stageDir, 'dist'), { recursive: true });
-    fs.mkdirSync(path.join(stageDir, 'templates', 'profiles'), { recursive: true });
+function copyTemplates(targetTemplatesDir) {
+  fs.mkdirSync(path.join(targetTemplatesDir, 'profiles'), { recursive: true });
+  fs.copyFileSync(path.join(rootDir, '.env.example'), path.join(targetTemplatesDir, '.env.example'));
+  for (const file of fs.readdirSync(path.join(rootDir, 'profiles'))) {
+    if (file.endsWith('.example.json')) {
+      fs.copyFileSync(
+        path.join(rootDir, 'profiles', file),
+        path.join(targetTemplatesDir, 'profiles', file)
+      );
+    }
+  }
+}
 
-    console.log('[Package] 2/4 產生應用程式圖示與打包 Electron 主程序...');
-    const iconPng = generateGsmIconPng(256);
+async function bundleAndPackageApp({
+  appName,
+  productName,
+  appId,
+  appDir,
+  outDir,
+  variant,
+  includeDiscord,
+}) {
+  const stageDir = path.join(appDir, 'stage');
+  fs.rmSync(stageDir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(stageDir, 'dist'), { recursive: true });
+
+  try {
+    console.log(`[Package] 正在打包 ${productName} (${appName})...`);
+    const iconPng = generateIconPng(variant, 256);
     fs.writeFileSync(path.join(stageDir, 'dist', 'icon.png'), iconPng);
     fs.writeFileSync(path.join(stageDir, 'icon.ico'), wrapPngAsIco(iconPng));
 
+    const alias = {
+      '@gsm/core': path.join(rootDir, 'packages', 'core', 'src', 'index.ts'),
+      '@gsm/adapters': path.join(rootDir, 'packages', 'adapters', 'src', 'index.ts'),
+      '@gsm/agent-protocol': path.join(rootDir, 'packages', 'agent-protocol', 'src', 'index.ts'),
+    };
+    if (includeDiscord) {
+      alias['@gsm/discord-bot'] = path.join(rootDir, 'packages', 'discord-bot', 'src', 'index.ts');
+    }
+
     await esbuild.build({
-      entryPoints: [path.join(desktopDir, 'src', 'main.ts')],
+      entryPoints: [path.join(appDir, 'src', 'main.ts')],
       bundle: true,
       platform: 'node',
       target: 'node20',
       format: 'cjs',
       outfile: path.join(stageDir, 'dist', 'main.cjs'),
-      alias: {
-        '@gsm/core': path.join(rootDir, 'packages', 'core', 'src', 'index.ts'),
-        '@gsm/adapters': path.join(rootDir, 'packages', 'adapters', 'src', 'index.ts'),
-        '@gsm/discord-bot': path.join(rootDir, 'packages', 'discord-bot', 'src', 'index.ts'),
-        '@gsm/status-web': path.join(rootDir, 'packages', 'status-web', 'src', 'index.ts'),
-      },
+      alias,
       banner: {
         js: 'const __gsm_meta_url = require("node:url").pathToFileURL(__filename).href;',
       },
@@ -164,34 +166,18 @@ async function main() {
       logLevel: 'info',
     });
 
-    console.log('[Package] 3/4 複製前端頁面、Preload、StatusWeb 與設定範本...');
-    fs.copyFileSync(path.join(desktopDir, 'src', 'preload.cjs'), path.join(stageDir, 'dist', 'preload.cjs'));
-    fs.cpSync(path.join(desktopDir, 'src', 'renderer'), path.join(stageDir, 'dist', 'renderer'), {
+    fs.copyFileSync(path.join(appDir, 'src', 'preload.cjs'), path.join(stageDir, 'dist', 'preload.cjs'));
+    fs.cpSync(path.join(appDir, 'src', 'renderer'), path.join(stageDir, 'dist', 'renderer'), {
       recursive: true,
     });
-    fs.cpSync(
-      path.join(rootDir, 'packages', 'status-web', 'src', 'public'),
-      path.join(stageDir, 'dist', 'public'),
-      { recursive: true }
-    );
-
-    // Copy only *.example.json & .env.example (never private .env or local profiles)
-    fs.copyFileSync(path.join(rootDir, '.env.example'), path.join(stageDir, 'templates', '.env.example'));
-    for (const file of fs.readdirSync(path.join(rootDir, 'profiles'))) {
-      if (file.endsWith('.example.json')) {
-        fs.copyFileSync(
-          path.join(rootDir, 'profiles', file),
-          path.join(stageDir, 'templates', 'profiles', file)
-        );
-      }
-    }
+    copyTemplates(path.join(stageDir, 'templates'));
 
     fs.writeFileSync(
       path.join(stageDir, 'package.json'),
       JSON.stringify(
         {
-          name: 'game-server-manager',
-          productName: 'Game Server Manager',
+          name: appName,
+          productName,
           version: rootPkg.version,
           description: rootPkg.description,
           author: 'Game Server Manager',
@@ -205,39 +191,87 @@ async function main() {
       )
     );
 
-    console.log('[Package] 4/4 使用 electron-builder 封裝 Windows 執行檔...');
+    fs.rmSync(outDir, { recursive: true, force: true });
     await electronBuild({
       projectDir: stageDir,
       config: {
-        appId: 'com.gsm.gameservermanager',
-        productName: 'Game Server Manager',
+        appId,
+        productName,
         electronVersion: electronPkg.version,
         electronDist: path.join(rootDir, 'node_modules', 'electron', 'dist'),
         npmRebuild: false,
         nodeGypRebuild: false,
-        directories: {
-          output: releaseDir,
-        },
+        directories: { output: outDir },
         files: ['dist/**/*', 'templates/**/*', 'package.json'],
         asar: true,
         win: {
           icon: path.join(stageDir, 'icon.ico'),
           signAndEditExecutable: false,
-          target: [
-            { target: 'portable', arch: ['x64'] },
-            { target: 'dir', arch: ['x64'] },
-          ],
-        },
-        portable: {
-          artifactName: `GameServerManager-${rootPkg.version}-portable.exe`,
+          target: [{ target: 'dir', arch: ['x64'] }],
         },
       },
     });
-
-    fs.rmSync(path.join(releaseDir, 'builder-debug.yml'), { force: true });
-    console.log('\n[Package] 封裝完成！輸出檔案位於：' + releaseDir);
+    fs.rmSync(path.join(outDir, 'builder-debug.yml'), { force: true });
   } finally {
     fs.rmSync(stageDir, { recursive: true, force: true });
+  }
+}
+
+async function main() {
+  // Backup existing local gsm-data directories so packaging never wipes user data
+  const backupRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gsm-pkg-data-bak-'));
+  const dataTargets = [
+    { key: 'legacy-master', dir: path.join(releaseDir, 'win-unpacked', 'gsm-data') },
+    { key: 'master', dir: path.join(releaseDir, 'master', 'win-unpacked', 'gsm-data') },
+    { key: 'agent', dir: path.join(releaseDir, 'agent', 'win-unpacked', 'gsm-data') },
+  ];
+  const saved = [];
+
+  try {
+    for (const t of dataTargets) {
+      if (fs.existsSync(t.dir)) {
+        const bakDir = path.join(backupRoot, t.key);
+        fs.cpSync(t.dir, bakDir, { recursive: true });
+        saved.push({ ...t, bakDir });
+      }
+    }
+
+    await bundleAndPackageApp({
+      appName: 'game-server-manager',
+      productName: 'Game Server Manager',
+      appId: 'com.gsm.gameservermanager',
+      appDir: path.join(rootDir, 'apps', 'desktop'),
+      outDir: path.join(releaseDir, 'master'),
+      variant: 'master',
+      includeDiscord: true,
+    });
+
+    await bundleAndPackageApp({
+      appName: 'gsm-agent',
+      productName: 'GSM Agent',
+      appId: 'com.gsm.agent',
+      appDir: path.join(rootDir, 'apps', 'agent'),
+      outDir: path.join(releaseDir, 'agent'),
+      variant: 'agent',
+      includeDiscord: false,
+    });
+
+    // Restore backed-up gsm-data AFTER packaging (never included in release zip)
+    for (const item of saved) {
+      const targetDir =
+        item.key === 'agent'
+          ? path.join(releaseDir, 'agent', 'win-unpacked', 'gsm-data')
+          : path.join(releaseDir, 'master', 'win-unpacked', 'gsm-data');
+      if (!fs.existsSync(targetDir)) {
+        fs.cpSync(item.bakDir, targetDir, { recursive: true });
+      }
+    }
+
+    console.log('\n[Package] 雙版本綠色免安裝封裝完成（已取消 portable.exe）！');
+    console.log(`  主控端: ${path.join(releaseDir, 'master', 'win-unpacked')}`);
+    console.log(`  接收器: ${path.join(releaseDir, 'agent', 'win-unpacked')}`);
+  } finally {
+    fs.rmSync(backupRoot, { recursive: true, force: true });
   }
 }
 

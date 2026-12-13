@@ -73,6 +73,9 @@ export interface GameAdapter {
     request: ShutdownRequest
   ): Promise<void>;
 
+  /** 偵測磁碟上已安裝的伺服器核心與版本（如 Fabric 1.21.1 / Forge 1.20.1 / Java 1.21.1） */
+  detectInstalledVersion?(profile: ServerProfile): string | undefined;
+
   /** 熱備份前鉤子（例如 Minecraft 的 save-off + save-all flush） */
   beforeBackup?(profile: ServerProfile, channel: CommandChannel): Promise<void>;
 

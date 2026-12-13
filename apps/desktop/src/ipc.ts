@@ -3,9 +3,15 @@ import path from 'node:path';
 import { app, dialog, ipcMain, shell } from 'electron';
 import { readMinecraftPlayerLists, type LanDiscoveryService } from '@gsm/adapters';
 import {
+  parseRemoteServerId,
+  type AgentServer,
+  type RemoteNodeManager,
+} from '@gsm/agent-protocol';
+import {
   AppUpdater,
   deleteMod,
   detectSteamCmd,
+  ensureAgentPairingKey,
   getDefaultQuickCommands,
   importMods,
   listLogFiles,
@@ -45,10 +51,10 @@ export type PlayerActionKind =
   | 'pardon';
 
 export interface GlobalSettingsPayload {
-  enableStatusWeb: boolean;
-  statusWebHost: string;
-  statusWebPort: number;
-  webAdminPassword?: string;
+  enableAgentServer: boolean;
+  agentHost: string;
+  agentPort: number;
+  agentPairingKey?: string;
   enableDiscordBot: boolean;
   discordToken: string;
   discordAdminUserIds: string;
@@ -67,6 +73,7 @@ export interface IpcDeps {
   scheduler: Scheduler;
   updater: AppUpdater;
   lanDiscovery: LanDiscoveryService;
+  remoteNodes: RemoteNodeManager;
   currentVersion: string;
   installMode: InstallMode;
   getLastUpdateCheck: () => UpdateCheckResult | null;
@@ -74,6 +81,7 @@ export interface IpcDeps {
   quitAndInstallUpdate: (downloaded: DownloadedUpdateInfo) => Promise<void>;
   sendToRenderer: (channel: string, payload: unknown) => void;
   getDiscordBot: () => DiscordBotService | null;
+  getAgentServer: () => AgentServer | null;
   getServiceStatusPayload: () => unknown;
   syncIntegrations: () => Promise<void>;
   refreshTray: () => void;
@@ -124,30 +132,42 @@ function buildPlayerCommand(action: PlayerActionKind, playerName: string, reason
 }
 
 export function registerIpcHandlers(deps: IpcDeps): void {
-  const { rootDir, manager, scheduler } = deps;
+  const { rootDir, manager, scheduler, remoteNodes } = deps;
 
   ipcMain.handle('gsm:getInitialState', () => ({
     profiles: manager.getProfiles(),
     snapshots: manager.getSnapshots(false),
+    nodes: remoteNodes.getNodeStatuses(),
+    remoteServers: remoteNodes.getRemoteServers(),
     services: deps.getServiceStatusPayload(),
     rootDir,
   }));
 
-  ipcMain.handle('gsm:getConsoleHistory', (_evt, profileId: string) =>
-    manager.getConsoleHistory(profileId)
-  );
+  ipcMain.handle('gsm:getConsoleHistory', (_evt, profileId: string) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.getConsoleHistory(remote.nodeId, remote.profileId);
+    return manager.getConsoleHistory(profileId);
+  });
 
-  ipcMain.handle('gsm:listBackups', (_evt, profileId: string) =>
-    manager.listBackups(profileId)
-  );
+  ipcMain.handle('gsm:listBackups', (_evt, profileId: string) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.listBackups(remote.nodeId, remote.profileId);
+    return manager.listBackups(profileId);
+  });
 
-  ipcMain.handle('gsm:getPlayerLists', (_evt, profileId: string) =>
-    buildPlayerListsPayload(manager, profileId)
-  );
+  ipcMain.handle('gsm:getPlayerLists', (_evt, profileId: string) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.getPlayerLists(remote.nodeId, remote.profileId);
+    return buildPlayerListsPayload(manager, profileId);
+  });
 
   ipcMain.handle(
     'gsm:runPlayerAction',
     async (_evt, profileId: string, action: PlayerActionKind, playerName: string, reason?: string) => {
+      const remote = parseRemoteServerId(profileId);
+      if (remote) {
+        return remoteNodes.runPlayerAction(remote.nodeId, remote.profileId, action, playerName, reason);
+      }
       const cmd = buildPlayerCommand(action, playerName, reason);
       await manager.sendCommand(profileId, cmd);
       await sleep(400);
@@ -158,10 +178,10 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   ipcMain.handle('gsm:getGlobalSettings', () => {
     const fresh = loadGlobalConfig(rootDir);
     return {
-      enableStatusWeb: fresh.enableStatusWeb,
-      statusWebHost: fresh.statusWebHost,
-      statusWebPort: fresh.statusWebPort,
-      webAdminPassword: fresh.webAdminPassword,
+      enableAgentServer: fresh.enableAgentServer,
+      agentHost: fresh.agentHost,
+      agentPort: fresh.agentPort,
+      agentPairingKey: fresh.agentPairingKey || ensureAgentPairingKey(rootDir, false),
       enableDiscordBot: fresh.enableDiscordBot,
       discordToken: fresh.discordToken,
       discordAdminUserIds: fresh.discordAdminUserIds.join(','),
@@ -183,27 +203,51 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     return app.getLoginItemSettings().openAtLogin;
   });
 
-  ipcMain.handle('gsm:startServer', (_evt, profileId: string) => manager.startServer(profileId));
-  ipcMain.handle('gsm:stopServer', (_evt, profileId: string, options?: StopOptions) =>
-    manager.stopServer(profileId, options)
-  );
+  ipcMain.handle('gsm:startServer', (_evt, profileId: string) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.startServer(remote.nodeId, remote.profileId);
+    return manager.startServer(profileId);
+  });
+
+  ipcMain.handle('gsm:stopServer', (_evt, profileId: string, options?: StopOptions) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.stopServer(remote.nodeId, remote.profileId, options);
+    return manager.stopServer(profileId, options);
+  });
+
   ipcMain.handle(
     'gsm:restartServer',
-    (_evt, profileId: string, options?: Omit<StopOptions, 'isRestart'>) =>
-      manager.restartServer(profileId, options)
+    (_evt, profileId: string, options?: Omit<StopOptions, 'isRestart'>) => {
+      const remote = parseRemoteServerId(profileId);
+      if (remote) return remoteNodes.restartServer(remote.nodeId, remote.profileId, options);
+      return manager.restartServer(profileId, options);
+    }
   );
-  ipcMain.handle('gsm:saveWorld', (_evt, profileId: string) => manager.saveWorld(profileId));
-  ipcMain.handle('gsm:sendCommand', (_evt, profileId: string, command: string) =>
-    manager.sendCommand(profileId, command)
-  );
+
+  ipcMain.handle('gsm:saveWorld', (_evt, profileId: string) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.saveWorld(remote.nodeId, remote.profileId);
+    return manager.saveWorld(profileId);
+  });
+
+  ipcMain.handle('gsm:sendCommand', (_evt, profileId: string, command: string) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.sendCommand(remote.nodeId, remote.profileId, command);
+    return manager.sendCommand(profileId, command);
+  });
+
   ipcMain.handle('gsm:getDefaultQuickCommands', (_evt, adapter: AdapterKind) =>
     getDefaultQuickCommands(adapter)
   );
+
   ipcMain.handle('gsm:runQuickCommand', async (_evt, profileId: string, lines: string[]) => {
     const cleanLines = (Array.isArray(lines) ? lines : [])
       .map((l) => String(l || '').trim())
       .filter(Boolean);
     if (cleanLines.length === 0) return 0;
+
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.runQuickCommand(remote.nodeId, remote.profileId, cleanLines);
 
     for (let i = 0; i < cleanLines.length; i += 1) {
       await manager.sendCommand(profileId, cleanLines[i]!);
@@ -213,15 +257,24 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     }
     return cleanLines.length;
   });
-  ipcMain.handle('gsm:broadcast', (_evt, profileId: string, message: string) =>
-    manager.broadcast(profileId, message)
-  );
-  ipcMain.handle('gsm:createBackup', (_evt, profileId: string) =>
-    manager.createBackup(profileId, 'manual')
-  );
-  ipcMain.handle('gsm:deleteBackup', (_evt, profileId: string, fileName: string) =>
-    manager.deleteBackup(profileId, fileName)
-  );
+
+  ipcMain.handle('gsm:broadcast', (_evt, profileId: string, message: string) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.broadcast(remote.nodeId, remote.profileId, message);
+    return manager.broadcast(profileId, message);
+  });
+
+  ipcMain.handle('gsm:createBackup', (_evt, profileId: string) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.createBackup(remote.nodeId, remote.profileId);
+    return manager.createBackup(profileId, 'manual');
+  });
+
+  ipcMain.handle('gsm:deleteBackup', (_evt, profileId: string, fileName: string) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.deleteBackup(remote.nodeId, remote.profileId, fileName);
+    return manager.deleteBackup(profileId, fileName);
+  });
 
   ipcMain.handle('gsm:openFolder', async (_evt, targetPath: string) => {
     if (!targetPath) return false;
@@ -235,6 +288,10 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   });
 
   ipcMain.handle('gsm:upsertProfile', (_evt, profile: ServerProfile) => {
+    const remote = parseRemoteServerId(profile.id);
+    if (remote) {
+      return remoteNodes.upsertProfile(remote.nodeId, { ...profile, id: remote.profileId });
+    }
     const saved = manager.upsertProfile(profile);
     scheduler.reloadProfiles();
     void deps.getDiscordBot()?.syncProfileChannel(saved.id, false);
@@ -243,6 +300,8 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   });
 
   ipcMain.handle('gsm:deleteProfile', (_evt, profileId: string) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.deleteProfile(remote.nodeId, remote.profileId);
     const ok = manager.removeProfile(profileId);
     scheduler.reloadProfiles();
     deps.refreshTray();
@@ -262,11 +321,11 @@ export function registerIpcHandlers(deps: IpcDeps): void {
 
   ipcMain.handle('gsm:updateGlobalSettings', async (_evt, settings: GlobalSettingsPayload) => {
     const updates: Record<string, string> = {
-      ENABLE_STATUS_WEB: settings.enableStatusWeb ? 'true' : 'false',
-      STATUS_WEB_HOST: settings.statusWebHost || '0.0.0.0',
-      STATUS_WEB_PORT: String(settings.statusWebPort || 3000),
-      ...(settings.webAdminPassword !== undefined
-        ? { STATUS_WEB_ADMIN_PASSWORD: String(settings.webAdminPassword || '').trim() }
+      ENABLE_AGENT_SERVER: settings.enableAgentServer ? 'true' : 'false',
+      AGENT_HOST: settings.agentHost || '0.0.0.0',
+      AGENT_PORT: String(settings.agentPort || 3456),
+      ...(settings.agentPairingKey !== undefined
+        ? { AGENT_PAIRING_KEY: String(settings.agentPairingKey || '').trim() }
         : {}),
       ENABLE_DISCORD_BOT: settings.enableDiscordBot ? 'true' : 'false',
       DISCORD_TOKEN: settings.discordToken || '',
@@ -297,17 +356,26 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     if (settings.githubUpdateToken !== undefined) {
       updates.GITHUB_UPDATE_TOKEN = String(settings.githubUpdateToken || '').trim();
     }
+
     updateEnvValues(rootDir, updates);
     await deps.syncIntegrations();
     return deps.getServiceStatusPayload();
   });
 
+  ipcMain.handle('gsm:regenerateAgentKey', () => {
+    const next = ensureAgentPairingKey(rootDir, true);
+    deps.getAgentServer()?.setPairingKey(next);
+    deps.refreshTray();
+    return next;
+  });
+
+  // ---- Discord Bot Appearance ----
   ipcMain.handle('gsm:getDiscordBotProfile', async (_evt, tokenOverride?: string) => {
+    const token = (tokenOverride || loadGlobalConfig(rootDir).discordToken || '').trim();
+    if (!token) {
+      return { ok: false, error: '尚未設定 Discord Bot Token' };
+    }
     try {
-      const token = String(tokenOverride || '').trim() || loadGlobalConfig(rootDir).discordToken;
-      if (!token) {
-        return { ok: false, error: '尚未設定 Discord Bot Token' };
-      }
       const profile = await fetchDiscordBotProfile(token);
       return { ok: true, profile };
     } catch (err) {
@@ -318,11 +386,11 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   ipcMain.handle(
     'gsm:updateDiscordBotProfile',
     async (_evt, update: DiscordBotAppearanceUpdate, tokenOverride?: string) => {
+      const token = (tokenOverride || loadGlobalConfig(rootDir).discordToken || '').trim();
+      if (!token) {
+        return { ok: false, error: '尚未設定 Discord Bot Token' };
+      }
       try {
-        const token = String(tokenOverride || '').trim() || loadGlobalConfig(rootDir).discordToken;
-        if (!token) {
-          return { ok: false, error: '尚未設定 Discord Bot Token' };
-        }
         const profile = await updateDiscordBotProfile(token, update);
         return { ok: true, profile };
       } catch (err) {
@@ -333,18 +401,14 @@ export function registerIpcHandlers(deps: IpcDeps): void {
 
   ipcMain.handle('gsm:pickImageDataUri', async () => {
     const result = await dialog.showOpenDialog({
-      title: '選擇圖片',
+      title: '選擇圖片檔案',
       properties: ['openFile'],
-      filters: [{ name: '圖片檔案', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
+      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
     });
     if (result.canceled || result.filePaths.length === 0) {
       return { ok: false, canceled: true };
     }
     const filePath = result.filePaths[0]!;
-    const stats = fs.statSync(filePath);
-    if (stats.size > 8 * 1024 * 1024) {
-      return { ok: false, error: '圖片檔案大小不可超過 8 MB' };
-    }
     const ext = path.extname(filePath).toLowerCase();
     const mimeMap: Record<string, string> = {
       '.png': 'image/png',
@@ -365,8 +429,10 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     };
   });
 
-  // ---- Phase 5.2: server.properties / Mods / Logs ----
+  // ---- server.properties / Mods / Logs ----
   ipcMain.handle('gsm:readServerProperties', (_evt, profileId: string) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.readServerProperties(remote.nodeId, remote.profileId);
     const profile = manager.getProfile(profileId);
     if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
     return readServerProperties(profile.launch.workingDir);
@@ -375,6 +441,8 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   ipcMain.handle(
     'gsm:writeServerProperties',
     (_evt, profileId: string, updates: Record<string, string>) => {
+      const remote = parseRemoteServerId(profileId);
+      if (remote) return remoteNodes.writeServerProperties(remote.nodeId, remote.profileId, updates);
       const profile = manager.getProfile(profileId);
       if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
       const result = writeServerProperties(profile.launch.workingDir, updates);
@@ -402,12 +470,16 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   );
 
   ipcMain.handle('gsm:listMods', (_evt, profileId: string) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.listMods(remote.nodeId, remote.profileId);
     const profile = manager.getProfile(profileId);
     if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
     return listMods(profile.launch.workingDir);
   });
 
   ipcMain.handle('gsm:toggleMod', (_evt, profileId: string, fileName: string, enable: boolean) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.toggleMod(remote.nodeId, remote.profileId, fileName, enable);
     const profile = manager.getProfile(profileId);
     if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
     return toggleMod(profile.launch.workingDir, fileName, enable);
@@ -437,12 +509,16 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   });
 
   ipcMain.handle('gsm:deleteMod', (_evt, profileId: string, fileName: string) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.deleteMod(remote.nodeId, remote.profileId, fileName);
     const profile = manager.getProfile(profileId);
     if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
     return deleteMod(profile.launch.workingDir, fileName);
   });
 
   ipcMain.handle('gsm:listLogFiles', (_evt, profileId: string) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.listLogFiles(remote.nodeId, remote.profileId);
     const profile = manager.getProfile(profileId);
     if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
     const crashLogsDir = loadGlobalConfig(rootDir).crashLogsDir;
@@ -457,6 +533,8 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       filePath: string,
       opts?: { errorsOnly?: boolean; search?: string; maxLines?: number }
     ) => {
+      const remote = parseRemoteServerId(profileId);
+      if (remote) return remoteNodes.readLogFile(remote.nodeId, remote.profileId, filePath, opts);
       const profile = manager.getProfile(profileId);
       if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
       const crashLogsDir = loadGlobalConfig(rootDir).crashLogsDir;
@@ -469,23 +547,35 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     }
   );
 
-  // ---- Phase 5.3: Telemetry & Player Stats ----
-  ipcMain.handle('gsm:getMetricsHistory', (_evt, profileId: string, rangeHours: 1 | 24 = 1) =>
-    manager.telemetry.getMetricsHistory(profileId, rangeHours)
-  );
+  // ---- Telemetry & Player Stats ----
+  ipcMain.handle('gsm:getMetricsHistory', async (_evt, profileId: string, rangeHours: 1 | 24 = 1) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) {
+      const data = await remoteNodes.getTelemetry(remote.nodeId, remote.profileId, rangeHours);
+      return data.metrics;
+    }
+    return manager.telemetry.getMetricsHistory(profileId, rangeHours);
+  });
 
-  ipcMain.handle('gsm:getPlayerStats', (_evt, profileId: string) =>
-    manager.telemetry.getPlayerStats(profileId, 100)
-  );
+  ipcMain.handle('gsm:getPlayerStats', async (_evt, profileId: string) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) {
+      const data = await remoteNodes.getTelemetry(remote.nodeId, remote.profileId, 24);
+      return data.playerStats;
+    }
+    return manager.telemetry.getPlayerStats(profileId, 100);
+  });
 
-  // ---- Phase 6: SteamCMD Detection & Update ----
+  // ---- SteamCMD Detection & Update ----
   ipcMain.handle('gsm:detectSteamCmd', (_evt, customPath?: string) =>
     detectSteamCmd(rootDir, customPath)
   );
 
-  ipcMain.handle('gsm:runSteamUpdate', (_evt, profileId: string) =>
-    manager.runSteamUpdate(profileId)
-  );
+  ipcMain.handle('gsm:runSteamUpdate', (_evt, profileId: string) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.runSteamUpdate(remote.nodeId, remote.profileId);
+    return manager.runSteamUpdate(profileId);
+  });
 
   // ---- App Auto-Updater ----
   ipcMain.handle('gsm:getAppUpdateState', () => {
@@ -581,7 +671,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     return true;
   });
 
-  // ---- LAN Cross-PC Discovery ----
+  // ---- LAN Cross-PC Discovery & Cybercafe Node Management ----
   ipcMain.handle('gsm:getLanDiscovery', () => deps.lanDiscovery.getSnapshot());
 
   ipcMain.handle('gsm:scanLanSubnet', (_evt, ports?: number[]) =>
@@ -590,6 +680,32 @@ export function registerIpcHandlers(deps: IpcDeps): void {
 
   ipcMain.handle('gsm:probeLanHost', (_evt, host: string, port?: number) =>
     deps.lanDiscovery.probeRemoteHost(host, port)
+  );
+
+  ipcMain.handle('gsm:getNodes', () => ({
+    nodes: remoteNodes.getNodeStatuses(),
+    remoteServers: remoteNodes.getRemoteServers(),
+  }));
+
+  ipcMain.handle(
+    'gsm:addNode',
+    (_evt, payload: { name?: string; host: string; port?: number; pairingKey: string }) =>
+      remoteNodes.addNode(payload)
+  );
+
+  ipcMain.handle('gsm:removeNode', (_evt, nodeId: string) => remoteNodes.removeNode(nodeId));
+
+  ipcMain.handle('gsm:reconnectNode', (_evt, nodeId: string) => {
+    remoteNodes.reconnectNode(nodeId);
+    return true;
+  });
+
+  ipcMain.handle('gsm:shutdownAllOnNode', (_evt, nodeId: string, countdownSec?: number) =>
+    remoteNodes.shutdownAllOnNode(nodeId, countdownSec)
+  );
+
+  ipcMain.handle('gsm:shutdownAllNodes', (_evt, countdownSec?: number) =>
+    remoteNodes.shutdownAllNodes(countdownSec)
   );
 
   ipcMain.handle(

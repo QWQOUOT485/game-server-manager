@@ -33,11 +33,11 @@
       <div id="profile-list" class="profile-list"></div>
 
       <div class="sidebar-footer">
-        <div class="service-pill" id="pill-web" title="點擊在瀏覽器開啟狀態查詢網頁">
-          <span class="dot offline" id="web-dot"></span>
+        <div class="service-pill" id="pill-agent" title="點擊開啟機台看板">
+          <span class="dot offline" id="agent-dot"></span>
           <div class="service-info">
-            <div class="service-name">對外狀態網頁</div>
-            <div class="service-detail" id="web-detail">未啟動</div>
+            <div class="service-name">跨電腦機台連線</div>
+            <div class="service-detail" id="agent-detail">未配對</div>
           </div>
         </div>
         <div class="service-pill" id="pill-discord">
@@ -99,7 +99,7 @@
         <button class="tab" data-tab="schedules">排程自動化</button>
         <button class="tab" data-tab="files">設定與模組</button>
         <button class="tab" data-tab="telemetry">監控與統計</button>
-        <button class="tab" data-tab="lan">區網雷達</button>
+        <button class="tab" data-tab="lan">機台看板</button>
         <button class="tab" data-tab="settings">伺服器設定</button>
         <button class="tab" data-tab="integrations">全域整合設定</button>
       </nav>
@@ -449,17 +449,18 @@
         </div>
       </section>
 
-      <!-- Tab: 區網雷達（跨電腦伺服器偵測） -->
+      <!-- Tab: 機台看板（網咖／電腦教室式原生跨機主控） -->
       <section class="tab-panel" id="tab-lan">
         <div class="panel-card lan-panel">
           <div class="panel-head">
             <div>
-              <h2>區網雷達（跨電腦伺服器偵測）</h2>
+              <h2>機台看板（跨電腦原生主控）</h2>
               <p class="muted" id="lan-local-info">正在讀取本機網卡與探索狀態...</p>
             </div>
             <div class="lan-status-pills">
               <span class="tag-pill" id="lan-beacon-badge">節點廣播：—</span>
               <span class="tag-pill" id="lan-mclan-badge">MC 區網監聽：—</span>
+              <button type="button" id="btn-nodes-shutdown-all" class="btn btn-danger-outline">全部機台安全關服</button>
             </div>
           </div>
 
@@ -467,32 +468,39 @@
             <div class="lan-tool-group">
               <input
                 type="text"
-                id="lan-scan-ports"
+                id="pair-node-host"
                 class="input-sm"
-                value="25565"
-                placeholder="掃描埠號（例：25565,25566）"
-                style="width: 170px;"
+                placeholder="對方機台 IP（例：192.168.0.147）"
+                style="width: 210px;"
               />
-              <button type="button" id="btn-lan-scan" class="btn btn-primary">掃描同網段伺服器</button>
+              <input
+                type="number"
+                id="pair-node-port"
+                class="input-sm"
+                value="3456"
+                min="1"
+                max="65535"
+                style="width: 82px;"
+              />
+              <input
+                type="text"
+                id="pair-node-key"
+                class="input-sm"
+                placeholder="配對金鑰（例：ABCD-1234）"
+                style="width: 190px;"
+              />
+              <button type="button" id="btn-pair-node" class="btn btn-primary">配對連線</button>
             </div>
             <div class="lan-tool-group">
               <input
                 type="text"
-                id="lan-probe-host"
-                class="input-sm"
-                placeholder="手動輸入 IP 或主機名（例：192.168.0.50）"
-                style="width: 240px;"
-              />
-              <input
-                type="number"
-                id="lan-probe-port"
+                id="lan-scan-ports"
                 class="input-sm"
                 value="25565"
-                min="1"
-                max="65535"
-                style="width: 88px;"
+                placeholder="掃描埠號（例：25565,25566）"
+                style="width: 150px;"
               />
-              <button type="button" id="btn-lan-probe" class="btn btn-secondary">手動探測</button>
+              <button type="button" id="btn-lan-scan" class="btn btn-secondary">掃描同網段伺服器</button>
             </div>
           </div>
 
@@ -500,12 +508,17 @@
             <span class="muted" id="lan-last-scan">尚未執行網段主動掃描</span>
           </div>
 
-          <div class="section-divider">同網路跨電腦 GSM 節點（自動發現）</div>
-          <div id="lan-peers-grid" class="lan-peers-grid">
-            <div class="muted">目前尚未偵測到其他執行 Game Server Manager 的區網電腦。請確認兩台電腦皆連上同一個 Wi-Fi／區網並已更新至最新版本。</div>
+          <div class="section-divider">已配對電腦機台（點「進入主控台」直接原生操控）</div>
+          <div id="paired-nodes-grid" class="lan-peers-grid">
+            <div class="muted">尚未配對任何遠端電腦機台。</div>
           </div>
 
-          <div class="section-divider" style="margin-top: 8px;">偵測到的同網段遊戲伺服器</div>
+          <div class="section-divider" style="margin-top: 8px;">區網自動發現（待配對節點）</div>
+          <div id="lan-peers-grid" class="lan-peers-grid">
+            <div class="muted">目前區網內未發現其他運行 GSM 的電腦。</div>
+          </div>
+
+          <div class="section-divider" style="margin-top: 8px;">偵測到的同網段遊戲伺服器（僅狀態監控）</div>
           <div class="table-wrap">
             <table class="data-table">
               <thead>
@@ -748,19 +761,22 @@
             </div>
           </label>
 
-          <div class="section-divider span-2">對外唯讀狀態查詢網頁</div>
+          <div class="section-divider span-2">本機跨電腦節點服務（無瀏覽器純原生協定）</div>
           <div class="field row-checks">
             <label class="checkbox-inline">
-              <input type="checkbox" id="gl-web-enabled" /> 啟用對外狀態查詢網頁
+              <input type="checkbox" id="gl-agent-enabled" checked /> 允許其他主控電腦連線控管本機伺服器
             </label>
           </div>
           <label class="field">
-            <span>網頁連接埠 (STATUS_WEB_PORT)</span>
-            <input type="number" id="gl-web-port" value="3000" min="1" max="65535" />
+            <span>節點控制連接埠 (AGENT_PORT)</span>
+            <input type="number" id="gl-agent-port" value="3456" min="1" max="65535" />
           </label>
           <label class="field span-2">
-            <span>網頁管理員遠端控服密碼 (STATUS_WEB_ADMIN_PASSWORD，留空則保持純唯讀)</span>
-            <input type="password" id="gl-web-admin-pw" placeholder="設定後可用手機／瀏覽器登入網頁直接看 Console 與開關服" />
+            <span>本機配對金鑰 (AGENT_PAIRING_KEY)</span>
+            <div class="inline-sync-row">
+              <input type="text" id="gl-agent-key" readonly style="font-family: Consolas, monospace; letter-spacing: 1px;" />
+              <button type="button" id="btn-regen-agent-key" class="btn btn-secondary">重設金鑰</button>
+            </div>
           </label>
 
           <div class="section-divider span-2">Discord 機器人</div>

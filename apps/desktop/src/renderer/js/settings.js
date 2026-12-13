@@ -248,10 +248,14 @@
     ]);
     document.getElementById('gl-autostart').checked = !!loginEnabled;
     document.getElementById('gl-root-dir').value = G.state.rootDir || '';
-    document.getElementById('gl-web-enabled').checked = !!settings.enableStatusWeb;
-    document.getElementById('gl-web-port').value = settings.statusWebPort || 3000;
-    if (document.getElementById('gl-web-admin-pw')) {
-      document.getElementById('gl-web-admin-pw').value = settings.webAdminPassword || '';
+    if (document.getElementById('gl-agent-enabled')) {
+      document.getElementById('gl-agent-enabled').checked = settings.enableAgentServer !== false;
+    }
+    if (document.getElementById('gl-agent-port')) {
+      document.getElementById('gl-agent-port').value = settings.agentPort || 3456;
+    }
+    if (document.getElementById('gl-agent-key')) {
+      document.getElementById('gl-agent-key').value = settings.agentPairingKey || '';
     }
     document.getElementById('gl-dc-enabled').checked = !!settings.enableDiscordBot;
     document.getElementById('gl-dc-token').value = settings.discordToken || '';
@@ -425,10 +429,10 @@
     await window.gsm.setLoginItemSetting(autoStart);
 
     const svc = await window.gsm.updateGlobalSettings({
-      enableStatusWeb: document.getElementById('gl-web-enabled').checked,
-      statusWebHost: '0.0.0.0',
-      statusWebPort: Number(document.getElementById('gl-web-port').value || 3000),
-      webAdminPassword: document.getElementById('gl-web-admin-pw')?.value || '',
+      enableAgentServer: document.getElementById('gl-agent-enabled')?.checked !== false,
+      agentHost: '0.0.0.0',
+      agentPort: Number(document.getElementById('gl-agent-port')?.value || 3456),
+      agentPairingKey: document.getElementById('gl-agent-key')?.value.trim() || undefined,
       enableDiscordBot: document.getElementById('gl-dc-enabled').checked,
       discordToken: document.getElementById('gl-dc-token').value.trim(),
       discordAdminUserIds: document.getElementById('gl-dc-admins').value.trim(),
@@ -486,6 +490,14 @@
       if (G.state.rootDir) {
         void window.gsm.openFolder(G.state.rootDir);
       }
+    });
+
+    document.getElementById('btn-regen-agent-key')?.addEventListener('click', async () => {
+      if (!confirm('重設本機配對金鑰後，已連線的其他主控電腦需重新配對，確定重設？')) return;
+      const next = await window.gsm.regenerateAgentKey();
+      const input = document.getElementById('gl-agent-key');
+      if (input) input.value = next;
+      G.showToast(`已產生新配對金鑰：${next}`, 'success');
     });
 
     document.getElementById('global-form').addEventListener('submit', async (e) => {

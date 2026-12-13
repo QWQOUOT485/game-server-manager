@@ -1,0 +1,727 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  BackupRecord,
+  ConsoleLogEvent,
+  MetricsPoint,
+  PlayerPlaytimeStats,
+  ServerAlertEvent,
+  ServerProfile,
+  ServerSnapshot,
+  StopOptions,
+} from '@gsm/core';
+import {
+  buildRemoteServerId,
+  type AgentHostInfo,
+  type PairedNodeConfig,
+  type RemoteNodeConnectionState,
+  type RemoteNodeStatus,
+  type RemoteServerEntry,
+} from './types.js';
+
+export interface RemoteNodeCallbacks {
+  onNodesChanged?: (nodes: RemoteNodeStatus[]) => void;
+  onRemoteSnapshot?: (snap: ServerSnapshot) => void;
+  onRemoteConsoleLog?: (evt: ConsoleLogEvent) => void;
+  onRemoteBackupCompleted?: (rec: BackupRecord) => void;
+  onRemoteAlert?: (alert: ServerAlertEvent) => void;
+}
+
+interface NodeRuntime {
+  config: PairedNodeConfig;
+  state: RemoteNodeConnectionState;
+  lastError?: string;
+  latencyMs?: number;
+  hostInfo?: AgentHostInfo;
+  profiles: Map<string, ServerProfile>;
+  snapshots: Map<string, ServerSnapshot>;
+  lastConnectedAt?: string;
+  lastSeenAt?: string;
+  abortController: AbortController | null;
+  reconnectTimer: NodeJS.Timeout | null;
+  reconnectAttempts: number;
+  stopped: boolean;
+}
+
+const RECONNECT_BACKOFF_MS = [1500, 3000, 5000, 10_000];
+
+export class RemoteNodeManager {
+  private readonly nodes = new Map<string, NodeRuntime>();
+  private started = false;
+
+  constructor(
+    private readonly storagePath: string,
+    private readonly callbacks: RemoteNodeCallbacks = {}
+  ) {
+    this.loadFromDisk();
+  }
+
+  start(): void {
+    if (this.started) return;
+    this.started = true;
+    for (const rt of this.nodes.values()) {
+      rt.stopped = false;
+      this.connectNodeLoop(rt);
+    }
+  }
+
+  stop(): void {
+    this.started = false;
+    for (const rt of this.nodes.values()) {
+      rt.stopped = true;
+      if (rt.reconnectTimer) {
+        clearTimeout(rt.reconnectTimer);
+        rt.reconnectTimer = null;
+      }
+      if (rt.abortController) {
+        rt.abortController.abort();
+        rt.abortController = null;
+      }
+    }
+  }
+
+  getNodeStatuses(): RemoteNodeStatus[] {
+    return Array.from(this.nodes.values()).map((rt) => {
+      const snaps = Array.from(rt.snapshots.values());
+      return {
+        id: rt.config.id,
+        name: rt.config.name,
+        host: rt.config.host,
+        port: rt.config.port,
+        state: rt.state,
+        lastError: rt.lastError,
+        latencyMs: rt.latencyMs,
+        hostInfo: rt.hostInfo,
+        serverCount: snaps.length,
+        onlineServerCount: snaps.filter((s) => s.state === 'online').length,
+        lastConnectedAt: rt.lastConnectedAt,
+        lastSeenAt: rt.lastSeenAt,
+      };
+    });
+  }
+
+  getRemoteServers(): RemoteServerEntry[] {
+    const out: RemoteServerEntry[] = [];
+    for (const rt of this.nodes.values()) {
+      for (const [origId, profile] of rt.profiles.entries()) {
+        const remoteId = buildRemoteServerId(rt.config.id, origId);
+        const snap = rt.snapshots.get(origId);
+        if (!snap) continue;
+        out.push({
+          remoteId,
+          nodeId: rt.config.id,
+          nodeName: rt.config.name,
+          nodeHost: rt.config.host,
+          nodePort: rt.config.port,
+          profile: { ...profile, id: remoteId },
+          snapshot: { ...snap, profileId: remoteId },
+        });
+      }
+    }
+    return out;
+  }
+
+  async addNode(input: {
+    name?: string;
+    host: string;
+    port?: number;
+    pairingKey: string;
+  }): Promise<RemoteNodeStatus> {
+    const host = String(input.host || '').trim().replace(/^https?:\/\//i, '').split('/')[0] ?? '';
+    const port = Number.parseInt(String(input.port || 3456), 10) || 3456;
+    const pairingKey = String(input.pairingKey || '').trim();
+    if (!host) throw new Error('請輸入機台 IP 或主機名稱');
+    if (!pairingKey) throw new Error('請輸入配對金鑰');
+
+    // Verify connectivity and pairing key immediately before persisting
+    const start = Date.now();
+    const res = await fetch(`http://${host}:${port}/api/v1/agent/info`, {
+      headers: { Authorization: `Bearer ${pairingKey}` },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (res.status === 401 || res.status === 429) {
+      throw new Error('配對金鑰錯誤或被暫時鎖定，請確認對方節點顯示的配對金鑰');
+    }
+    if (!res.ok) {
+      throw new Error(`無法連線至節點 (${host}:${port}, HTTP ${res.status})`);
+    }
+    const latencyMs = Math.max(1, Date.now() - start);
+    const data = (await res.json()) as { hostInfo?: AgentHostInfo };
+    const hostInfo = data.hostInfo;
+
+    const existing = Array.from(this.nodes.values()).find(
+      (n) => n.config.host === host && n.config.port === port
+    );
+    const nodeId = existing?.config.id || crypto.randomUUID().slice(0, 8);
+    const config: PairedNodeConfig = {
+      id: nodeId,
+      name: String(input.name || hostInfo?.hostname || host).trim(),
+      host,
+      port,
+      pairingKey,
+      addedAt: existing?.config.addedAt || new Date().toISOString(),
+    };
+
+    if (existing) {
+      this.stopSingle(existing);
+    }
+
+    const rt: NodeRuntime = {
+      config,
+      state: 'connecting',
+      latencyMs,
+      hostInfo,
+      profiles: new Map(),
+      snapshots: new Map(),
+      lastSeenAt: new Date().toISOString(),
+      abortController: null,
+      reconnectTimer: null,
+      reconnectAttempts: 0,
+      stopped: false,
+    };
+    this.nodes.set(nodeId, rt);
+    this.saveToDisk();
+    this.emitNodesChanged();
+
+    if (this.started) {
+      this.connectNodeLoop(rt);
+    }
+
+    return this.getNodeStatuses().find((s) => s.id === nodeId)!;
+  }
+
+  removeNode(nodeId: string): boolean {
+    const rt = this.nodes.get(nodeId);
+    if (!rt) return false;
+    this.stopSingle(rt);
+    this.nodes.delete(nodeId);
+    this.saveToDisk();
+    this.emitNodesChanged();
+    return true;
+  }
+
+  reconnectNode(nodeId: string): void {
+    const rt = this.nodes.get(nodeId);
+    if (!rt) return;
+    this.stopSingle(rt);
+    rt.stopped = false;
+    rt.reconnectAttempts = 0;
+    this.connectNodeLoop(rt);
+  }
+
+  async shutdownAllOnNode(nodeId: string, countdownSec = 10): Promise<void> {
+    await this.request(nodeId, 'POST', '/api/v1/agent/shutdown-all', { countdownSec });
+  }
+
+  async shutdownAllNodes(countdownSec = 10): Promise<void> {
+    const online = Array.from(this.nodes.values()).filter((rt) => rt.state === 'online');
+    await Promise.allSettled(
+      online.map((rt) => this.shutdownAllOnNode(rt.config.id, countdownSec))
+    );
+  }
+
+  // ---- Proxied Server Actions ----
+  async startServer(nodeId: string, profileId: string): Promise<ServerSnapshot> {
+    const res = await this.request<{ snapshot: ServerSnapshot }>(
+      nodeId,
+      'POST',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/start`
+    );
+    return { ...res.snapshot, profileId: buildRemoteServerId(nodeId, profileId) };
+  }
+
+  async stopServer(nodeId: string, profileId: string, options?: StopOptions): Promise<ServerSnapshot> {
+    const res = await this.request<{ snapshot: ServerSnapshot }>(
+      nodeId,
+      'POST',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/stop`,
+      options ?? {}
+    );
+    return { ...res.snapshot, profileId: buildRemoteServerId(nodeId, profileId) };
+  }
+
+  async restartServer(
+    nodeId: string,
+    profileId: string,
+    options?: Omit<StopOptions, 'isRestart'>
+  ): Promise<ServerSnapshot> {
+    const res = await this.request<{ snapshot: ServerSnapshot }>(
+      nodeId,
+      'POST',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/restart`,
+      options ?? {}
+    );
+    return { ...res.snapshot, profileId: buildRemoteServerId(nodeId, profileId) };
+  }
+
+  async saveWorld(nodeId: string, profileId: string): Promise<void> {
+    await this.request(nodeId, 'POST', `/api/v1/servers/${encodeURIComponent(profileId)}/save`);
+  }
+
+  async sendCommand(nodeId: string, profileId: string, command: string): Promise<void> {
+    await this.request(nodeId, 'POST', `/api/v1/servers/${encodeURIComponent(profileId)}/command`, {
+      command,
+    });
+  }
+
+  async runQuickCommand(nodeId: string, profileId: string, lines: string[]): Promise<number> {
+    const res = await this.request<{ count?: number }>(
+      nodeId,
+      'POST',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/command`,
+      { lines }
+    );
+    return res.count ?? lines.length;
+  }
+
+  async broadcast(nodeId: string, profileId: string, message: string): Promise<void> {
+    await this.request(
+      nodeId,
+      'POST',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/broadcast`,
+      { message }
+    );
+  }
+
+  async getConsoleHistory(nodeId: string, profileId: string): Promise<ConsoleLogEvent[]> {
+    const res = await this.request<{ entries: ConsoleLogEvent[] }>(
+      nodeId,
+      'GET',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/console`
+    );
+    const remoteId = buildRemoteServerId(nodeId, profileId);
+    return (res.entries || []).map((e) => ({ ...e, profileId: remoteId }));
+  }
+
+  async listBackups(nodeId: string, profileId: string): Promise<BackupRecord[]> {
+    const res = await this.request<{ backups: BackupRecord[] }>(
+      nodeId,
+      'GET',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/backups`
+    );
+    return res.backups || [];
+  }
+
+  async createBackup(nodeId: string, profileId: string): Promise<BackupRecord> {
+    const res = await this.request<{ record: BackupRecord }>(
+      nodeId,
+      'POST',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/backups`
+    );
+    return res.record;
+  }
+
+  async deleteBackup(nodeId: string, profileId: string, fileName: string): Promise<boolean> {
+    const res = await this.request<{ ok: boolean }>(
+      nodeId,
+      'DELETE',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/backups/${encodeURIComponent(fileName)}`
+    );
+    return Boolean(res.ok);
+  }
+
+  async getPlayerLists(nodeId: string, profileId: string) {
+    return this.request(nodeId, 'GET', `/api/v1/servers/${encodeURIComponent(profileId)}/players`);
+  }
+
+  async runPlayerAction(nodeId: string, profileId: string, action: string, playerName: string, reason?: string) {
+    return this.request(
+      nodeId,
+      'POST',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/players/action`,
+      { action, playerName, reason }
+    );
+  }
+
+  async readServerProperties(nodeId: string, profileId: string) {
+    return this.request(
+      nodeId,
+      'GET',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/properties`
+    );
+  }
+
+  async writeServerProperties(nodeId: string, profileId: string, updates: Record<string, string>) {
+    return this.request(
+      nodeId,
+      'PUT',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/properties`,
+      { updates }
+    );
+  }
+
+  async listMods(nodeId: string, profileId: string) {
+    const res = await this.request<{ mods: unknown[] }>(
+      nodeId,
+      'GET',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/mods`
+    );
+    return res.mods || [];
+  }
+
+  async toggleMod(nodeId: string, profileId: string, fileName: string, enable: boolean) {
+    return this.request(
+      nodeId,
+      'POST',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/mods/toggle`,
+      { fileName, enable }
+    );
+  }
+
+  async deleteMod(nodeId: string, profileId: string, fileName: string): Promise<boolean> {
+    const res = await this.request<{ ok: boolean }>(
+      nodeId,
+      'DELETE',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/mods/${encodeURIComponent(fileName)}`
+    );
+    return Boolean(res.ok);
+  }
+
+  async listLogFiles(nodeId: string, profileId: string) {
+    const res = await this.request<{ files: unknown[] }>(
+      nodeId,
+      'GET',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/logs`
+    );
+    return res.files || [];
+  }
+
+  async readLogFile(
+    nodeId: string,
+    profileId: string,
+    filePath: string,
+    opts?: { errorsOnly?: boolean; search?: string; maxLines?: number }
+  ) {
+    return this.request(
+      nodeId,
+      'POST',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/logs/read`,
+      { filePath, ...(opts ?? {}) }
+    );
+  }
+
+  async getTelemetry(
+    nodeId: string,
+    profileId: string,
+    rangeHours: 1 | 24 = 1
+  ): Promise<{ metrics: MetricsPoint[]; playerStats: PlayerPlaytimeStats[] }> {
+    const res = await this.request<{
+      metrics: MetricsPoint[];
+      playerStats: PlayerPlaytimeStats[];
+    }>(
+      nodeId,
+      'GET',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/telemetry?rangeHours=${rangeHours}`
+    );
+    return {
+      metrics: res.metrics || [],
+      playerStats: res.playerStats || [],
+    };
+  }
+
+  async upsertProfile(nodeId: string, profile: ServerProfile): Promise<ServerProfile> {
+    const res = await this.request<{ profile: ServerProfile }>(
+      nodeId,
+      'POST',
+      '/api/v1/profiles',
+      profile
+    );
+    const rt = this.nodes.get(nodeId);
+    if (rt) {
+      rt.profiles.set(res.profile.id, res.profile);
+    }
+    return { ...res.profile, id: buildRemoteServerId(nodeId, res.profile.id) };
+  }
+
+  async deleteProfile(nodeId: string, profileId: string): Promise<boolean> {
+    const res = await this.request<{ ok: boolean }>(
+      nodeId,
+      'DELETE',
+      `/api/v1/servers/${encodeURIComponent(profileId)}`
+    );
+    const rt = this.nodes.get(nodeId);
+    if (rt && res.ok) {
+      rt.profiles.delete(profileId);
+      rt.snapshots.delete(profileId);
+      this.emitNodesChanged();
+    }
+    return Boolean(res.ok);
+  }
+
+  async runSteamUpdate(nodeId: string, profileId: string) {
+    return this.request(
+      nodeId,
+      'POST',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/steam-update`
+    );
+  }
+
+  private async request<T = Record<string, unknown>>(
+    nodeId: string,
+    method: string,
+    urlPath: string,
+    body?: unknown
+  ): Promise<T> {
+    const rt = this.nodes.get(nodeId);
+    if (!rt) throw new Error(`找不到遠端機台: ${nodeId}`);
+    const start = Date.now();
+    const res = await fetch(`http://${rt.config.host}:${rt.config.port}${urlPath}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${rt.config.pairingKey}`,
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(15_000),
+    });
+    rt.latencyMs = Math.max(1, Date.now() - start);
+    const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+    if (!res.ok) {
+      throw new Error(data.error || `遠端機台回應錯誤 (HTTP ${res.status})`);
+    }
+    return data;
+  }
+
+  private connectNodeLoop(rt: NodeRuntime): void {
+    if (rt.stopped) return;
+    rt.state = 'connecting';
+    this.emitNodesChanged();
+
+    const ac = new AbortController();
+    rt.abortController = ac;
+
+    void (async () => {
+      try {
+        const start = Date.now();
+        const res = await fetch(`http://${rt.config.host}:${rt.config.port}/api/v1/events`, {
+          headers: {
+            Authorization: `Bearer ${rt.config.pairingKey}`,
+            Accept: 'text/event-stream',
+          },
+          signal: ac.signal,
+        });
+
+        if (res.status === 401 || res.status === 429) {
+          rt.state = 'auth_failed';
+          rt.lastError = '配對金鑰驗證失敗，請重新配對';
+          this.emitNodesChanged();
+          return;
+        }
+        if (!res.ok || !res.body) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+
+        rt.latencyMs = Math.max(1, Date.now() - start);
+        rt.state = 'online';
+        rt.lastError = undefined;
+        rt.reconnectAttempts = 0;
+        rt.lastConnectedAt = new Date().toISOString();
+        rt.lastSeenAt = rt.lastConnectedAt;
+        this.emitNodesChanged();
+
+        await this.consumeSseStream(rt, res.body);
+        if (!rt.stopped) {
+          throw new Error('連線已中斷');
+        }
+      } catch (err) {
+        if (rt.stopped || ac.signal.aborted) return;
+        rt.state = 'offline';
+        rt.lastError = err instanceof Error ? err.message : String(err);
+        this.emitNodesChanged();
+        this.scheduleReconnect(rt);
+      }
+    })();
+  }
+
+  private async consumeSseStream(
+    rt: NodeRuntime,
+    stream: ReadableStream<Uint8Array>
+  ): Promise<void> {
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (!rt.stopped) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      let sepIdx = buffer.indexOf('\n\n');
+      while (sepIdx >= 0) {
+        const block = buffer.slice(0, sepIdx);
+        buffer = buffer.slice(sepIdx + 2);
+        this.handleSseBlock(rt, block);
+        sepIdx = buffer.indexOf('\n\n');
+      }
+    }
+  }
+
+  private handleSseBlock(rt: NodeRuntime, block: string): void {
+    let eventName = 'message';
+    let dataLine = '';
+    for (const rawLine of block.split(/\r?\n/)) {
+      if (rawLine.startsWith(':')) continue;
+      if (rawLine.startsWith('event:')) {
+        eventName = rawLine.slice(6).trim();
+      } else if (rawLine.startsWith('data:')) {
+        dataLine += rawLine.slice(5).trim();
+      }
+    }
+    if (!dataLine) return;
+
+    let payload: Record<string, unknown>;
+    try {
+      payload = JSON.parse(dataLine) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    rt.lastSeenAt = new Date().toISOString();
+
+    if (eventName === 'init') {
+      if (payload.hostInfo) {
+        rt.hostInfo = payload.hostInfo as AgentHostInfo;
+      }
+      rt.profiles.clear();
+      rt.snapshots.clear();
+      if (Array.isArray(payload.profiles)) {
+        for (const p of payload.profiles as ServerProfile[]) {
+          rt.profiles.set(p.id, p);
+        }
+      }
+      if (Array.isArray(payload.snapshots)) {
+        for (const s of payload.snapshots as ServerSnapshot[]) {
+          rt.snapshots.set(s.profileId, s);
+          this.callbacks.onRemoteSnapshot?.({
+            ...s,
+            profileId: buildRemoteServerId(rt.config.id, s.profileId),
+          });
+        }
+      }
+      this.emitNodesChanged();
+      return;
+    }
+
+    if (eventName === 'heartbeat') {
+      if (payload.hostInfo) {
+        rt.hostInfo = payload.hostInfo as AgentHostInfo;
+        this.emitNodesChanged();
+      }
+      return;
+    }
+
+    if (eventName === 'snapshot') {
+      const snap = payload as unknown as ServerSnapshot;
+      if (snap.profileId) {
+        rt.snapshots.set(snap.profileId, snap);
+        this.callbacks.onRemoteSnapshot?.({
+          ...snap,
+          profileId: buildRemoteServerId(rt.config.id, snap.profileId),
+        });
+        this.emitNodesChanged();
+      }
+      return;
+    }
+
+    if (eventName === 'console') {
+      const evt = payload as unknown as ConsoleLogEvent;
+      if (evt.profileId) {
+        this.callbacks.onRemoteConsoleLog?.({
+          ...evt,
+          profileId: buildRemoteServerId(rt.config.id, evt.profileId),
+        });
+      }
+      return;
+    }
+
+    if (eventName === 'backup') {
+      const rec = payload as unknown as BackupRecord;
+      if (rec.profileId) {
+        this.callbacks.onRemoteBackupCompleted?.({
+          ...rec,
+          profileId: buildRemoteServerId(rt.config.id, rec.profileId),
+        });
+      }
+      return;
+    }
+
+    if (eventName === 'alert') {
+      const alert = payload as unknown as ServerAlertEvent;
+      if (alert.profileId) {
+        this.callbacks.onRemoteAlert?.({
+          ...alert,
+          profileId: buildRemoteServerId(rt.config.id, alert.profileId),
+          profileName: `[${rt.config.name}] ${alert.profileName}`,
+        });
+      }
+    }
+  }
+
+  private scheduleReconnect(rt: NodeRuntime): void {
+    if (rt.stopped) return;
+    const delay =
+      RECONNECT_BACKOFF_MS[Math.min(rt.reconnectAttempts, RECONNECT_BACKOFF_MS.length - 1)] ?? 10_000;
+    rt.reconnectAttempts += 1;
+    rt.reconnectTimer = setTimeout(() => {
+      rt.reconnectTimer = null;
+      this.connectNodeLoop(rt);
+    }, delay);
+    rt.reconnectTimer.unref?.();
+  }
+
+  private stopSingle(rt: NodeRuntime): void {
+    rt.stopped = true;
+    if (rt.reconnectTimer) {
+      clearTimeout(rt.reconnectTimer);
+      rt.reconnectTimer = null;
+    }
+    if (rt.abortController) {
+      rt.abortController.abort();
+      rt.abortController = null;
+    }
+  }
+
+  private emitNodesChanged(): void {
+    this.callbacks.onNodesChanged?.(this.getNodeStatuses());
+  }
+
+  private loadFromDisk(): void {
+    if (!fs.existsSync(this.storagePath)) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.storagePath, 'utf-8')) as {
+        nodes?: PairedNodeConfig[];
+      };
+      if (Array.isArray(raw.nodes)) {
+        for (const cfg of raw.nodes) {
+          if (!cfg?.id || !cfg.host || !cfg.pairingKey) continue;
+          this.nodes.set(cfg.id, {
+            config: {
+              ...cfg,
+              port: Number(cfg.port || 3456),
+            },
+            state: 'offline',
+            profiles: new Map(),
+            snapshots: new Map(),
+            abortController: null,
+            reconnectTimer: null,
+            reconnectAttempts: 0,
+            stopped: true,
+          });
+        }
+      }
+    } catch {
+      // ignore corrupted nodes.json
+    }
+  }
+
+  private saveToDisk(): void {
+    try {
+      fs.mkdirSync(path.dirname(this.storagePath), { recursive: true });
+      const nodes = Array.from(this.nodes.values()).map((rt) => rt.config);
+      fs.writeFileSync(this.storagePath, JSON.stringify({ version: 1, nodes }, null, 2), 'utf-8');
+    } catch (err) {
+      console.error('[RemoteNodeManager] Failed to save nodes.json:', err);
+    }
+  }
+}

@@ -1,0 +1,179 @@
+:root {
+  --bg: #0b101b;
+  --glass: rgba(22, 30, 46, 0.72);
+  --border: rgba(255, 255, 255, 0.12);
+  --text: #eef3ff;
+  --muted: #93a4c3;
+  --primary: #3b82f6;
+  --success: #10b981;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: "Segoe UI", "Microsoft JhengHei", system-ui, sans-serif;
+  background: radial-gradient(circle at 18% 0%, #172748 0%, var(--bg) 60%);
+  color: var(--text);
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+.bg-orb {
+  position: fixed;
+  border-radius: 999px;
+  pointer-events: none;
+  z-index: 0;
+}
+.orb-1 {
+  width: 420px; height: 420px; left: -120px; top: -120px;
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.28), transparent 72%);
+}
+.orb-2 {
+  width: 460px; height: 460px; right: -160px; bottom: -160px;
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.22), transparent 72%);
+}
+
+.shell {
+  position: relative;
+  z-index: 1;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.card {
+  background: var(--glass);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 16px 18px;
+}
+
+.hero, .pairing-card, .section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+h1 { margin: 6px 0 4px; font-size: 20px; }
+h2 { margin: 0; font-size: 15px; }
+.muted { color: var(--muted); font-size: 12.5px; margin: 0; }
+.label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.badge-row { display: flex; align-items: center; gap: 10px; }
+
+.pill {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+}
+
+.key-row, .hero-actions, .path-row, .btn-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pairing-key {
+  font-family: Consolas, monospace;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  padding: 6px 14px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border);
+  color: #60a5fa;
+}
+
+.pairing-right { text-align: right; }
+.stat-label { font-size: 11.5px; color: var(--muted); }
+.stat-value { font-size: 26px; font-weight: 700; color: #34d399; }
+
+.server-list {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.server-row {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.srv-title { font-weight: 700; font-size: 14px; }
+.srv-meta { font-size: 12px; color: var(--muted); margin-top: 3px; }
+
+.form-grid {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.span-2 { grid-column: span 2; }
+.field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
+.field input, .field select {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: rgba(8, 12, 22, 0.72);
+  color: var(--text);
+  font-size: 13px;
+}
+.path-row input { flex: 1; }
+.form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+
+.btn {
+  padding: 7px 12px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  color: #fff;
+}
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-primary { background: var(--primary); }
+.btn-success { background: var(--success); }
+.btn-warning { background: var(--warning); color: #111827; }
+.btn-danger { background: var(--danger); }
+.btn-secondary {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.toggle-inline { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+.hidden { display: none !important; }
+
+.toast {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(59, 130, 246, 0.45);
+  color: var(--text);
+  font-size: 12.5px;
+  z-index: 10;
+}

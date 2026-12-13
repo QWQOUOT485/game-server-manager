@@ -54,13 +54,8 @@
       switchTab('integrations');
     });
 
-    document.getElementById('pill-web').addEventListener('click', () => {
-      const web = G.state.services.statusWeb;
-      if (web?.running) {
-        void window.gsm.openExternalUrl(`http://127.0.0.1:${web.port}`);
-      } else {
-        switchTab('integrations');
-      }
+    document.getElementById('pill-agent')?.addEventListener('click', () => {
+      switchTab('lan');
     });
 
     document.getElementById('btn-new-profile').addEventListener('click', () => {
@@ -234,12 +229,32 @@
       G.renderLanSnapshot?.(snap);
     });
 
+    window.gsm.onNodesUpdated?.((payload) => {
+      G.state.nodes = payload?.nodes || [];
+      G.state.remoteServers = payload?.remoteServers || [];
+      for (const rs of G.state.remoteServers) {
+        if (rs?.snapshot?.profileId) {
+          G.state.snapshots.set(rs.snapshot.profileId, rs.snapshot);
+        }
+      }
+      G.renderSidebar();
+      G.renderHeaderAndMetrics();
+      G.renderPairedNodes?.();
+    });
+
     const initial = await window.gsm.getInitialState();
     G.state.rootDir = initial.rootDir || '';
     G.state.profiles = initial.profiles || [];
+    G.state.nodes = initial.nodes || [];
+    G.state.remoteServers = initial.remoteServers || [];
     G.state.services = initial.services || G.state.services;
     for (const snap of initial.snapshots || []) {
       G.state.snapshots.set(snap.profileId, snap);
+    }
+    for (const rs of G.state.remoteServers) {
+      if (rs?.snapshot?.profileId) {
+        G.state.snapshots.set(rs.snapshot.profileId, rs.snapshot);
+      }
     }
 
     await G.loadGlobalForm();

@@ -2,7 +2,7 @@
   "name": "game-server-manager",
   "version": "0.4.3",
   "private": true,
-  "description": "Universal Game Server Desktop Manager, Live Status Web & Discord Bot",
+  "description": "Universal Game Server Desktop Manager, Master-Agent Control & Discord Bot",
   "engines": {
     "node": ">=20.0.0"
   },
@@ -12,8 +12,9 @@
   ],
   "scripts": {
     "dev:desktop": "npm run build && npm --workspace=@gsm/desktop run start",
+    "dev:agent": "npm run build && npm --workspace=@gsm/agent run start",
     "dev:headless": "npm run build && npm --workspace=@gsm/headless run start",
-    "build": "npm run build --workspace=@gsm/core && npm run build --workspace=@gsm/adapters && npm run build --workspace=@gsm/status-web && npm run build --workspace=@gsm/discord-bot && npm run build --workspace=@gsm/headless && npm run build --workspace=@gsm/desktop",
+    "build": "npm run build --workspace=@gsm/core && npm run build --workspace=@gsm/adapters && npm run build --workspace=@gsm/agent-protocol && npm run build --workspace=@gsm/discord-bot && npm run build --workspace=@gsm/headless && npm run build --workspace=@gsm/desktop && npm run build --workspace=@gsm/agent",
     "package:win": "npm run build && node scripts/package-desktop.mjs",
     "release": "node scripts/release.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",

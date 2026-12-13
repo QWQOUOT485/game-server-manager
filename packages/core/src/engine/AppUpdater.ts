@@ -62,6 +62,7 @@ export interface AppUpdaterOptions {
   repo: string;
   token?: string;
   stateFilePath?: string;
+  assetPrefix?: string;
 }
 
 interface PersistedUpdaterState {
@@ -152,13 +153,22 @@ export function parseSha256Sums(content: string): Record<string, string> {
 
 export function selectReleaseAsset(
   assets: GitHubReleaseAsset[],
-  installMode: InstallMode
+  installMode: InstallMode,
+  assetPrefix = 'GameServerManager'
 ): { asset?: GitHubReleaseAsset; sha256Asset?: GitHubReleaseAsset } {
   const sha256Asset = assets.find((a) => a.name.toLowerCase() === 'sha256sums.txt');
-  const portableAsset = assets.find((a) => /-portable\.exe$/i.test(a.name))
-    ?? assets.find((a) => /\.exe$/i.test(a.name));
-  const unpackedAsset = assets.find((a) => /-win-x64\.zip$/i.test(a.name))
-    ?? assets.find((a) => /\.zip$/i.test(a.name));
+  const escaped = assetPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const prefixedZipRe = new RegExp(`^${escaped}-.*-win-x64\\.zip$`, 'i');
+  const prefixedPortableRe = new RegExp(`^${escaped}-.*-portable\\.exe$`, 'i');
+
+  const unpackedAsset =
+    assets.find((a) => prefixedZipRe.test(a.name)) ??
+    assets.find((a) => /-win-x64\.zip$/i.test(a.name) && !/^GSM-Agent-/i.test(a.name)) ??
+    assets.find((a) => /\.zip$/i.test(a.name));
+  const portableAsset =
+    assets.find((a) => prefixedPortableRe.test(a.name)) ??
+    assets.find((a) => /-portable\.exe$/i.test(a.name)) ??
+    assets.find((a) => /\.exe$/i.test(a.name));
 
   if (installMode === 'unpacked') {
     return { asset: unpackedAsset ?? portableAsset, sha256Asset };
@@ -465,7 +475,11 @@ export class AppUpdater {
         contentType: a.content_type ? String(a.content_type) : undefined,
       }));
 
-    const { asset, sha256Asset } = selectReleaseAsset(assets, opts.installMode);
+    const { asset, sha256Asset } = selectReleaseAsset(
+      assets,
+      opts.installMode,
+      this.options.assetPrefix || 'GameServerManager'
+    );
     const isNewer = Boolean(latestVersion) && compareSemver(latestVersion, currentClean) > 0;
     const isSkipped =
       !opts.includeSkipped &&

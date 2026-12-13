@@ -14,9 +14,14 @@ window.GSM_APP = {
 
   state: {
     profiles: [],
+    remoteServers: [],
+    nodes: [],
     snapshots: new Map(),
     logs: new Map(),
-    services: { statusWeb: { running: false, port: 3000 }, discordBot: { running: false } },
+    services: {
+      agentServer: { running: false, port: 3456, connectedClients: 0 },
+      discordBot: { running: false },
+    },
     activeProfileId: null,
     isNewDraft: false,
     cmdHistory: [],
@@ -35,9 +40,22 @@ window.GSM_APP = {
     }, 4000);
   },
 
+  isRemoteServerId(id) {
+    return typeof id === 'string' && id.startsWith('node::');
+  },
+
+  getAllProfiles() {
+    const { profiles, remoteServers } = window.GSM_APP.state;
+    return [
+      ...profiles,
+      ...(remoteServers || []).map((r) => ({ ...r.profile, _remoteNode: r })),
+    ];
+  },
+
   getActiveProfile() {
-    const { profiles, activeProfileId } = window.GSM_APP.state;
-    return profiles.find((p) => p.id === activeProfileId) || null;
+    const { activeProfileId } = window.GSM_APP.state;
+    if (!activeProfileId) return null;
+    return window.GSM_APP.getAllProfiles().find((p) => p.id === activeProfileId) || null;
   },
 
   getActiveSnapshot() {

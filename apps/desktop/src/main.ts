@@ -3,8 +3,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, Notification } from 'electron';
 import { createDefaultAdapters, LanDiscoveryService } from '@gsm/adapters';
+import { AgentServer, RemoteNodeManager, type AgentRuntimeInfo } from '@gsm/agent-protocol';
 import {
   AppUpdater,
+  ensureAgentPairingKey,
   loadGlobalConfig,
   registerCrashGuard,
   Scheduler,
@@ -16,7 +18,6 @@ import {
   type UpdateCheckResult,
 } from '@gsm/core';
 import { DiscordBotService } from '@gsm/discord-bot';
-import { StatusWebServer } from '@gsm/status-web';
 import { registerIpcHandlers } from './ipc.js';
 import { TrayController } from './tray.js';
 
@@ -102,7 +103,6 @@ function resolveAppVersion(): string {
 
 function resolveInstallMode(): InstallMode {
   if (!app.isPackaged) return 'dev';
-  if (process.env.PORTABLE_EXECUTABLE_FILE) return 'portable';
   return 'unpacked';
 }
 
@@ -110,11 +110,13 @@ const currentAppVersion = resolveAppVersion();
 const currentInstallMode = resolveInstallMode();
 
 let config: GlobalRuntimeConfig = loadGlobalConfig(rootDir);
+config.agentPairingKey = ensureAgentPairingKey(rootDir, false);
 registerCrashGuard({ logDir: config.crashLogsDir, exitOnFatal: false });
 
 const updater = new AppUpdater({
   repo: config.updateRepo,
   token: config.githubUpdateToken,
+  assetPrefix: 'GameServerManager',
   stateFilePath: path.join(rootDir, 'data', 'updater-state.json'),
 });
 let latestUpdateCheck: UpdateCheckResult | null = null;
@@ -127,10 +129,63 @@ for (const adapter of createDefaultAdapters()) {
 }
 const scheduler = new Scheduler(manager);
 const smartOpsGuard = new SmartOpsGuard(manager);
+
+let agentServer: AgentServer | null = null;
+let discordBot: DiscordBotService | null = null;
+let mainWindow: BrowserWindow | null = null;
+let isQuitting = false;
+
+function getAgentStatus(): AgentRuntimeInfo {
+  return agentServer
+    ? agentServer.getStatus()
+    : {
+        running: false,
+        host: config.agentHost,
+        port: config.agentPort,
+        pairingRequired: Boolean(config.agentPairingKey),
+        connectedClients: 0,
+      };
+}
+
+function getServiceStatusPayload() {
+  return {
+    agentServer: getAgentStatus(),
+    discordBot: discordBot ? discordBot.getStatus() : { running: false },
+  };
+}
+
+function sendToRenderer(channel: string, payload: unknown): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
+  }
+}
+
+const remoteNodes = new RemoteNodeManager(path.join(rootDir, 'data', 'nodes.json'), {
+  onNodesChanged: (nodes) => {
+    sendToRenderer('gsm:nodesUpdated', {
+      nodes,
+      remoteServers: remoteNodes.getRemoteServers(),
+    });
+  },
+  onRemoteSnapshot: (snap) => sendToRenderer('gsm:snapshotUpdated', snap),
+  onRemoteConsoleLog: (evt) => sendToRenderer('gsm:consoleLog', evt),
+  onRemoteBackupCompleted: (rec) => sendToRenderer('gsm:backupCompleted', rec),
+  onRemoteAlert: (alert) => {
+    sendToRenderer('gsm:serverAlert', alert);
+    if (Notification.isSupported()) {
+      new Notification({
+        title: `遠端機台告警：${alert.profileName}`,
+        body: alert.message,
+      }).show();
+    }
+  },
+});
+
 const lanDiscovery = new LanDiscoveryService({
+  role: 'master',
   getAppVersion: () => currentAppVersion,
-  getStatusWebInfo: () => {
-    const status = getWebStatus();
+  getAgentInfo: () => {
+    const status = getAgentStatus();
     return { running: status.running, port: status.port };
   },
   getLocalServers: () =>
@@ -157,30 +212,6 @@ const lanDiscovery = new LanDiscoveryService({
   onUpdate: (snap) => sendToRenderer('gsm:lanUpdated', snap),
 });
 
-let statusWeb: StatusWebServer | null = null;
-let discordBot: DiscordBotService | null = null;
-let mainWindow: BrowserWindow | null = null;
-let isQuitting = false;
-
-function getWebStatus() {
-  return statusWeb
-    ? statusWeb.getStatus()
-    : { running: false, host: config.statusWebHost, port: config.statusWebPort };
-}
-
-function getServiceStatusPayload() {
-  return {
-    statusWeb: getWebStatus(),
-    discordBot: discordBot ? discordBot.getStatus() : { running: false },
-  };
-}
-
-function sendToRenderer(channel: string, payload: unknown): void {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send(channel, payload);
-  }
-}
-
 function showMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) {
     createMainWindow();
@@ -195,20 +226,20 @@ const trayController = new TrayController({
   manager,
   getWindow: () => mainWindow,
   showWindow: showMainWindow,
-  getWebStatus,
+  getAgentStatus,
   onQuit: handleSafeQuit,
 });
 
 function createMainWindow(): void {
   const iconPath = path.join(__dirname, 'icon.png');
   mainWindow = new BrowserWindow({
-    width: 1240,
-    height: 820,
+    width: 1280,
+    height: 840,
     minWidth: 960,
     minHeight: 640,
     backgroundColor: '#0e1117',
-    title: 'Game Server Manager - 通用遊戲伺服器管理中心',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    title: 'Game Server Manager',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -217,15 +248,14 @@ function createMainWindow(): void {
     },
   });
 
-  const distHtml = path.join(__dirname, 'renderer', 'index.html');
-  const srcHtml = path.resolve(__dirname, '../src/renderer/index.html');
-  void mainWindow.loadFile(fs.existsSync(distHtml) ? distHtml : srcHtml);
+  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
   mainWindow.on('close', (event) => {
-    if (isQuitting) return;
-    event.preventDefault();
-    mainWindow?.hide();
-    trayController.showMinimizeHintOnce();
+    if (!isQuitting) {
+      event.preventDefault();
+      mainWindow?.hide();
+      trayController.showMinimizeHintOnce();
+    }
   });
 }
 
@@ -240,7 +270,7 @@ async function handleSafeQuit(): Promise<void> {
       defaultId: 0,
       cancelId: 2,
       title: '尚有伺服器正在運行',
-      message: '偵測到仍有遊戲伺服器由本程式託管運行中。',
+      message: '偵測到仍有本機遊戲伺服器由本程式託管運行中。',
       detail: '直接結束會中斷存檔保護！建議先安全倒數存檔關服，或縮小至系統匣在背景繼續運作。',
     });
 
@@ -257,10 +287,11 @@ async function handleSafeQuit(): Promise<void> {
   if (updateIntervalTimer) clearInterval(updateIntervalTimer);
   smartOpsGuard.stop();
   scheduler.stop();
+  remoteNodes.stop();
   lanDiscovery.stop();
   manager.stopMonitoring();
   if (discordBot) await discordBot.stop();
-  if (statusWeb) await statusWeb.stop();
+  if (agentServer) await agentServer.stop();
   trayController.destroy();
   app.quit();
 }
@@ -297,11 +328,9 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
   };
 
   try {
-    const exePath = process.env.PORTABLE_EXECUTABLE_FILE || app.getPath('exe');
-    const runningExeDir = path.dirname(app.getPath('exe'));
-    const targetPath =
-      downloaded.installMode === 'portable' ? exePath : path.dirname(exePath);
-    const mode = downloaded.installMode === 'unpacked' ? 'unpacked' : 'portable';
+    const exePath = app.getPath('exe');
+    const runningExeDir = path.dirname(exePath);
+    const targetPath = path.dirname(exePath);
     const hasRunning = manager.hasRunningManagedServers();
 
     try {
@@ -314,13 +343,14 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
       // ignore
     }
     writeNodeLog(
-      `quitAndInstallUpdate ver=${downloaded.version} mode=${mode} exePath=${exePath} runningExeDir=${runningExeDir} targetPath=${targetPath} hasRunningServers=${hasRunning}`
+      `quitAndInstallUpdate ver=${downloaded.version} mode=unpacked exePath=${exePath} hasRunningServers=${hasRunning}`
     );
 
     if (updateStartupTimer) clearTimeout(updateStartupTimer);
     if (updateIntervalTimer) clearInterval(updateIntervalTimer);
     smartOpsGuard.stop();
     scheduler.stop();
+    remoteNodes.stop();
     lanDiscovery.stop();
     manager.stopMonitoring();
 
@@ -341,7 +371,7 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
 
     await Promise.all([
       discordBot ? withTimeout(discordBot.stop()) : Promise.resolve(),
-      statusWeb ? withTimeout(statusWeb.stop()) : Promise.resolve(),
+      agentServer ? withTimeout(agentServer.stop()) : Promise.resolve(),
     ]);
 
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -359,7 +389,7 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
 
     updater.spawnWindowsUpdateHelper({
       pid: process.pid,
-      installMode: mode,
+      installMode: 'unpacked',
       downloadedFile: downloaded.filePath,
       targetPath,
       relaunchExe: exePath,
@@ -386,19 +416,29 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
 
 async function syncIntegrations(): Promise<void> {
   config = loadGlobalConfig(rootDir);
+  if (!config.agentPairingKey) {
+    config.agentPairingKey = ensureAgentPairingKey(rootDir, false);
+  }
   updater.updateSettings(config.updateRepo, config.githubUpdateToken);
 
-  if (statusWeb) {
-    await statusWeb.stop();
-    statusWeb = null;
+  if (agentServer) {
+    await agentServer.stop();
+    agentServer = null;
   }
-  if (config.enableStatusWeb) {
-    statusWeb = new StatusWebServer(manager, {
-      host: config.statusWebHost,
-      port: config.statusWebPort,
-      adminPassword: config.webAdminPassword,
+  if (config.enableAgentServer) {
+    agentServer = new AgentServer(manager, {
+      host: config.agentHost,
+      port: config.agentPort,
+      pairingKey: config.agentPairingKey,
+      role: 'master',
+      appVersion: currentAppVersion,
+      crashLogsDir: config.crashLogsDir,
+      onClientsChange: () => {
+        sendToRenderer('gsm:serviceStatus', getServiceStatusPayload());
+        trayController.refresh();
+      },
     });
-    await statusWeb.start();
+    await agentServer.start();
   }
 
   if (discordBot) {
@@ -435,6 +475,7 @@ void app.whenReady().then(async () => {
   manager.startMonitoring();
   scheduler.start();
   smartOpsGuard.start();
+  remoteNodes.start();
   lanDiscovery.start();
 
   manager.events.on('server:snapshotUpdated', (snap) => sendToRenderer('gsm:snapshotUpdated', snap));
@@ -464,6 +505,7 @@ void app.whenReady().then(async () => {
     scheduler,
     updater,
     lanDiscovery,
+    remoteNodes,
     currentVersion: currentAppVersion,
     installMode: currentInstallMode,
     getLastUpdateCheck: () => latestUpdateCheck,
@@ -473,6 +515,7 @@ void app.whenReady().then(async () => {
     quitAndInstallUpdate,
     sendToRenderer,
     getDiscordBot: () => discordBot,
+    getAgentServer: () => agentServer,
     getServiceStatusPayload,
     syncIntegrations,
     refreshTray: () => trayController.refresh(),

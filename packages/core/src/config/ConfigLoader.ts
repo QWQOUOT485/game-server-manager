@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
@@ -33,10 +34,10 @@ export interface GlobalRuntimeConfig {
   discordAdminRoleIds: string[];
   discordAdminUserIds: string[];
   discordEmbedTheme: DiscordEmbedTheme;
-  enableStatusWeb: boolean;
-  statusWebHost: string;
-  statusWebPort: number;
-  webAdminPassword: string;
+  enableAgentServer: boolean;
+  agentHost: string;
+  agentPort: number;
+  agentPairingKey: string;
   pollIntervalMs: number;
   autoCheckUpdates: boolean;
   updateRepo: string;
@@ -151,8 +152,31 @@ function parseCsvList(raw: string | undefined): string[] {
     .filter(Boolean);
 }
 
+export function generatePairingKey(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.randomBytes(8);
+  const pick = (i: number) => chars[bytes[i]! % chars.length]!;
+  return `${pick(0)}${pick(1)}${pick(2)}${pick(3)}-${pick(4)}${pick(5)}${pick(6)}${pick(7)}`;
+}
+
+export function ensureAgentPairingKey(rootDir: string, forceRegenerate = false): string {
+  loadEnvFile(rootDir);
+  const existing = (process.env.AGENT_PAIRING_KEY || '').trim();
+  if (existing && !forceRegenerate) {
+    return existing;
+  }
+  const next = generatePairingKey();
+  updateEnvValues(rootDir, { AGENT_PAIRING_KEY: next });
+  return next;
+}
+
 export function loadGlobalConfig(rootDir: string): GlobalRuntimeConfig {
   loadEnvFile(rootDir);
+  const agentPortRaw = Number(process.env.AGENT_PORT || 3456);
+  const agentPort =
+    Number.isInteger(agentPortRaw) && agentPortRaw >= 1 && agentPortRaw <= 65535
+      ? agentPortRaw
+      : 3456;
   return {
     rootDir,
     profilesDir: path.join(rootDir, 'profiles'),
@@ -170,10 +194,10 @@ export function loadGlobalConfig(rootDir: string): GlobalRuntimeConfig {
       crashed: process.env.DISCORD_COLOR_CRASHED,
       empty: process.env.DISCORD_COLOR_EMPTY,
     }),
-    enableStatusWeb: process.env.ENABLE_STATUS_WEB !== 'false',
-    statusWebHost: process.env.STATUS_WEB_HOST || '0.0.0.0',
-    statusWebPort: Number(process.env.STATUS_WEB_PORT || 3000),
-    webAdminPassword: (process.env.STATUS_WEB_ADMIN_PASSWORD || '').trim(),
+    enableAgentServer: process.env.ENABLE_AGENT_SERVER !== 'false',
+    agentHost: (process.env.AGENT_HOST || '0.0.0.0').trim() || '0.0.0.0',
+    agentPort,
+    agentPairingKey: (process.env.AGENT_PAIRING_KEY || '').trim(),
     pollIntervalMs: Math.max(3000, Number(process.env.STATUS_POLL_INTERVAL_MS || 5000)),
     autoCheckUpdates: process.env.AUTO_CHECK_UPDATES !== 'false',
     updateRepo: (process.env.UPDATE_REPO || 'QWQOUOT485/game-server-manager').trim(),

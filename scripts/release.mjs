@@ -136,6 +136,7 @@ async function main() {
   console.log(`[Release] 1/5 更新版本號為 ${versionArg}...`);
   updateJsonVersion(path.join(rootDir, 'package.json'), versionArg);
   updateJsonVersion(path.join(rootDir, 'apps', 'desktop', 'package.json'), versionArg);
+  updateJsonVersion(path.join(rootDir, 'apps', 'agent', 'package.json'), versionArg);
 
   const indexHtmlPath = path.join(rootDir, 'apps', 'desktop', 'src', 'renderer', 'index.html');
   const html = fs.readFileSync(indexHtmlPath, 'utf-8');
@@ -152,37 +153,45 @@ async function main() {
 
   if (!skipPush) {
     console.log(`[Release] 3/5 提交並推送 ${tagName} 至 GitHub main...`);
-    runCmd('git', ['add', 'package.json', 'apps/desktop/package.json', 'apps/desktop/src/renderer/index.html']);
+    runCmd('git', [
+      'add',
+      'package.json',
+      'apps/desktop/package.json',
+      'apps/agent/package.json',
+      'apps/desktop/src/renderer/index.html',
+    ]);
     runCmd('git', ['commit', '-m', `chore(release): bump version to ${tagName}`]);
     runCmd('git', ['push', 'origin', 'main']);
   }
 
-  console.log('[Release] 4/5 封裝 Windows 執行檔...');
+  console.log('[Release] 4/5 封裝 Windows 雙版本綠色免安裝執行檔（Master + Agent）...');
   runCmd('npm', ['run', 'package:win']);
 
   const releaseDir = path.join(rootDir, 'release');
-  const portableExe = path.join(releaseDir, `GameServerManager-${versionArg}-portable.exe`);
-  const unpackedDir = path.join(releaseDir, 'win-unpacked');
-  if (!fs.existsSync(portableExe) || !fs.existsSync(unpackedDir)) {
-    throw new Error('找不到封裝產物 portable.exe 或 win-unpacked');
+  const masterDir = path.join(releaseDir, 'master', 'win-unpacked');
+  const agentDir = path.join(releaseDir, 'agent', 'win-unpacked');
+  if (!fs.existsSync(masterDir) || !fs.existsSync(agentDir)) {
+    throw new Error('找不到封裝產物 release/master/win-unpacked 或 release/agent/win-unpacked');
   }
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `gsm-release-${versionArg}-`));
   try {
-    const zipPath = path.join(tmpDir, `GameServerManager-${versionArg}-win-x64.zip`);
+    const masterZip = path.join(tmpDir, `GameServerManager-${versionArg}-win-x64.zip`);
+    const agentZip = path.join(tmpDir, `GSM-Agent-${versionArg}-win-x64.zip`);
     const notesPath = path.join(tmpDir, 'notes.md');
     const sumsPath = path.join(tmpDir, 'SHA256SUMS.txt');
 
-    runCmd('powershell.exe', [
-      '-NoProfile',
-      '-Command',
-      `Compress-Archive -Path '${unpackedDir}\\*' -DestinationPath '${zipPath}' -CompressionLevel Optimal`,
-    ]);
+    // Exclude any local gsm-data directory when creating release archives
+    const zipCmd = (srcDir, outZip) =>
+      `Add-Type -AssemblyName System.IO.Compression.FileSystem; $tmpStage = Join-Path ([System.IO.Path]::GetTempPath()) ('gsm-zip-' + [guid]::NewGuid().ToString('N')); robocopy '${srcDir}' $tmpStage /E /NP /NFL /NDL /XD gsm-data profiles backups data logs crash-logs /XF .env | Out-Null; if ($LASTEXITCODE -ge 8) { exit $LASTEXITCODE }; [System.IO.Compression.ZipFile]::CreateFromDirectory($tmpStage, '${outZip}'); Remove-Item $tmpStage -Recurse -Force`;
+
+    runCmd('powershell.exe', ['-NoProfile', '-Command', zipCmd(masterDir, masterZip)]);
+    runCmd('powershell.exe', ['-NoProfile', '-Command', zipCmd(agentDir, agentZip)]);
 
     const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
     const sumsContent = [
-      `${sha(portableExe)}  ${path.basename(portableExe)}`,
-      `${sha(zipPath)}  ${path.basename(zipPath)}`,
+      `${sha(masterZip)}  ${path.basename(masterZip)}`,
+      `${sha(agentZip)}  ${path.basename(agentZip)}`,
       '',
     ].join('\n');
 
@@ -194,8 +203,8 @@ async function main() {
       'release',
       'create',
       tagName,
-      portableExe,
-      zipPath,
+      masterZip,
+      agentZip,
       sumsPath,
       '--target',
       'main',

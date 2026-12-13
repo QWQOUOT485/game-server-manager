@@ -73,11 +73,19 @@ contextBridge.exposeInMainWorld('gsm', {
   downloadAndInstallUpdate: () => ipcRenderer.invoke('gsm:downloadAndInstallUpdate'),
   skipUpdateVersion: (version) => ipcRenderer.invoke('gsm:skipUpdateVersion', version),
 
-  // LAN Cross-PC Discovery
+  // LAN Cross-PC Discovery & Cybercafe Node Management
   getLanDiscovery: () => ipcRenderer.invoke('gsm:getLanDiscovery'),
   scanLanSubnet: (ports) => ipcRenderer.invoke('gsm:scanLanSubnet', ports),
   probeLanHost: (host, port) => ipcRenderer.invoke('gsm:probeLanHost', host, port),
   importLanServer: (target) => ipcRenderer.invoke('gsm:importLanServer', target),
+  getNodes: () => ipcRenderer.invoke('gsm:getNodes'),
+  addNode: (payload) => ipcRenderer.invoke('gsm:addNode', payload),
+  removeNode: (nodeId) => ipcRenderer.invoke('gsm:removeNode', nodeId),
+  reconnectNode: (nodeId) => ipcRenderer.invoke('gsm:reconnectNode', nodeId),
+  shutdownAllOnNode: (nodeId, countdownSec) =>
+    ipcRenderer.invoke('gsm:shutdownAllOnNode', nodeId, countdownSec),
+  shutdownAllNodes: (countdownSec) => ipcRenderer.invoke('gsm:shutdownAllNodes', countdownSec),
+  regenerateAgentKey: () => ipcRenderer.invoke('gsm:regenerateAgentKey'),
 
   // Live event subscriptions
   onSnapshotUpdated: (cb) => subscribe('gsm:snapshotUpdated', cb),
@@ -90,4 +98,5 @@ contextBridge.exposeInMainWorld('gsm', {
   onUpdateAvailable: (cb) => subscribe('gsm:updateAvailable', cb),
   onUpdateProgress: (cb) => subscribe('gsm:updateProgress', cb),
   onLanUpdated: (cb) => subscribe('gsm:lanUpdated', cb),
+  onNodesUpdated: (cb) => subscribe('gsm:nodesUpdated', cb),
 });

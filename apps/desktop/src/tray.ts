@@ -1,20 +1,19 @@
 import {
   dialog,
   Menu,
-  shell,
   Tray,
   type BrowserWindow,
   type MenuItemConstructorOptions,
 } from 'electron';
+import type { AgentRuntimeInfo } from '@gsm/agent-protocol';
 import type { ServerLifecycleState, ServerManager } from '@gsm/core';
-import type { StatusWebRuntimeInfo } from '@gsm/status-web';
 import { getTrayIconForState } from './trayIcon.js';
 
 export interface TrayDeps {
   manager: ServerManager;
   getWindow: () => BrowserWindow | null;
   showWindow: () => void;
-  getWebStatus: () => StatusWebRuntimeInfo;
+  getAgentStatus: () => AgentRuntimeInfo;
   onQuit: () => Promise<void>;
 }
 
@@ -82,23 +81,22 @@ export class TrayController {
       ],
     }));
 
-    const webStatus = this.deps.getWebStatus();
+    const agentStatus = this.deps.getAgentStatus();
     const menu = Menu.buildFromTemplate([
       {
-        label: '打開桌面管理視窗',
+        label: '打開桌面主控視窗',
         click: () => this.deps.showWindow(),
       },
       { type: 'separator' },
       ...(serverSubmenus.length > 0
         ? serverSubmenus
-        : [{ label: '尚未設定任何伺服器', enabled: false }]),
+        : [{ label: '尚未設定任何本機伺服器', enabled: false }]),
       { type: 'separator' },
       {
-        label: `開啟狀態查詢網頁 (Port ${webStatus.port})`,
-        enabled: webStatus.running,
-        click: () => {
-          void shell.openExternal(`http://127.0.0.1:${webStatus.port}`);
-        },
+        label: agentStatus.running
+          ? `節點服務運行中 (Port ${agentStatus.port} · ${agentStatus.connectedClients} 連線)`
+          : '節點服務未啟用',
+        enabled: false,
       },
       {
         label: '安全離開管理中心',

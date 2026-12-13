@@ -8,7 +8,7 @@
     "@gsm/core": "0.1.0",
     "@gsm/adapters": "0.1.0",
     "@gsm/discord-bot": "0.1.0",
-    "@gsm/status-web": "0.1.0"
+    "@gsm/agent-protocol": "0.1.0"
   },
   "devDependencies": {
     "electron": "^34.2.0"

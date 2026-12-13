@@ -85,10 +85,13 @@ export class ServerManager {
       const existing = this.servers.get(profile.id);
       if (existing) {
         existing.profile = profile;
+        const detectedVersion =
+          existing.snapshot.version || this.adapters.get(profile.adapter)?.detectInstalledVersion?.(profile);
         existing.snapshot = {
           ...existing.snapshot,
           name: profile.name,
           adapter: profile.adapter,
+          version: detectedVersion,
           port: existing.detectedPort ?? profile.network.port,
         };
       } else {
@@ -123,10 +126,13 @@ export class ServerManager {
       if (portChanged) {
         existing.detectedPort = undefined;
       }
+      const detectedVersion =
+        existing.snapshot.version || this.adapters.get(saved.adapter)?.detectInstalledVersion?.(saved);
       existing.snapshot = {
         ...existing.snapshot,
         name: saved.name,
         adapter: saved.adapter,
+        version: detectedVersion,
         port: existing.detectedPort ?? saved.network.port,
       };
       this.events.emit('server:snapshotUpdated', existing.snapshot);
@@ -603,6 +609,8 @@ export class ServerManager {
       playerCount: nextState === 'offline' ? 0 : playerCount,
       maxPlayers: probe.maxPlayers ?? rt.snapshot.maxPlayers,
       latencyMs: probe.reachable ? probe.latencyMs : undefined,
+      probeError:
+        nextState === 'online' && !probe.reachable ? probe.error || 'unreachable' : undefined,
       port:
         nextState === 'offline'
           ? rt.profile.network.port
@@ -763,6 +771,7 @@ export class ServerManager {
   }
 
   private createRuntime(profile: ServerProfile): ManagedServerRuntime {
+    const detectedVersion = this.adapters.get(profile.adapter)?.detectInstalledVersion?.(profile);
     return {
       profile,
       runner: new ProcessRunner(profile.id),
@@ -775,6 +784,7 @@ export class ServerManager {
         adapter: profile.adapter,
         state: 'offline',
         managedByApp: false,
+        version: detectedVersion,
         players: [],
         playerCount: 0,
         port: profile.network.port,

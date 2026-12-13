@@ -46,6 +46,7 @@ export interface ServerSnapshot {
   playerCount: number;
   maxPlayers?: number;
   latencyMs?: number;
+  probeError?: string;
   port?: number;
   metrics?: ServerMetrics;
   closing?: ClosingInfo;

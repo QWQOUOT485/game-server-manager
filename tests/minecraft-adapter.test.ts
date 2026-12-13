@@ -3,7 +3,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { MinecraftAdapter, pingMinecraftServer } from '@gsm/adapters';
+import { detectMinecraftVersionFromDisk, MinecraftAdapter, pingMinecraftServer } from '@gsm/adapters';
 import { validateProfile } from '@gsm/core';
 
 function encodeVarInt(value: number): Buffer {
@@ -204,6 +204,28 @@ describe('MinecraftAdapter', () => {
       expect(fallbackRes.latencyMs).toBeGreaterThanOrEqual(1);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('detects installed Minecraft core and version from logs/latest.log', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsm-mc-ver-'));
+    try {
+      fs.mkdirSync(path.join(tempDir, 'logs'), { recursive: true });
+      fs.writeFileSync(
+        path.join(tempDir, 'logs', 'latest.log'),
+        '[14:47:42] [main/INFO]: Loading Minecraft 1.21.1 with Fabric Loader 0.19.1\n',
+        'utf-8'
+      );
+      expect(detectMinecraftVersionFromDisk(tempDir)).toBe('Fabric 1.21.1');
+
+      fs.writeFileSync(
+        path.join(tempDir, 'logs', 'latest.log'),
+        '[14:47:42] [main/INFO]: Starting minecraft server version 1.20.4\n',
+        'utf-8'
+      );
+      expect(detectMinecraftVersionFromDisk(tempDir)).toBe('Java 1.20.4');
+    } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
   });

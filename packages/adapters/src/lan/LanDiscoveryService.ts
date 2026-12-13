@@ -24,9 +24,13 @@ export interface LanPeerNode {
   nodeId: string;
   hostname: string;
   ip: string;
+  role: 'master' | 'agent';
   appVersion: string;
-  statusWebRunning: boolean;
-  statusWebPort: number;
+  agentRunning: boolean;
+  agentPort: number;
+  cpuPercent?: number;
+  memoryUsedMB?: number;
+  memoryTotalMB?: number;
   peerLatencyMs?: number;
   servers: LanPeerServerSummary[];
   lastSeenAt: string;
@@ -66,14 +70,15 @@ export interface LanProbeResult {
   host: string;
   port: number;
   mcReachable: boolean;
-  statusWebReachable: boolean;
+  agentReachable: boolean;
   discovered: LanDiscoveredServer[];
   error?: string;
 }
 
 export interface LanDiscoveryOptions {
+  role?: 'master' | 'agent';
   getAppVersion: () => string;
-  getStatusWebInfo: () => { running: boolean; port: number };
+  getAgentInfo: () => { running: boolean; port: number };
   getLocalServers: () => LanPeerServerSummary[];
   onUpdate?: (snapshot: LanDiscoverySnapshot) => void;
   beaconPort?: number;
@@ -86,9 +91,10 @@ interface LanBeaconPacket {
   magic: 'GSM_LAN_V1';
   nodeId: string;
   hostname: string;
+  role?: 'master' | 'agent';
   appVersion: string;
-  statusWebRunning: boolean;
-  statusWebPort: number;
+  agentRunning: boolean;
+  agentPort: number;
   servers: LanPeerServerSummary[];
 }
 
@@ -341,14 +347,15 @@ export class LanDiscoveryService {
   sendBeacon(overrideTargets?: string[]): void {
     if (!this.beaconSocket || !this.broadcastActive) return;
 
-    const webInfo = this.opts.getStatusWebInfo();
+    const agentInfo = this.opts.getAgentInfo();
     const packet: LanBeaconPacket = {
       magic: 'GSM_LAN_V1',
       nodeId: this.nodeId,
       hostname: os.hostname(),
+      role: this.opts.role ?? 'master',
       appVersion: this.opts.getAppVersion(),
-      statusWebRunning: webInfo.running,
-      statusWebPort: webInfo.port || 3000,
+      agentRunning: agentInfo.running,
+      agentPort: agentInfo.port || 3456,
       servers: this.opts.getLocalServers().slice(0, 6),
     };
     const payload = Buffer.from(JSON.stringify(packet), 'utf-8');
@@ -457,9 +464,9 @@ export class LanDiscoveryService {
   }
 
   /**
-   * 手動探測指定遠端主機（同時嘗試 Minecraft TCP Ping 與 GSM StatusWeb API）。
+   * 手動探測指定遠端主機（同時嘗試 Minecraft TCP Ping 與 GSM Agent 心跳）。
    */
-  async probeRemoteHost(host: string, port = 25565, statusWebPort = 3000): Promise<LanProbeResult> {
+  async probeRemoteHost(host: string, port = 25565, agentPort = 3456): Promise<LanProbeResult> {
     const targetHost = normalizeRemoteHost(host);
     const targetPort = Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 25565;
     if (!targetHost) {
@@ -467,7 +474,7 @@ export class LanDiscoveryService {
         host: '',
         port: targetPort,
         mcReachable: false,
-        statusWebReachable: false,
+        agentReachable: false,
         discovered: [],
         error: '請輸入有效的 IP 或主機名稱',
       };
@@ -476,9 +483,9 @@ export class LanDiscoveryService {
     const discovered: LanDiscoveredServer[] = [];
     const nowIso = new Date().toISOString();
 
-    const [mcRes, webRes] = await Promise.all([
+    const [mcRes, agentRes] = await Promise.all([
       pingMinecraftServer(targetHost, targetPort, 3000),
-      this.fetchRemoteStatusWeb(targetHost, statusWebPort),
+      this.fetchRemoteAgentPing(targetHost, agentPort),
     ]);
 
     if (mcRes.reachable) {
@@ -502,35 +509,25 @@ export class LanDiscoveryService {
       discovered.push(entry);
     }
 
-    if (webRes.ok && webRes.servers.length > 0) {
-      for (const srv of webRes.servers) {
-        const srvPort =
-          typeof srv.port === 'number' && Number.isInteger(srv.port) && srv.port > 0
-            ? srv.port
-            : targetPort;
-        const key = `${targetHost}:${srvPort}`;
-        const entry: LanDiscoveredServer = {
-          key,
-          source: 'gsm-peer',
-          host: targetHost,
-          port: srvPort,
-          name: srv.name || `${targetHost}:${srvPort}`,
-          adapter: srv.adapter || 'minecraft',
-          state: srv.state || 'offline',
-          version: srv.version,
-          motd: srv.motd,
-          playerCount: srv.playerCount,
-          maxPlayers: srv.maxPlayers,
-          latencyMs: srv.latencyMs ?? webRes.latencyMs,
-          hostLabel: `遠端 StatusWeb (${targetHost}:${statusWebPort})`,
-          lastSeenAt: nowIso,
-        };
-        this.manualServers.set(key, entry);
-        discovered.push(entry);
-      }
+    if (agentRes.ok) {
+      const nodeId = `manual-${targetHost}:${agentPort}`;
+      const peer: LanPeerNode & { lastSeenMs: number } = {
+        nodeId,
+        hostname: agentRes.hostname || targetHost,
+        ip: targetHost,
+        role: agentRes.role || 'agent',
+        appVersion: agentRes.appVersion || '',
+        agentRunning: true,
+        agentPort,
+        peerLatencyMs: agentRes.latencyMs,
+        servers: [],
+        lastSeenAt: nowIso,
+        lastSeenMs: Date.now(),
+      };
+      this.peers.set(nodeId, peer);
     }
 
-    if (discovered.length > 0) {
+    if (discovered.length > 0 || agentRes.ok) {
       this.emitUpdate(true);
     }
 
@@ -538,9 +535,9 @@ export class LanDiscoveryService {
       host: targetHost,
       port: targetPort,
       mcReachable: mcRes.reachable,
-      statusWebReachable: webRes.ok,
+      agentReachable: agentRes.ok,
       discovered,
-      error: !mcRes.reachable && !webRes.ok ? mcRes.error || '無法連線至該主機' : undefined,
+      error: !mcRes.reachable && !agentRes.ok ? mcRes.error || '無法連線至該主機' : undefined,
     };
   }
 
@@ -673,10 +670,10 @@ export class LanDiscoveryService {
 
     const nowMs = Date.now();
     const prev = this.peers.get(parsed.nodeId);
-    const statusWebPort =
-      typeof parsed.statusWebPort === 'number' && parsed.statusWebPort > 0
-        ? parsed.statusWebPort
-        : 3000;
+    const agentPort =
+      typeof parsed.agentPort === 'number' && parsed.agentPort > 0
+        ? parsed.agentPort
+        : 3456;
     const servers = Array.isArray(parsed.servers)
       ? parsed.servers.slice(0, 6).map((s) => ({
           profileId: String(s.profileId || ''),
@@ -698,9 +695,10 @@ export class LanDiscoveryService {
       nodeId: parsed.nodeId,
       hostname: String(parsed.hostname || senderIp),
       ip: senderIp,
+      role: parsed.role === 'master' ? 'master' : 'agent',
       appVersion: String(parsed.appVersion || ''),
-      statusWebRunning: Boolean(parsed.statusWebRunning),
-      statusWebPort,
+      agentRunning: Boolean(parsed.agentRunning),
+      agentPort,
       peerLatencyMs: prev?.peerLatencyMs,
       servers,
       lastSeenAt: new Date(nowMs).toISOString(),
@@ -709,8 +707,8 @@ export class LanDiscoveryService {
     this.peers.set(parsed.nodeId, peer);
     this.emitUpdate(false);
 
-    const probePort = peer.statusWebRunning
-      ? peer.statusWebPort
+    const probePort = peer.agentRunning
+      ? peer.agentPort
       : peer.servers.find((s) => s.state === 'online')?.port;
     if (probePort && (!prev || nowMs - prev.lastSeenMs > 4_000)) {
       void probeTcpPort(senderIp, probePort, 1200).then((res) => {
@@ -723,50 +721,36 @@ export class LanDiscoveryService {
     }
   }
 
-  private async fetchRemoteStatusWeb(
+  private async fetchRemoteAgentPing(
     host: string,
     port: number
   ): Promise<{
     ok: boolean;
     latencyMs?: number;
-    servers: Array<{
-      name?: string;
-      adapter?: AdapterKind;
-      state?: ServerLifecycleState;
-      port?: number;
-      version?: string;
-      motd?: string;
-      playerCount?: number;
-      maxPlayers?: number;
-      latencyMs?: number;
-    }>;
+    hostname?: string;
+    role?: 'master' | 'agent';
+    appVersion?: string;
   }> {
     const start = Date.now();
     try {
-      const res = await fetch(`http://${host}:${port}/api/servers`, {
+      const res = await fetch(`http://${host}:${port}/api/v1/agent/ping`, {
         signal: AbortSignal.timeout(1500),
       });
-      if (!res.ok) return { ok: false, servers: [] };
+      if (!res.ok) return { ok: false };
       const data = (await res.json()) as {
-        servers?: Array<{
-          name?: string;
-          adapter?: AdapterKind;
-          state?: ServerLifecycleState;
-          port?: number;
-          version?: string;
-          motd?: string;
-          playerCount?: number;
-          maxPlayers?: number;
-          latencyMs?: number;
-        }>;
+        hostname?: string;
+        role?: 'master' | 'agent';
+        appVersion?: string;
       };
       return {
         ok: true,
         latencyMs: Math.max(1, Date.now() - start),
-        servers: Array.isArray(data.servers) ? data.servers : [],
+        hostname: data.hostname,
+        role: data.role === 'master' ? 'master' : 'agent',
+        appVersion: data.appVersion,
       };
     } catch {
-      return { ok: false, servers: [] };
+      return { ok: false };
     }
   }
 

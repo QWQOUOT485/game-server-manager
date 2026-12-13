@@ -62,8 +62,74 @@ function readMinecraftNetworkFromProperties(workingDir?: string): { port?: numbe
   }
 }
 
+export function detectMinecraftVersionFromDisk(workingDir?: string): string | undefined {
+  if (!workingDir || !fs.existsSync(workingDir)) return undefined;
+
+  const latestLog = path.join(workingDir, 'logs', 'latest.log');
+  if (fs.existsSync(latestLog)) {
+    try {
+      const fd = fs.openSync(latestLog, 'r');
+      const buf = Buffer.alloc(16 * 1024);
+      const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
+      fs.closeSync(fd);
+      const head = buf.subarray(0, bytesRead).toString('utf-8');
+
+      const fabricMatch = head.match(/Loading Minecraft\s+([\d.]+(?:-[\w.]+)?)\s+with Fabric Loader/i);
+      if (fabricMatch?.[1]) return `Fabric ${fabricMatch[1]}`;
+
+      const quiltMatch = head.match(/Loading Minecraft\s+([\d.]+(?:-[\w.]+)?)\s+with Quilt Loader/i);
+      if (quiltMatch?.[1]) return `Quilt ${quiltMatch[1]}`;
+
+      const neoMatch = head.match(/NeoForge[^\r\n]*?(?:for Minecraft|mcVersion=?)\s*([\d.]+)/i);
+      if (neoMatch?.[1]) return `NeoForge ${neoMatch[1]}`;
+
+      const forgeMatch = head.match(/Forge(?: Mod Loader)?[^\r\n]*?(?:Minecraft|mcVersion=?)\s*([\d.]+)/i);
+      if (forgeMatch?.[1]) return `Forge ${forgeMatch[1]}`;
+
+      const paperMatch = head.match(/Starting minecraft server version\s+([\d.]+)/i);
+      if (paperMatch?.[1]) {
+        if (/\bPurpur\b/i.test(head)) return `Purpur ${paperMatch[1]}`;
+        if (/\bPaper\b/i.test(head)) return `Paper ${paperMatch[1]}`;
+        if (/\bSpigot\b/i.test(head)) return `Spigot ${paperMatch[1]}`;
+        if (/\bNeoForge\b/i.test(head)) return `NeoForge ${paperMatch[1]}`;
+        if (/\bForge\b/i.test(head)) return `Forge ${paperMatch[1]}`;
+        if (/\bFabric\b/i.test(head)) return `Fabric ${paperMatch[1]}`;
+        return `Java ${paperMatch[1]}`;
+      }
+    } catch {
+      // ignore unreadable log
+    }
+  }
+
+  try {
+    const entries = fs.readdirSync(workingDir);
+    const jars = entries.filter((f) => f.toLowerCase().endsWith('.jar'));
+    for (const jar of jars) {
+      const lower = jar.toLowerCase();
+      if (lower.includes('fabric')) return 'Fabric';
+      if (lower.includes('neoforge')) return 'NeoForge';
+      if (lower.includes('forge')) return 'Forge';
+      if (lower.includes('paper')) return 'Paper';
+      if (lower.includes('purpur')) return 'Purpur';
+      if (lower.includes('spigot')) return 'Spigot';
+      if (lower.includes('quilt')) return 'Quilt';
+    }
+    if (jars.some((j) => j.toLowerCase() === 'server.jar')) {
+      return 'Minecraft Java';
+    }
+  } catch {
+    // ignore unreadable directory
+  }
+
+  return undefined;
+}
+
 export class MinecraftAdapter implements GameAdapter {
   readonly kind = 'minecraft' as const;
+
+  detectInstalledVersion(profile: ServerProfile): string | undefined {
+    return detectMinecraftVersionFromDisk(profile.launch?.workingDir);
+  }
 
   buildLaunchSpec(profile: ServerProfile): LaunchSpec {
     const baseArgs =

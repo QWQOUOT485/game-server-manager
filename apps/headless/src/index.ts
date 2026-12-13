@@ -1,14 +1,22 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDefaultAdapters } from '@gsm/adapters';
-import { loadGlobalConfig, registerCrashGuard, Scheduler, ServerManager, SmartOpsGuard } from '@gsm/core';
+import { AgentServer } from '@gsm/agent-protocol';
+import {
+  ensureAgentPairingKey,
+  loadGlobalConfig,
+  registerCrashGuard,
+  Scheduler,
+  ServerManager,
+  SmartOpsGuard,
+} from '@gsm/core';
 import { DiscordBotService } from '@gsm/discord-bot';
-import { StatusWebServer } from '@gsm/status-web';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = process.env.GSM_ROOT_DIR || path.resolve(__dirname, '../../..');
 
 const config = loadGlobalConfig(rootDir);
+config.agentPairingKey = ensureAgentPairingKey(rootDir, false);
 registerCrashGuard({ logDir: config.crashLogsDir, exitOnFatal: true });
 
 const manager = new ServerManager(config);
@@ -25,14 +33,19 @@ scheduler.start();
 const smartOpsGuard = new SmartOpsGuard(manager);
 smartOpsGuard.start();
 
-let statusWeb: StatusWebServer | null = null;
-if (config.enableStatusWeb) {
-  statusWeb = new StatusWebServer(manager, {
-    host: config.statusWebHost,
-    port: config.statusWebPort,
-    adminPassword: config.webAdminPassword,
+let agentServer: AgentServer | null = null;
+if (config.enableAgentServer) {
+  agentServer = new AgentServer(manager, {
+    host: config.agentHost,
+    port: config.agentPort,
+    pairingKey: config.agentPairingKey,
+    role: 'agent',
+    crashLogsDir: config.crashLogsDir,
   });
-  await statusWeb.start();
+  await agentServer.start();
+  console.log(
+    `[Headless] Agent 控制協定已啟動: ${config.agentHost}:${config.agentPort} (配對金鑰: ${config.agentPairingKey})`
+  );
 }
 
 let discordBot: DiscordBotService | null = null;
@@ -50,7 +63,7 @@ async function shutdown(signal: string): Promise<void> {
   scheduler.stop();
   manager.stopMonitoring();
   if (discordBot) await discordBot.stop();
-  if (statusWeb) await statusWeb.stop();
+  if (agentServer) await agentServer.stop();
   if (manager.hasRunningManagedServers()) {
     console.log('[Headless] 偵測到有運行中的託管伺服器，正在執行安全存檔與關服...');
     await manager.shutdownAllManaged(10);

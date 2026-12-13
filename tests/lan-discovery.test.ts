@@ -53,8 +53,9 @@ describe('LanDiscoveryService', () => {
     const addr = server.address() as net.AddressInfo;
 
     const svc = new LanDiscoveryService({
-      getAppVersion: () => '0.4.0',
-      getStatusWebInfo: () => ({ running: false, port: 3000 }),
+      role: 'master',
+      getAppVersion: () => '0.5.0',
+      getAgentInfo: () => ({ running: false, port: 3456 }),
       getLocalServers: () => [],
       disableMulticast: true,
       beaconPort: 0,
@@ -80,8 +81,9 @@ describe('LanDiscoveryService', () => {
 
   it('handles incoming UDP GSM beacon packets cleanly via peer discovery', async () => {
     const svc = new LanDiscoveryService({
-      getAppVersion: () => '0.4.0',
-      getStatusWebInfo: () => ({ running: true, port: 3000 }),
+      role: 'master',
+      getAppVersion: () => '0.5.0',
+      getAgentInfo: () => ({ running: true, port: 3456 }),
       getLocalServers: () => [
         {
           profileId: 'cobblemon-602',
@@ -113,9 +115,10 @@ describe('LanDiscoveryService', () => {
           magic: 'GSM_LAN_V1',
           nodeId: 'remote-node-test-1',
           hostname: 'SERVER-PC',
-          appVersion: '0.4.0',
-          statusWebRunning: true,
-          statusWebPort: 3000,
+          role: 'agent',
+          appVersion: '0.5.0',
+          agentRunning: true,
+          agentPort: 3456,
           servers: [
             {
               profileId: 'cobblemon-602',

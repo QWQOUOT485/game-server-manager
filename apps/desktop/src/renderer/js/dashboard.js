@@ -1,47 +1,76 @@
 (() => {
   const G = window.GSM_APP;
 
+  function renderSidebarGroup(container, title, items, isRemote) {
+    if (items.length === 0) return;
+    const header = document.createElement('div');
+    header.className = 'sidebar-group-title';
+    header.textContent = title;
+    container.appendChild(header);
+
+    for (const item of items) {
+      const p = isRemote ? item.profile : item;
+      const snap = G.state.snapshots.get(p.id) || (isRemote ? item.snapshot : undefined);
+      const st = snap?.state || 'offline';
+      const btn = document.createElement('button');
+      btn.className = `profile-item ${p.id === G.state.activeProfileId && !G.state.isNewDraft ? 'active' : ''}`;
+      btn.onclick = () => void G.selectProfile(p.id);
+
+      const playerInfo =
+        st === 'online' || st === 'closing'
+          ? `${snap?.playerCount ?? 0} 人線上`
+          : G.STATE_LABEL[st];
+
+      btn.innerHTML = `
+        <span class="dot ${st}"></span>
+        <div class="profile-item-meta">
+          <div class="profile-item-name"></div>
+          <div class="profile-item-sub"></div>
+        </div>
+      `;
+      btn.querySelector('.profile-item-name').textContent = p.name;
+      btn.querySelector('.profile-item-sub').textContent =
+        isRemote
+          ? `${item.nodeName} · ${playerInfo}`
+          : `${snap?.version || p.adapter.toUpperCase()} · ${playerInfo}`;
+      container.appendChild(btn);
+    }
+  }
+
   function renderSidebar() {
     const list = document.getElementById('profile-list');
     list.innerHTML = '';
 
-    if (G.state.profiles.length === 0) {
+    const remoteServers = G.state.remoteServers || [];
+    if (G.state.profiles.length === 0 && remoteServers.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'muted';
       empty.style.padding = '12px 4px';
-      empty.textContent = '尚未設定任何伺服器，請點上方「＋ 新增」。';
+      empty.textContent = '尚未設定任何伺服器，請點上方「＋ 新增」或至「機台看板」配對遠端電腦。';
       list.appendChild(empty);
     } else {
-      for (const p of G.state.profiles) {
-        const snap = G.state.snapshots.get(p.id);
-        const st = snap?.state || 'offline';
-        const btn = document.createElement('button');
-        btn.className = `profile-item ${p.id === G.state.activeProfileId && !G.state.isNewDraft ? 'active' : ''}`;
-        btn.onclick = () => void G.selectProfile(p.id);
-
-        const playerInfo =
-          st === 'online' || st === 'closing'
-            ? `${snap?.playerCount ?? 0} 人線上`
-            : G.STATE_LABEL[st];
-
-        btn.innerHTML = `
-          <span class="dot ${st}"></span>
-          <div class="profile-item-meta">
-            <div class="profile-item-name"></div>
-            <div class="profile-item-sub"></div>
-          </div>
-        `;
-        btn.querySelector('.profile-item-name').textContent = p.name;
-        btn.querySelector('.profile-item-sub').textContent = `${p.adapter.toUpperCase()} · ${playerInfo}`;
-        list.appendChild(btn);
+      if (G.state.profiles.length > 0) {
+        renderSidebarGroup(list, '本機伺服器', G.state.profiles, false);
+      }
+      if (remoteServers.length > 0) {
+        renderSidebarGroup(list, '遠端電腦機台', remoteServers, true);
       }
     }
 
-    const web = G.state.services.statusWeb || {};
-    document.getElementById('web-dot').className = `dot ${web.running ? 'online' : 'offline'}`;
-    document.getElementById('web-detail').textContent = web.running
-      ? `http://localhost:${web.port}`
-      : web.error || '未啟動';
+    const agent = G.state.services.agentServer || {};
+    const nodeCount = (G.state.nodes || []).length;
+    const onlineNodes = (G.state.nodes || []).filter((n) => n.state === 'online').length;
+    const agentDot = document.getElementById('agent-dot');
+    const agentDetail = document.getElementById('agent-detail');
+    if (agentDot) agentDot.className = `dot ${agent.running || onlineNodes > 0 ? 'online' : 'offline'}`;
+    if (agentDetail) {
+      agentDetail.textContent =
+        nodeCount > 0
+          ? `已配對 ${onlineNodes}/${nodeCount} 台 · 本機埠 ${agent.port || 3456}`
+          : agent.running
+            ? `Port ${agent.port || 3456}（待連線）`
+            : '未啟動';
+    }
 
     const dc = G.state.services.discordBot || {};
     document.getElementById('discord-dot').className = `dot ${dc.running ? 'online' : 'offline'}`;
@@ -95,7 +124,10 @@
     }
 
     const activePort = snap?.port || profile.network.port;
-    subtitleEl.textContent = `${profile.adapter.toUpperCase()} · ${profile.network.host}:${activePort} (${profile.network.protocol.toUpperCase()}) · ${profile.launch.workingDir || '未設定路徑'}`;
+    const remoteMeta = profile._remoteNode;
+    subtitleEl.textContent = remoteMeta
+      ? `遠端機台 ${remoteMeta.nodeName} (${remoteMeta.nodeHost}:${remoteMeta.nodePort}) · Port ${activePort}`
+      : `${profile.adapter.toUpperCase()} · ${profile.network.host}:${activePort} (${profile.network.protocol.toUpperCase()}) · ${profile.launch.workingDir || '未設定路徑'}`;
 
     btnStart.disabled = st !== 'offline';
     btnSave.disabled = st === 'offline';
@@ -131,11 +163,26 @@
         ? `運行時間：${G.formatDuration(snap.metrics.uptimeSec)}`
         : '尚未取得進程資訊';
 
-    document.getElementById('metric-version').textContent = snap?.version || profile.adapter.toUpperCase();
-    document.getElementById('metric-latency').textContent =
-      snap?.latencyMs != null
-        ? `延遲 ${snap.latencyMs} ms · Port ${activePort}`
-        : `Port ${activePort}`;
+    const versionText = snap?.version
+      ? snap.version
+      : profile.adapter === 'minecraft'
+        ? '尚未取得核心版本'
+        : '尚未取得版本';
+    document.getElementById('metric-version').textContent = versionText;
+
+    let latencyText = '離線（無延遲）';
+    if (st === 'online' || st === 'closing') {
+      if (snap?.latencyMs != null) {
+        latencyText = `延遲 ${snap.latencyMs} ms`;
+      } else if (snap?.probeError) {
+        latencyText = `無法量測（${snap.probeError}）`;
+      } else {
+        latencyText = '延遲量測中...';
+      }
+    } else if (st === 'starting') {
+      latencyText = '啟動中（等待量測）';
+    }
+    document.getElementById('metric-latency').textContent = latencyText;
   }
 
   function createLogRow(evt) {

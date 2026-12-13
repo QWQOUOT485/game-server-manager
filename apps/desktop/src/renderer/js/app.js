@@ -120,7 +120,9 @@
     G.wireSchedulesEvents();
     G.wireFilesEvents?.();
     G.wireTelemetryEvents?.();
+    G.wireUpdaterEvents?.();
     G.wireSettingsEvents();
+    void G.initUpdaterUi?.();
 
     window.gsm.onSnapshotUpdated((snap) => {
       G.state.snapshots.set(snap.profileId, snap);

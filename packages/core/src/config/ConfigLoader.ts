@@ -37,6 +37,9 @@ export interface GlobalRuntimeConfig {
   statusWebHost: string;
   statusWebPort: number;
   pollIntervalMs: number;
+  autoCheckUpdates: boolean;
+  updateRepo: string;
+  githubUpdateToken: string;
 }
 
 export function sanitizeHexColor(raw: unknown, fallback: string): string {
@@ -170,6 +173,9 @@ export function loadGlobalConfig(rootDir: string): GlobalRuntimeConfig {
     statusWebHost: process.env.STATUS_WEB_HOST || '0.0.0.0',
     statusWebPort: Number(process.env.STATUS_WEB_PORT || 3000),
     pollIntervalMs: Math.max(3000, Number(process.env.STATUS_POLL_INTERVAL_MS || 5000)),
+    autoCheckUpdates: process.env.AUTO_CHECK_UPDATES !== 'false',
+    updateRepo: (process.env.UPDATE_REPO || 'QWQOUOT485/game-server-manager').trim(),
+    githubUpdateToken: (process.env.GITHUB_UPDATE_TOKEN || '').trim(),
   };
 }
 

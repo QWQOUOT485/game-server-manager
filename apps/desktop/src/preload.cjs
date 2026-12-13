@@ -67,6 +67,12 @@ contextBridge.exposeInMainWorld('gsm', {
   detectSteamCmd: (customPath) => ipcRenderer.invoke('gsm:detectSteamCmd', customPath),
   runSteamUpdate: (profileId) => ipcRenderer.invoke('gsm:runSteamUpdate', profileId),
 
+  // App Auto-Updater
+  getAppUpdateState: () => ipcRenderer.invoke('gsm:getAppUpdateState'),
+  checkForUpdates: () => ipcRenderer.invoke('gsm:checkForUpdates'),
+  downloadAndInstallUpdate: () => ipcRenderer.invoke('gsm:downloadAndInstallUpdate'),
+  skipUpdateVersion: (version) => ipcRenderer.invoke('gsm:skipUpdateVersion', version),
+
   // Live event subscriptions
   onSnapshotUpdated: (cb) => subscribe('gsm:snapshotUpdated', cb),
   onConsoleLog: (cb) => subscribe('gsm:consoleLog', cb),
@@ -74,4 +80,6 @@ contextBridge.exposeInMainWorld('gsm', {
   onBackupCompleted: (cb) => subscribe('gsm:backupCompleted', cb),
   onServerCrashed: (cb) => subscribe('gsm:serverCrashed', cb),
   onServiceStatus: (cb) => subscribe('gsm:serviceStatus', cb),
+  onUpdateAvailable: (cb) => subscribe('gsm:updateAvailable', cb),
+  onUpdateProgress: (cb) => subscribe('gsm:updateProgress', cb),
 });

@@ -4,11 +4,15 @@ import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog } from 'electron';
 import { createDefaultAdapters } from '@gsm/adapters';
 import {
+  AppUpdater,
   loadGlobalConfig,
   registerCrashGuard,
   Scheduler,
   ServerManager,
+  type DownloadedUpdateInfo,
   type GlobalRuntimeConfig,
+  type InstallMode,
+  type UpdateCheckResult,
 } from '@gsm/core';
 import { DiscordBotService } from '@gsm/discord-bot';
 import { StatusWebServer } from '@gsm/status-web';
@@ -80,8 +84,41 @@ if (!app.requestSingleInstanceLock()) {
   process.exit(0);
 }
 
+function resolveAppVersion(): string {
+  if (app.isPackaged) {
+    return app.getVersion();
+  }
+  try {
+    const rootPkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf-8')) as {
+      version?: string;
+    };
+    if (rootPkg.version) return rootPkg.version;
+  } catch {
+    // fallback
+  }
+  return app.getVersion();
+}
+
+function resolveInstallMode(): InstallMode {
+  if (!app.isPackaged) return 'dev';
+  if (process.env.PORTABLE_EXECUTABLE_FILE) return 'portable';
+  return 'unpacked';
+}
+
+const currentAppVersion = resolveAppVersion();
+const currentInstallMode = resolveInstallMode();
+
 let config: GlobalRuntimeConfig = loadGlobalConfig(rootDir);
 registerCrashGuard({ logDir: config.crashLogsDir, exitOnFatal: false });
+
+const updater = new AppUpdater({
+  repo: config.updateRepo,
+  token: config.githubUpdateToken,
+  stateFilePath: path.join(rootDir, 'data', 'updater-state.json'),
+});
+let latestUpdateCheck: UpdateCheckResult | null = null;
+let updateStartupTimer: NodeJS.Timeout | null = null;
+let updateIntervalTimer: NodeJS.Timeout | null = null;
 
 const manager = new ServerManager(config);
 for (const adapter of createDefaultAdapters()) {
@@ -185,6 +222,57 @@ async function handleSafeQuit(): Promise<void> {
   }
 
   isQuitting = true;
+  if (updateStartupTimer) clearTimeout(updateStartupTimer);
+  if (updateIntervalTimer) clearInterval(updateIntervalTimer);
+  scheduler.stop();
+  manager.stopMonitoring();
+  if (discordBot) await discordBot.stop();
+  if (statusWeb) await statusWeb.stop();
+  trayController.destroy();
+  app.quit();
+}
+
+async function runAutoUpdateCheck(includeSkipped = false): Promise<UpdateCheckResult | null> {
+  try {
+    const res = await updater.checkForUpdates({
+      currentVersion: currentAppVersion,
+      installMode: currentInstallMode,
+      includeSkipped,
+    });
+    latestUpdateCheck = res;
+    if (res.hasUpdate) {
+      sendToRenderer('gsm:updateAvailable', res);
+    }
+    return res;
+  } catch (err) {
+    console.warn('[AppUpdater] Check failed:', err instanceof Error ? err.message : String(err));
+    return null;
+  }
+}
+
+async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<void> {
+  if (isQuitting) return;
+  if (manager.hasRunningManagedServers()) {
+    await manager.shutdownAllManaged(10);
+  }
+
+  const exePath = process.env.PORTABLE_EXECUTABLE_FILE || app.getPath('exe');
+  const targetPath =
+    downloaded.installMode === 'portable' ? exePath : path.dirname(exePath);
+  const mode = downloaded.installMode === 'unpacked' ? 'unpacked' : 'portable';
+
+  updater.spawnWindowsUpdateHelper({
+    pid: process.pid,
+    installMode: mode,
+    downloadedFile: downloaded.filePath,
+    targetPath,
+    relaunchExe: exePath,
+    workDir: path.dirname(downloaded.filePath),
+  });
+
+  isQuitting = true;
+  if (updateStartupTimer) clearTimeout(updateStartupTimer);
+  if (updateIntervalTimer) clearInterval(updateIntervalTimer);
   scheduler.stop();
   manager.stopMonitoring();
   if (discordBot) await discordBot.stop();
@@ -195,6 +283,7 @@ async function handleSafeQuit(): Promise<void> {
 
 async function syncIntegrations(): Promise<void> {
   config = loadGlobalConfig(rootDir);
+  updater.updateSettings(config.updateRepo, config.githubUpdateToken);
 
   if (statusWeb) {
     await statusWeb.stop();
@@ -258,6 +347,15 @@ void app.whenReady().then(async () => {
     rootDir,
     manager,
     scheduler,
+    updater,
+    currentVersion: currentAppVersion,
+    installMode: currentInstallMode,
+    getLastUpdateCheck: () => latestUpdateCheck,
+    setLastUpdateCheck: (res) => {
+      latestUpdateCheck = res;
+    },
+    quitAndInstallUpdate,
+    sendToRenderer,
     getDiscordBot: () => discordBot,
     getServiceStatusPayload,
     syncIntegrations,
@@ -267,4 +365,16 @@ void app.whenReady().then(async () => {
   createMainWindow();
   trayController.init();
   await syncIntegrations();
+
+  if (config.autoCheckUpdates) {
+    updateStartupTimer = setTimeout(() => {
+      void runAutoUpdateCheck(false);
+    }, 4000);
+    updateIntervalTimer = setInterval(() => {
+      if (config.autoCheckUpdates) {
+        void runAutoUpdateCheck(false);
+      }
+    }, 6 * 60 * 60 * 1000);
+    updateIntervalTimer.unref?.();
+  }
 });

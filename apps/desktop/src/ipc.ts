@@ -3,6 +3,7 @@ import path from 'node:path';
 import { app, dialog, ipcMain, shell } from 'electron';
 import { readMinecraftPlayerLists } from '@gsm/adapters';
 import {
+  AppUpdater,
   deleteMod,
   detectSteamCmd,
   getDefaultQuickCommands,
@@ -19,10 +20,13 @@ import {
   writeServerProperties,
   type AdapterKind,
   type DiscordEmbedTheme,
+  type DownloadedUpdateInfo,
+  type InstallMode,
   type Scheduler,
   type ServerManager,
   type ServerProfile,
   type StopOptions,
+  type UpdateCheckResult,
 } from '@gsm/core';
 import {
   fetchDiscordBotProfile,
@@ -51,12 +55,22 @@ export interface GlobalSettingsPayload {
   discordEmbedTheme?: Partial<DiscordEmbedTheme>;
   secretMcRcon: string;
   secretPalworldRest: string;
+  autoCheckUpdates?: boolean;
+  updateRepo?: string;
+  githubUpdateToken?: string;
 }
 
 export interface IpcDeps {
   rootDir: string;
   manager: ServerManager;
   scheduler: Scheduler;
+  updater: AppUpdater;
+  currentVersion: string;
+  installMode: InstallMode;
+  getLastUpdateCheck: () => UpdateCheckResult | null;
+  setLastUpdateCheck: (res: UpdateCheckResult) => void;
+  quitAndInstallUpdate: (downloaded: DownloadedUpdateInfo) => Promise<void>;
+  sendToRenderer: (channel: string, payload: unknown) => void;
   getDiscordBot: () => DiscordBotService | null;
   getServiceStatusPayload: () => unknown;
   syncIntegrations: () => Promise<void>;
@@ -153,6 +167,9 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       secretMcRcon:
         process.env.SECRET_MC_RCON_PASSWORD || process.env.SECRET_COBBLEMON_RCON_PASSWORD || '',
       secretPalworldRest: process.env.SECRET_PALWORLD_REST_PASSWORD || '',
+      autoCheckUpdates: fresh.autoCheckUpdates,
+      updateRepo: fresh.updateRepo,
+      githubUpdateToken: fresh.githubUpdateToken,
     };
   });
 
@@ -264,6 +281,15 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       updates.DISCORD_COLOR_PLAYERS = theme.players;
       updates.DISCORD_COLOR_CRASHED = theme.crashed;
       updates.DISCORD_COLOR_EMPTY = theme.empty;
+    }
+    if (settings.autoCheckUpdates !== undefined) {
+      updates.AUTO_CHECK_UPDATES = settings.autoCheckUpdates ? 'true' : 'false';
+    }
+    if (settings.updateRepo !== undefined) {
+      updates.UPDATE_REPO = String(settings.updateRepo || '').trim() || 'QWQOUOT485/game-server-manager';
+    }
+    if (settings.githubUpdateToken !== undefined) {
+      updates.GITHUB_UPDATE_TOKEN = String(settings.githubUpdateToken || '').trim();
     }
     updateEnvValues(rootDir, updates);
     await deps.syncIntegrations();
@@ -434,4 +460,98 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   ipcMain.handle('gsm:runSteamUpdate', (_evt, profileId: string) =>
     manager.runSteamUpdate(profileId)
   );
+
+  // ---- App Auto-Updater ----
+  ipcMain.handle('gsm:getAppUpdateState', () => {
+    const fresh = loadGlobalConfig(rootDir);
+    return {
+      currentVersion: deps.currentVersion,
+      installMode: deps.installMode,
+      lastCheck: deps.getLastUpdateCheck(),
+      updateRepo: fresh.updateRepo,
+      autoCheckUpdates: fresh.autoCheckUpdates,
+      hasRunningServers: manager.hasRunningManagedServers(),
+    };
+  });
+
+  ipcMain.handle('gsm:checkForUpdates', async () => {
+    try {
+      const fresh = loadGlobalConfig(rootDir);
+      deps.updater.updateSettings(fresh.updateRepo, fresh.githubUpdateToken);
+      const result = await deps.updater.checkForUpdates({
+        currentVersion: deps.currentVersion,
+        installMode: deps.installMode,
+        includeSkipped: true,
+      });
+      deps.setLastUpdateCheck(result);
+      return {
+        ok: true,
+        result,
+        hasRunningServers: manager.hasRunningManagedServers(),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+
+  ipcMain.handle('gsm:downloadAndInstallUpdate', async () => {
+    try {
+      const fresh = loadGlobalConfig(rootDir);
+      deps.updater.updateSettings(fresh.updateRepo, fresh.githubUpdateToken);
+      const cached = deps.getLastUpdateCheck();
+      const check =
+        cached?.hasUpdate
+          ? cached
+          : await deps.updater.checkForUpdates({
+              currentVersion: deps.currentVersion,
+              installMode: deps.installMode,
+              includeSkipped: true,
+            });
+      deps.setLastUpdateCheck(check);
+
+      if (!check.hasUpdate) {
+        return { ok: false, error: '目前已是最新版本，無需更新' };
+      }
+
+      const workDir = path.join(app.getPath('temp'), `gsm-update-${check.latestVersion}`);
+      const downloaded = await deps.updater.downloadUpdateAsset(check, workDir, (evt) => {
+        deps.sendToRenderer('gsm:updateProgress', evt);
+      });
+
+      if (deps.installMode === 'dev') {
+        return {
+          ok: true,
+          devMode: true,
+          filePath: downloaded.filePath,
+          sha256: downloaded.sha256,
+        };
+      }
+
+      deps.sendToRenderer('gsm:updateProgress', {
+        stage: 'installing',
+        percent: 100,
+        transferredBytes: downloaded.sizeBytes,
+        totalBytes: downloaded.sizeBytes,
+        message: '正在關閉應用程式並套用最新版本...',
+      });
+      setTimeout(() => {
+        void deps.quitAndInstallUpdate(downloaded);
+      }, 250);
+
+      return { ok: true, installing: true, filePath: downloaded.filePath };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+
+  ipcMain.handle('gsm:skipUpdateVersion', (_evt, version: string) => {
+    deps.updater.skipVersion(version);
+    return true;
+  });
 }

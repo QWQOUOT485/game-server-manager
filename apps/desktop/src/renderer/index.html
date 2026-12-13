@@ -50,7 +50,18 @@
             <div class="service-detail" id="discord-detail">未啟用</div>
           </div>
         </div>
+        <div class="service-pill update-pill hidden" id="pill-update-available" title="點擊查看並更新到最新版本">
+          <span class="dot online"></span>
+          <div class="service-info">
+            <div class="service-name">有新版本可更新</div>
+            <div class="service-detail" id="pill-update-version">—</div>
+          </div>
+        </div>
         <button id="btn-open-integrations" class="btn-secondary full-width">全域整合設定</button>
+        <div class="sidebar-version-row">
+          <span id="app-version-label" class="muted">v0.2.0</span>
+          <button type="button" id="btn-check-update" class="btn-ghost-sm">檢查更新</button>
+        </div>
       </div>
     </aside>
 
@@ -657,6 +668,24 @@
             <span>Palworld REST API 密碼 (SECRET_PALWORLD_REST_PASSWORD)</span>
             <input type="password" id="gl-secret-pal" />
           </label>
+
+          <div class="section-divider span-2">應用程式自動更新 (GitHub Releases)</div>
+          <div class="field row-checks">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="gl-update-auto" checked /> 啟動與背景自動檢查更新
+            </label>
+          </div>
+          <label class="field">
+            <span>GitHub 更新倉庫 (UPDATE_REPO)</span>
+            <input type="text" id="gl-update-repo" placeholder="QWQOUOT485/game-server-manager" />
+          </label>
+          <label class="field span-2">
+            <span>GitHub 更新 Token (GITHUB_UPDATE_TOKEN，私人倉庫必填，公開倉庫可留空)</span>
+            <div class="inline-sync-row">
+              <input type="password" id="gl-update-token" placeholder="ghp_...（只存於本機 .env，不會上傳）" />
+              <button type="button" id="btn-gl-check-update" class="btn btn-info">立即檢查更新</button>
+            </div>
+          </label>
         </form>
 
         <!-- Discord 機器人外觀管理 -->
@@ -890,6 +919,58 @@
     </div>
   </div>
 
+  <!-- 應用程式版本更新對話框 -->
+  <div id="modal-update" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-update-card">
+      <div class="panel-head">
+        <div>
+          <h3 id="upd-modal-title">發現新版本可更新</h3>
+          <p class="muted" id="upd-modal-sub">GitHub Releases 自動更新</p>
+        </div>
+        <span class="tag-pill" id="upd-mode-tag">portable</span>
+      </div>
+
+      <div class="upd-version-bar">
+        <div class="upd-ver-box">
+          <span class="muted">目前版本</span>
+          <strong id="upd-current-ver">v0.2.0</strong>
+        </div>
+        <div class="upd-arrow">→</div>
+        <div class="upd-ver-box upd-ver-latest">
+          <span class="muted">最新版本</span>
+          <strong id="upd-latest-ver">v0.2.0</strong>
+        </div>
+      </div>
+
+      <div class="field">
+        <span>更新內容說明</span>
+        <pre id="upd-notes" class="upd-notes">（無更新說明）</pre>
+      </div>
+
+      <div id="upd-running-warn" class="upd-warn hidden">
+        ⚠️ 偵測到仍有託管伺服器運行中！點選「立即下載並更新」會在套用前自動進行安全存檔與倒數關服。
+      </div>
+
+      <div id="upd-progress-box" class="upd-progress-box hidden">
+        <div class="files-toolbar">
+          <span id="upd-progress-msg" class="muted">準備下載...</span>
+          <span id="upd-progress-pct">0%</span>
+        </div>
+        <div class="upd-progress-track">
+          <div id="upd-progress-fill" class="upd-progress-fill" style="width: 0%;"></div>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" id="btn-upd-skip" class="btn btn-secondary">跳過此版本</button>
+        <button type="button" id="btn-upd-open-gh" class="btn btn-secondary">前往 GitHub</button>
+        <button type="button" id="btn-upd-later" class="btn btn-secondary">稍後提醒</button>
+        <button type="button" id="btn-upd-install" class="btn btn-primary">立即下載並更新</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast 通知容器 -->
   <div id="toast-container" class="toast-container"></div>
 
@@ -901,6 +982,7 @@
   <script src="./js/schedules.js" charset="UTF-8"></script>
   <script src="./js/files.js" charset="UTF-8"></script>
   <script src="./js/telemetry.js" charset="UTF-8"></script>
+  <script src="./js/updater.js" charset="UTF-8"></script>
   <script src="./js/settings.js" charset="UTF-8"></script>
   <script src="./js/app.js" charset="UTF-8"></script>
 </body>

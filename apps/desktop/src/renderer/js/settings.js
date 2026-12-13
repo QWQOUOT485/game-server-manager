@@ -227,6 +227,16 @@
     document.getElementById('gl-secret-rcon').value =
       settings.secretMcRcon || settings.secretCobblemonRcon || '';
     document.getElementById('gl-secret-pal').value = settings.secretPalworldRest || '';
+    if (document.getElementById('gl-update-auto')) {
+      document.getElementById('gl-update-auto').checked = settings.autoCheckUpdates !== false;
+    }
+    if (document.getElementById('gl-update-repo')) {
+      document.getElementById('gl-update-repo').value =
+        settings.updateRepo || 'QWQOUOT485/game-server-manager';
+    }
+    if (document.getElementById('gl-update-token')) {
+      document.getElementById('gl-update-token').value = settings.githubUpdateToken || '';
+    }
 
     applyThemeToInputs(settings.discordEmbedTheme);
     void loadDiscordBotAppearance(true);
@@ -392,6 +402,9 @@
       discordEmbedTheme: collectEmbedThemeFromInputs(),
       secretMcRcon: document.getElementById('gl-secret-rcon').value,
       secretPalworldRest: document.getElementById('gl-secret-pal').value,
+      autoCheckUpdates: document.getElementById('gl-update-auto')?.checked !== false,
+      updateRepo: document.getElementById('gl-update-repo')?.value.trim() || 'QWQOUOT485/game-server-manager',
+      githubUpdateToken: document.getElementById('gl-update-token')?.value.trim() || '',
     });
     G.state.services = svc;
     G.renderSidebar();

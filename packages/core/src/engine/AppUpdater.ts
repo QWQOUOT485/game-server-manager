@@ -1,0 +1,539 @@
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export type InstallMode = 'portable' | 'unpacked' | 'dev';
+
+export interface GitHubReleaseAsset {
+  name: string;
+  size: number;
+  downloadUrl: string;
+  apiUrl: string;
+  contentType?: string;
+}
+
+export interface UpdateCheckResult {
+  hasUpdate: boolean;
+  skipped: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  tagName: string;
+  releaseName: string;
+  releaseNotes: string;
+  releaseUrl: string;
+  publishedAt: string;
+  installMode: InstallMode;
+  asset?: GitHubReleaseAsset;
+  sha256Asset?: GitHubReleaseAsset;
+  checkedAt: string;
+}
+
+export interface UpdateProgressEvent {
+  stage: 'downloading' | 'verifying' | 'ready' | 'installing';
+  percent: number;
+  transferredBytes: number;
+  totalBytes: number;
+  message?: string;
+}
+
+export interface DownloadedUpdateInfo {
+  version: string;
+  filePath: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+  verifiedWithSums: boolean;
+  installMode: InstallMode;
+}
+
+export interface WindowsUpdateScriptOptions {
+  pid: number;
+  installMode: 'portable' | 'unpacked';
+  downloadedFile: string;
+  targetPath: string;
+  relaunchExe: string;
+  workDir: string;
+}
+
+export interface AppUpdaterOptions {
+  repo: string;
+  token?: string;
+  stateFilePath?: string;
+}
+
+interface PersistedUpdaterState {
+  skippedVersion?: string;
+  lastCheckedAt?: string;
+}
+
+interface GitHubReleaseApiAsset {
+  name?: string;
+  size?: number;
+  browser_download_url?: string;
+  url?: string;
+  content_type?: string;
+}
+
+interface GitHubReleaseApiResponse {
+  tag_name?: string;
+  name?: string;
+  body?: string;
+  html_url?: string;
+  published_at?: string;
+  assets?: GitHubReleaseApiAsset[];
+  message?: string;
+}
+
+export type FetchLike = typeof fetch;
+
+const DEFAULT_USER_AGENT = 'GameServerManager-Updater/1.0';
+
+function parseSemverParts(raw: string): { major: number; minor: number; patch: number; pre: string[] } {
+  const clean = String(raw || '').trim().replace(/^v/i, '');
+  const [corePart = '', prePart = ''] = clean.split('-', 2);
+  const nums = corePart.split('.').map((n) => {
+    const parsed = Number.parseInt(n, 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  });
+  return {
+    major: nums[0] ?? 0,
+    minor: nums[1] ?? 0,
+    patch: nums[2] ?? 0,
+    pre: prePart ? prePart.split('.').filter(Boolean) : [],
+  };
+}
+
+/**
+ * Compare two semver strings: returns 1 if a > b, -1 if a < b, 0 if equal.
+ */
+export function compareSemver(a: string, b: string): number {
+  const pa = parseSemverParts(a);
+  const pb = parseSemverParts(b);
+
+  if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1;
+  if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1;
+  if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1;
+
+  if (pa.pre.length === 0 && pb.pre.length > 0) return 1;
+  if (pa.pre.length > 0 && pb.pre.length === 0) return -1;
+
+  const maxLen = Math.max(pa.pre.length, pb.pre.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const sa = pa.pre[i];
+    const sb = pb.pre[i];
+    if (sa === undefined) return -1;
+    if (sb === undefined) return 1;
+    const na = /^\d+$/.test(sa) ? Number(sa) : null;
+    const nb = /^\d+$/.test(sb) ? Number(sb) : null;
+    if (na !== null && nb !== null) {
+      if (na !== nb) return na > nb ? 1 : -1;
+    } else if (sa !== sb) {
+      return sa > sb ? 1 : -1;
+    }
+  }
+  return 0;
+}
+
+export function parseSha256Sums(content: string): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const rawLine of String(content || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const match = /^([a-fA-F0-9]{64})\s+\*?(.+)$/.exec(line);
+    if (match?.[1] && match[2]) {
+      map[path.basename(match[2].trim())] = match[1].toLowerCase();
+    }
+  }
+  return map;
+}
+
+export function selectReleaseAsset(
+  assets: GitHubReleaseAsset[],
+  installMode: InstallMode
+): { asset?: GitHubReleaseAsset; sha256Asset?: GitHubReleaseAsset } {
+  const sha256Asset = assets.find((a) => a.name.toLowerCase() === 'sha256sums.txt');
+  const portableAsset = assets.find((a) => /-portable\.exe$/i.test(a.name))
+    ?? assets.find((a) => /\.exe$/i.test(a.name));
+  const unpackedAsset = assets.find((a) => /-win-x64\.zip$/i.test(a.name))
+    ?? assets.find((a) => /\.zip$/i.test(a.name));
+
+  if (installMode === 'unpacked') {
+    return { asset: unpackedAsset ?? portableAsset, sha256Asset };
+  }
+  return { asset: portableAsset ?? unpackedAsset, sha256Asset };
+}
+
+function escapePsSingle(value: string): string {
+  return String(value).replace(/'/g, "''");
+}
+
+export function buildWindowsUpdateScript(opts: WindowsUpdateScriptOptions): string {
+  const targetPs = escapePsSingle(opts.targetPath);
+  const downloadedPs = escapePsSingle(opts.downloadedFile);
+  const relaunchPs = escapePsSingle(opts.relaunchExe);
+  const workDirPs = escapePsSingle(opts.workDir);
+
+  if (opts.installMode === 'portable') {
+    return [
+      "$ErrorActionPreference = 'Stop'",
+      `$targetPid = ${Math.floor(opts.pid)}`,
+      `$targetExe = '${targetPs}'`,
+      `$downloadedExe = '${downloadedPs}'`,
+      `$relaunchExe = '${relaunchPs}'`,
+      `$workDir = '${workDirPs}'`,
+      '$bakExe = "$targetExe.bak"',
+      '',
+      'for ($i = 0; $i -lt 90; $i++) {',
+      '  if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) { break }',
+      '  Start-Sleep -Milliseconds 500',
+      '}',
+      'Start-Sleep -Milliseconds 400',
+      '',
+      'if (Test-Path -LiteralPath $targetExe) {',
+      '  Copy-Item -LiteralPath $targetExe -Destination $bakExe -Force -ErrorAction SilentlyContinue',
+      '}',
+      '',
+      '$copied = $false',
+      'for ($retry = 0; $retry -lt 20; $retry++) {',
+      '  try {',
+      '    Copy-Item -LiteralPath $downloadedExe -Destination $targetExe -Force',
+      '    $copied = $true',
+      '    break',
+      '  } catch {',
+      '    Start-Sleep -Milliseconds 500',
+      '  }',
+      '}',
+      '',
+      'if (-not $copied) {',
+      '  if (Test-Path -LiteralPath $bakExe) {',
+      '    Copy-Item -LiteralPath $bakExe -Destination $targetExe -Force -ErrorAction SilentlyContinue',
+      '  }',
+      '  exit 1',
+      '}',
+      '',
+      'Remove-Item -LiteralPath $bakExe -Force -ErrorAction SilentlyContinue',
+      '$launchDir = Split-Path -Parent $relaunchExe',
+      'Start-Process -FilePath $relaunchExe -WorkingDirectory $launchDir',
+      'Start-Sleep -Milliseconds 600',
+      'Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue',
+      '',
+    ].join('\r\n');
+  }
+
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    `$targetPid = ${Math.floor(opts.pid)}`,
+    `$targetDir = '${targetPs}'`,
+    `$zipFile = '${downloadedPs}'`,
+    `$relaunchExe = '${relaunchPs}'`,
+    `$workDir = '${workDirPs}'`,
+    '$extractDir = Join-Path $workDir "extracted"',
+    '',
+    'for ($i = 0; $i -lt 90; $i++) {',
+    '  if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) { break }',
+    '  Start-Sleep -Milliseconds 500',
+    '}',
+    'Start-Sleep -Milliseconds 400',
+    '',
+    'if (Test-Path -LiteralPath $extractDir) {',
+    '  Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue',
+    '}',
+    'Expand-Archive -LiteralPath $zipFile -DestinationPath $extractDir -Force',
+    '',
+    '$preserve = @("gsm-data", ".env", "profiles", "backups", "data", "logs", "crash-logs")',
+    'Get-ChildItem -LiteralPath $extractDir -Force | ForEach-Object {',
+    '  if ($preserve -contains $_.Name) { return }',
+    '  $dest = Join-Path $targetDir $_.Name',
+    '  for ($retry = 0; $retry -lt 15; $retry++) {',
+    '    try {',
+    '      Copy-Item -LiteralPath $_.FullName -Destination $dest -Recurse -Force',
+    '      break',
+    '    } catch {',
+    '      Start-Sleep -Milliseconds 500',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'Start-Process -FilePath $relaunchExe -WorkingDirectory $targetDir',
+    'Start-Sleep -Milliseconds 600',
+    'Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue',
+    '',
+  ].join('\r\n');
+}
+
+export class AppUpdater {
+  private repo: string;
+  private token: string;
+  private state: PersistedUpdaterState = {};
+
+  constructor(private readonly options: AppUpdaterOptions) {
+    this.repo = String(options.repo || '').trim();
+    this.token = String(options.token || '').trim();
+    this.loadState();
+  }
+
+  updateSettings(repo: string, token?: string): void {
+    this.repo = String(repo || '').trim();
+    this.token = String(token || '').trim();
+  }
+
+  getSkippedVersion(): string | undefined {
+    return this.state.skippedVersion;
+  }
+
+  skipVersion(version: string): void {
+    this.state.skippedVersion = String(version || '').trim().replace(/^v/i, '');
+    this.saveState();
+  }
+
+  clearSkippedVersion(): void {
+    delete this.state.skippedVersion;
+    this.saveState();
+  }
+
+  private loadState(): void {
+    if (!this.options.stateFilePath || !fs.existsSync(this.options.stateFilePath)) return;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.options.stateFilePath, 'utf-8')) as PersistedUpdaterState;
+      if (parsed && typeof parsed === 'object') {
+        this.state = parsed;
+      }
+    } catch {
+      this.state = {};
+    }
+  }
+
+  private saveState(): void {
+    if (!this.options.stateFilePath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.options.stateFilePath), { recursive: true });
+      fs.writeFileSync(this.options.stateFilePath, JSON.stringify(this.state, null, 2), 'utf-8');
+    } catch {
+      // ignore non-critical state write errors
+    }
+  }
+
+  private buildGitHubHeaders(accept = 'application/vnd.github+json'): Record<string, string> {
+    const headers: Record<string, string> = {
+      Accept: accept,
+      'User-Agent': DEFAULT_USER_AGENT,
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+    if (this.token) {
+      headers.Authorization = `Bearer ${this.token}`;
+    }
+    return headers;
+  }
+
+  async checkForUpdates(opts: {
+    currentVersion: string;
+    installMode: InstallMode;
+    includeSkipped?: boolean;
+    fetchImpl?: FetchLike;
+  }): Promise<UpdateCheckResult> {
+    if (!this.repo || !/^[^/\s]+\/[^/\s]+$/.test(this.repo)) {
+      throw new Error('更新倉庫格式不正確，請使用「擁有者/倉庫名」（例如 QWQOUOT485/game-server-manager）');
+    }
+
+    const fetchImpl = opts.fetchImpl ?? fetch;
+    const url = `https://api.github.com/repos/${this.repo}/releases/latest`;
+    const res = await fetchImpl(url, { headers: this.buildGitHubHeaders() });
+
+    let data: GitHubReleaseApiResponse = {};
+    try {
+      data = (await res.json()) as GitHubReleaseApiResponse;
+    } catch {
+      data = {};
+    }
+
+    if (!res.ok) {
+      if (res.status === 404) {
+        throw new Error(
+          this.token
+            ? `找不到 ${this.repo} 的 Release，請確認 Token 是否有 repo 讀取權限且已建立 Release`
+            : `找不到 ${this.repo} 的公開 Release；若此為私人倉庫，請在「全域整合設定」填入 GITHUB_UPDATE_TOKEN`
+        );
+      }
+      if (res.status === 401 || res.status === 403) {
+        throw new Error('GitHub 更新檢查授權失敗或達連線上限，請確認 GITHUB_UPDATE_TOKEN 是否有效');
+      }
+      throw new Error(`檢查更新失敗 (HTTP ${res.status})：${data.message || res.statusText}`);
+    }
+
+    const tagName = String(data.tag_name || '').trim();
+    const latestVersion = tagName.replace(/^v/i, '');
+    const currentClean = String(opts.currentVersion || '0.0.0').trim().replace(/^v/i, '');
+    const assets: GitHubReleaseAsset[] = (Array.isArray(data.assets) ? data.assets : [])
+      .filter((a) => !!a.name && !!(a.browser_download_url || a.url))
+      .map((a) => ({
+        name: String(a.name),
+        size: Number(a.size || 0),
+        downloadUrl: String(a.browser_download_url || a.url),
+        apiUrl: String(a.url || a.browser_download_url),
+        contentType: a.content_type ? String(a.content_type) : undefined,
+      }));
+
+    const { asset, sha256Asset } = selectReleaseAsset(assets, opts.installMode);
+    const isNewer = Boolean(latestVersion) && compareSemver(latestVersion, currentClean) > 0;
+    const isSkipped =
+      !opts.includeSkipped &&
+      Boolean(this.state.skippedVersion) &&
+      compareSemver(latestVersion, this.state.skippedVersion!) === 0;
+
+    const checkedAt = new Date().toISOString();
+    this.state.lastCheckedAt = checkedAt;
+    this.saveState();
+
+    return {
+      hasUpdate: isNewer && !isSkipped,
+      skipped: isNewer && isSkipped,
+      currentVersion: currentClean,
+      latestVersion,
+      tagName: tagName || `v${latestVersion}`,
+      releaseName: String(data.name || tagName || `v${latestVersion}`),
+      releaseNotes: String(data.body || ''),
+      releaseUrl: String(data.html_url || `https://github.com/${this.repo}/releases/latest`),
+      publishedAt: String(data.published_at || checkedAt),
+      installMode: opts.installMode,
+      asset,
+      sha256Asset,
+      checkedAt,
+    };
+  }
+
+  private getAssetRequestTarget(asset: GitHubReleaseAsset): { url: string; headers: Record<string, string> } {
+    if (this.token && asset.apiUrl) {
+      return {
+        url: asset.apiUrl,
+        headers: this.buildGitHubHeaders('application/octet-stream'),
+      };
+    }
+    return {
+      url: asset.downloadUrl || asset.apiUrl,
+      headers: { 'User-Agent': DEFAULT_USER_AGENT },
+    };
+  }
+
+  async downloadUpdateAsset(
+    check: UpdateCheckResult,
+    destDir: string,
+    onProgress?: (evt: UpdateProgressEvent) => void,
+    fetchImpl: FetchLike = fetch
+  ): Promise<DownloadedUpdateInfo> {
+    if (!check.asset) {
+      throw new Error('該 Release 找不到適合目前 Windows 版本的安裝檔資產');
+    }
+
+    fs.mkdirSync(destDir, { recursive: true });
+    const filePath = path.join(destDir, path.basename(check.asset.name));
+    const req = this.getAssetRequestTarget(check.asset);
+    const res = await fetchImpl(req.url, { headers: req.headers });
+    if (!res.ok || !res.body) {
+      throw new Error(`下載更新檔失敗 (HTTP ${res.status})`);
+    }
+
+    const totalBytes = Number(res.headers.get('content-length') || check.asset.size || 0);
+    const hash = crypto.createHash('sha256');
+    let transferredBytes = 0;
+
+    const writeStream = fs.createWriteStream(filePath);
+    const reader = res.body.getReader();
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          hash.update(value);
+          transferredBytes += value.byteLength;
+          if (!writeStream.write(value)) {
+            await new Promise<void>((resolve) => writeStream.once('drain', resolve));
+          }
+          const percent =
+            totalBytes > 0 ? Math.min(99, Math.round((transferredBytes / totalBytes) * 100)) : 0;
+          onProgress?.({
+            stage: 'downloading',
+            percent,
+            transferredBytes,
+            totalBytes,
+            message: `正在下載 ${check.asset.name}...`,
+          });
+        }
+      }
+      await new Promise<void>((resolve, reject) => {
+        writeStream.once('error', reject);
+        writeStream.once('finish', resolve);
+        writeStream.end();
+      });
+    } catch (err) {
+      writeStream.destroy();
+      fs.rmSync(filePath, { force: true });
+      throw err;
+    }
+
+    const actualSha256 = hash.digest('hex').toLowerCase();
+    let verifiedWithSums = false;
+
+    if (check.sha256Asset) {
+      onProgress?.({
+        stage: 'verifying',
+        percent: 100,
+        transferredBytes,
+        totalBytes: totalBytes || transferredBytes,
+        message: '正在驗證 SHA-256 檔案完整性...',
+      });
+      const sumReq = this.getAssetRequestTarget(check.sha256Asset);
+      const sumRes = await fetchImpl(sumReq.url, { headers: sumReq.headers });
+      if (sumRes.ok) {
+        const sums = parseSha256Sums(await sumRes.text());
+        const expected = sums[path.basename(check.asset.name)];
+        if (expected) {
+          if (expected !== actualSha256) {
+            fs.rmSync(filePath, { force: true });
+            throw new Error(`SHA-256 校驗失敗，更新檔可能已毀損 (預期 ${expected.slice(0, 12)}...)`);
+          }
+          verifiedWithSums = true;
+        }
+      }
+    }
+
+    onProgress?.({
+      stage: 'ready',
+      percent: 100,
+      transferredBytes,
+      totalBytes: totalBytes || transferredBytes,
+      message: '下載與校驗完成，準備安裝重啟...',
+    });
+
+    return {
+      version: check.latestVersion,
+      filePath,
+      fileName: check.asset.name,
+      sizeBytes: transferredBytes,
+      sha256: actualSha256,
+      verifiedWithSums,
+      installMode: check.installMode,
+    };
+  }
+
+  spawnWindowsUpdateHelper(opts: WindowsUpdateScriptOptions): string {
+    fs.mkdirSync(opts.workDir, { recursive: true });
+    const scriptPath = path.join(opts.workDir, 'apply-update.ps1');
+    const scriptContent = buildWindowsUpdateScript(opts);
+    // Write UTF-8 with BOM so Windows PowerShell 5.1 reads non-ASCII paths cleanly
+    fs.writeFileSync(scriptPath, `\uFEFF${scriptContent}`, 'utf-8');
+
+    const child = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
+      {
+        detached: true,
+        windowsHide: true,
+        stdio: 'ignore',
+      }
+    );
+    child.unref();
+    return scriptPath;
+  }
+}

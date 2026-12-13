@@ -28,6 +28,20 @@ function updateJsonVersion(filePath, newVersion) {
   fs.writeFileSync(filePath, `${JSON.stringify(json, null, 2)}\n`, 'utf-8');
 }
 
+function updatePackageLockVersions(lockPath, newVersion) {
+  if (!fs.existsSync(lockPath)) return;
+  const lock = JSON.parse(fs.readFileSync(lockPath, 'utf-8'));
+  lock.version = newVersion;
+  if (lock.packages && typeof lock.packages === 'object') {
+    for (const key of ['', 'apps/desktop', 'apps/agent']) {
+      if (lock.packages[key] && typeof lock.packages[key] === 'object') {
+        lock.packages[key].version = newVersion;
+      }
+    }
+  }
+  fs.writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`, 'utf-8');
+}
+
 function generateChangelog(root) {
   try {
     execFileSync('git', ['fetch', '--tags'], { cwd: root, stdio: 'ignore' });
@@ -156,9 +170,7 @@ async function main() {
     html.replace(/(id="app-version-label"[^>]*>)v[^<]+(<\/span>)/, `$1${tagName}$2`),
     'utf-8'
   );
-  if (fs.existsSync(path.join(rootDir, 'package-lock.json'))) {
-    runCmd('npm', ['install', '--package-lock-only', '--ignore-scripts']);
-  }
+  updatePackageLockVersions(path.join(rootDir, 'package-lock.json'), versionArg);
 
   console.log('[Release] 2/5 執行建置、型別檢查與全部測試...');
   runCmd('npm', ['run', 'build']);

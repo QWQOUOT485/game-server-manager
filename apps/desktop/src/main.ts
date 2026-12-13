@@ -16,7 +16,64 @@ import { registerIpcHandlers } from './ipc.js';
 import { TrayController } from './tray.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const rootDir = process.env.GSM_ROOT_DIR || path.resolve(__dirname, '../../..');
+
+function isDirWritable(dir: string): boolean {
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const probeFile = path.join(dir, `.gsm-write-test-${process.pid}`);
+    fs.writeFileSync(probeFile, 'ok');
+    fs.unlinkSync(probeFile);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveRootDir(): string {
+  if (process.env.GSM_ROOT_DIR) {
+    return path.resolve(process.env.GSM_ROOT_DIR);
+  }
+  if (!app.isPackaged) {
+    return path.resolve(__dirname, '../../..');
+  }
+  const exeDir = process.env.PORTABLE_EXECUTABLE_DIR || path.dirname(app.getPath('exe'));
+  const hasExistingData =
+    fs.existsSync(path.join(exeDir, 'profiles')) || fs.existsSync(path.join(exeDir, '.env'));
+  if (hasExistingData && isDirWritable(exeDir)) {
+    return exeDir;
+  }
+  const portableDataDir = path.join(exeDir, 'gsm-data');
+  if (isDirWritable(portableDataDir)) {
+    return portableDataDir;
+  }
+  return app.getPath('userData');
+}
+
+function ensurePackagedTemplates(targetRoot: string): void {
+  if (!app.isPackaged) return;
+  const templatesDir = path.resolve(__dirname, '../templates');
+  if (!fs.existsSync(templatesDir)) return;
+
+  const targetProfiles = path.join(targetRoot, 'profiles');
+  if (!fs.existsSync(targetProfiles)) {
+    fs.mkdirSync(targetProfiles, { recursive: true });
+    const srcProfiles = path.join(templatesDir, 'profiles');
+    if (fs.existsSync(srcProfiles)) {
+      for (const file of fs.readdirSync(srcProfiles)) {
+        fs.copyFileSync(path.join(srcProfiles, file), path.join(targetProfiles, file));
+      }
+    }
+  }
+
+  const targetEnvExample = path.join(targetRoot, '.env.example');
+  const srcEnvExample = path.join(templatesDir, '.env.example');
+  if (!fs.existsSync(targetEnvExample) && fs.existsSync(srcEnvExample)) {
+    fs.copyFileSync(srcEnvExample, targetEnvExample);
+  }
+}
+
+const rootDir = resolveRootDir();
+ensurePackagedTemplates(rootDir);
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -75,6 +132,7 @@ const trayController = new TrayController({
 });
 
 function createMainWindow(): void {
+  const iconPath = path.join(__dirname, 'icon.png');
   mainWindow = new BrowserWindow({
     width: 1240,
     height: 820,
@@ -82,6 +140,7 @@ function createMainWindow(): void {
     minHeight: 640,
     backgroundColor: '#0e1117',
     title: 'Game Server Manager - 通用遊戲伺服器管理中心',
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),

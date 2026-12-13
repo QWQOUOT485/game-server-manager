@@ -14,11 +14,14 @@
     "dev:desktop": "npm run build && npm --workspace=@gsm/desktop run start",
     "dev:headless": "npm run build && npm --workspace=@gsm/headless run start",
     "build": "npm run build --workspace=@gsm/core && npm run build --workspace=@gsm/adapters && npm run build --workspace=@gsm/status-web && npm run build --workspace=@gsm/discord-bot && npm run build --workspace=@gsm/headless && npm run build --workspace=@gsm/desktop",
+    "package:win": "npm run build && node scripts/package-desktop.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "vitest run"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
     "typescript": "^5.7.2",
     "vitest": "^3.0.5"
   }

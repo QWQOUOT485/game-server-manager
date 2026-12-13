@@ -94,6 +94,7 @@
     });
 
     const initial = await window.gsm.getInitialState();
+    G.state.rootDir = initial.rootDir || '';
     G.state.profiles = initial.profiles || [];
     G.state.services = initial.services || G.state.services;
     for (const snap of initial.snapshots || []) {

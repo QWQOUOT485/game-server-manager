@@ -40,6 +40,11 @@
 2. 複製 [`.env.example`](./.env.example) 為 `.env`（或啟動 App 後於「全域整合設定」填入 Discord Token 等設定）。
 3. 複製 [`profiles/minecraft-cobblemon.example.json`](./profiles/minecraft-cobblemon.example.json)（或其它範例）為 `profiles/<你的id>.json`，或啟動 App 後於介面「＋ 新增」。
 4. 雙擊專案根目錄的 [`啟動桌面管理中心.bat`](./啟動桌面管理中心.bat) 即可開啟桌面 App（或執行 `npm run dev:headless` 以無介面模式啟動）。
+5. 打包成 Windows 獨立執行檔（免裝 Node.js 即可在其他電腦執行）：
+   ```powershell
+   npm run package:win
+   ```
+   產出會放在 `release/`（單一可攜版 `GameServerManager-<version>-portable.exe` 與免安裝資料夾 `win-unpacked/`）。首次執行會於 `.exe` 同層建立 `gsm-data/` 存放 `.env` 與 `profiles/`（若同層已有 `.env` 或 `profiles/` 則直接沿用）。
 
 ---
 

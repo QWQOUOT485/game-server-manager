@@ -430,13 +430,20 @@
             <button type="submit" class="btn btn-primary">儲存並套用設定</button>
           </div>
 
-          <div class="section-divider span-2">Windows 系統整合</div>
+          <div class="section-divider span-2">Windows 系統整合與資料路徑</div>
           <div class="field span-2">
             <label class="checkbox-inline">
               <input type="checkbox" id="gl-autostart" />
               登入 Windows 時自動啟動桌面管理中心（常駐系統匣）
             </label>
           </div>
+          <label class="field span-2">
+            <span>設定檔與 `.env` 資料目錄</span>
+            <div class="inline-sync-row">
+              <input type="text" id="gl-root-dir" readonly />
+              <button type="button" id="btn-open-root-dir" class="btn btn-secondary">開啟資料目錄</button>
+            </div>
+          </label>
 
           <div class="section-divider span-2">對外唯讀狀態查詢網頁</div>
           <div class="field row-checks">

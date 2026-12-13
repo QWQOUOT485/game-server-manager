@@ -194,6 +194,7 @@
       window.gsm.getLoginItemSetting(),
     ]);
     document.getElementById('gl-autostart').checked = !!loginEnabled;
+    document.getElementById('gl-root-dir').value = G.state.rootDir || '';
     document.getElementById('gl-web-enabled').checked = !!settings.enableStatusWeb;
     document.getElementById('gl-web-port').value = settings.statusWebPort || 3000;
     document.getElementById('gl-dc-enabled').checked = !!settings.enableDiscordBot;
@@ -240,6 +241,12 @@
         if (G.state.activeProfileId) await G.selectProfile(G.state.activeProfileId);
       } catch (err) {
         G.showToast(err.message, 'error');
+      }
+    });
+
+    document.getElementById('btn-open-root-dir').addEventListener('click', () => {
+      if (G.state.rootDir) {
+        void window.gsm.openFolder(G.state.rootDir);
       }
     });
 

@@ -30,11 +30,11 @@
 
 ## 2. 系統拓樸（System Topology）
 
-`GSM Mobile` 直接複用現有的 **`@gsm/agent-protocol` (`gsm-agent-v1`)**，PC 端不需新增第二套後端或手機專用服務。
+`GSM Mobile` 直接複用現有的 **`@gsm/agent-protocol` (`gsm-agent-v1`)**，並於 PC 端透過**向後相容的可選內建自簽 HTTPS 與純 HMAC 簽章驗證**安全對外直連，手機端免裝 VPN App、免購買網域與第三方中繼服務。
 
 ```mermaid
 flowchart LR
-  Mobile["Android App (GSM Mobile)"] -->|"HTTP JSON + HMAC-SHA256 + SSE (Port 3456)"| Net["Network Layer (LAN Wi-Fi / Tailscale or WireGuard VPN / HTTPS Proxy)"]
+  Mobile["Android App (GSM Mobile)"] -->|"HTTPS (Self-Signed TLS + TOFU Cert Pinning) + HMAC-SHA256 + SSE"| Net["Direct Connection (Home LAN Wi-Fi or WAN Public IP / DDNS via Router Port Forwarding)"]
   Net -->|"Authenticated Requests"| Node["PC Node (GSM Desktop Master or GSM Agent)"]
   Node -->|"stdin / RCON / Probes"| Games["Game Servers (Minecraft / Palworld / Steam / Generic)"]
 ```
@@ -73,7 +73,8 @@ apps/android/
         │       ├── core/
         │       │   ├── crypto/
         │       │   │   ├── HmacSigner.kt       # HMAC-SHA256 規範化簽章實作
-        │       │   │   └── KeystoreVault.kt    # Android Keystore 加密與 TOFU 指紋存取
+        │       │   │   ├── KeystoreVault.kt    # Android Keystore 加密與憑證／節點指紋存取
+        │       │   │   └── TlsPinning.kt       # 客製 X509TrustManager + TOFU 憑證指紋嚴格比對
         │       │   └── network/
         │       │       ├── GsmApiClient.kt     # REST API 客戶端與認證攔截器
         │       │       ├── GsmSseClient.kt     # SSE 串流訂閱與指數退避重連
@@ -91,13 +92,17 @@ apps/android/
 
 ---
 
-## 5. 零後端改動複用 `gsm-agent-v1` 協定
+## 5. 向後相容強化 `gsm-agent-v1` 協定（可選自簽 HTTPS + 純 HMAC）
 
-`GSM Mobile` 完全遵循 PC 端 [`AgentServer.ts`](../packages/agent-protocol/src/AgentServer.ts) 的驗證與 REST / SSE 規格，不需更動 Windows 端後端即可上線使用。
+為了讓外網直連在免 VPN 的前提下仍具備完整傳輸加密與防竊聽能力，我們在完全相容現有 [`AgentServer.ts`](../packages/agent-protocol/src/AgentServer.ts) 的前提下進行輕量強化。
 
-### 5.1 請求認證與 HMAC-SHA256 簽章規範
-所有受保護請求必須帶上以下 4 個標頭：
-- `Authorization: Bearer <pairingKey>`
+### 5.1 PC 端（`AgentServer.ts`）強化設計
+- **可選內建 HTTPS 模式（`AGENT_TLS_ENABLED=true`，預設 `false`）**：與現有區網 Desktop ↔ Agent 100% 向後相容；開啟後自動生成並持久化自簽憑證（`data/agent-tls.crt` + `data/agent-tls.key`，ECDSA P-256 或 RSA 2048 含有效 SAN），並於 `/api/v1/agent/ping` 與介面顯示憑證 SHA-256 指紋（`tlsFingerprint`）。
+- **純 HMAC 驗證（不傳明文 Bearer）**：僅攜帶 HMAC 簽章標頭即可通過驗證，無須傳送 `Authorization: Bearer <pairingKey>`，配對金鑰永不在網路上傳輸。
+- **保留原有防護**：完整相容「安全鎖定（Agent Security Lock）」與暴力試誤鎖定（連續失敗 5 次鎖 60 秒）。
+
+### 5.2 請求認證與 HMAC-SHA256 簽章規範
+Android 端受保護請求攜帶以下簽章標頭（免帶明文 Bearer）：
 - `X-GSM-Auth-Ts: <epochMs>`（允許時鐘誤差 `±120,000 ms`）
 - `X-GSM-Auth-Nonce: <randomHexOrUuid>`（每個請求唯一，防止重放攻擊；PC 端保留週期 `260,000 ms`）
 - `X-GSM-Auth-Sig: <lowercaseHexHmacSha256>`
@@ -108,7 +113,12 @@ apps/android/
 ```
 以 UTF-8 編碼的 `pairingKey` 作為密鑰對上述字串進行 HMAC-SHA256 運算並轉小寫 Hex（單元測試須與 `signAgentRequest()` 驗證完全一致）。
 
-### 5.2 v1 複用端點清單
+### 5.3 Android 端憑證鎖定與雙位址切換
+- **嚴格 TOFU 憑證指紋驗證（`TlsPinning.kt`）**：客製 OkHttp `X509TrustManager` + `HostnameVerifier`，**嚴格比對伺服器葉憑證 SHA-256 指紋與首次配對鎖定的 `tlsFingerprint`**，絕非盲目信任所有自簽憑證。
+- **加密儲存**：`KeystoreVault` 透過 Android Keystore 加密保存 `pairingKey`、`tlsFingerprint` 與 `nodeFingerprint`。
+- **雙位址自動切換**：單一節點可同時設定區網位址（如 `192.168.x.x:3456`）與外網位址（如 `https://公網IP或DDNS:3456`），切換 Wi-Fi 與 4G/5G 時自動探測並無縫切換。
+
+### 5.4 v1 複用端點清單
 
 | 用途 | HTTP 端點 | 備註 |
 | :--- | :--- | :--- |
@@ -126,18 +136,19 @@ apps/android/
 
 ---
 
-## 6. 外網／4G／5G 跨網路連線策略與資安原則
+## 6. 免 VPN 外網直連策略與資安原則（Direct WAN HTTPS）
 
-1. **首推方案 — Mesh VPN（Tailscale / ZeroTier / WireGuard）**：
-   - 在手機與託管電腦安裝同一 VPN 虛擬區網，直接透過 VPN 分配的內網 IP（如 Tailscale `100.x.y.z:3456`）連線。
-   - **優點**：點對點加密隧道、免路由器開 Port、可穿透 CGNAT 雙層 NAT。
-2. **備選方案 — HTTPS 反向代理（Caddy / Nginx / Cloudflare Tunnel）**：
-   - 若自架網域對外，應透過具備有效 TLS 憑證的 HTTPS 代理轉發至本機 `127.0.0.1:3456`。
-3. **禁止直接裸露 HTTP Port 3456 至公網**：
-   - **切勿**在路由器設定 Port Forwarding 將明文 HTTP `3456` 直接暴露於公網，以免遭受中間人攻擊、流量側錄或暴力嘗試。
-4. **Android 網路安全設定（`network_security_config.xml`）**：
-   - 明文 HTTP（`cleartextTrafficPermitted="true"`）**僅限縮於**區域網路與私有／CGNAT VPN 網段（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`100.64.0.0/10`、`localhost`）。
-   - 所有公開網域預設強制要求 HTTPS。
+預設推薦 **「家裡 Wi-Fi 區網直連 + 出門 4G/5G 公網 IP / DDNS HTTPS 直連」**，手機完全不需安裝 VPN 或依賴第三方中轉服務：
+
+1. **三步驟完成外網直連**：
+   - **步驟一**：於 PC 端 `GSM Desktop` 或 `GSM Agent` 開啟內建 HTTPS 模式（`AGENT_TLS_ENABLED=true`），系統自動產生自簽憑證並顯示 `tlsFingerprint`。
+   - **步驟二**：在家中路由器設定一組 TCP Port Forwarding 轉發至託管電腦的 `3456`（若為浮動公網 IPv4，可選配免費 DDNS）。
+   - **步驟三**：手機輸入 `https://<公網IP或DDNS>:<Port>`（可一併填入區網備用位址）與 16 碼配對金鑰，首次連線確認畫面顯示的憑證指紋與電腦端一致（TOFU 鎖定）。
+2. **禁止裸露明文 HTTP Port 3456 至公網**：未啟用 HTTPS 時**切勿**透過 Port Forwarding 直接對外開放 `3456`。
+3. **Android 網路安全設定（`network_security_config.xml`）**：
+   - 明文 HTTP **僅限**區網私有網段（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`localhost`）。
+   - 所有外網連線一律強制 HTTPS（自簽憑證指紋鎖定或反向代理標準 TLS）。
+4. **無真實公網 IP（CGNAT）時的備案**：若寬頻業者為雙層 NAT 無法 Port Forwarding，仍可改用 Cloudflare Tunnel 或 Tailscale / WireGuard VPN。
 
 ---
 
@@ -154,10 +165,12 @@ apps/android/
 
 ## 8. 分階段實作路線圖（Phase 10）
 
+- **Stage 10.0：PC 端 `AgentServer` 自簽 HTTPS 與純 HMAC 強化（前置準備）**
+  - 實作可選 HTTPS 模式（`AGENT_TLS_ENABLED`）、自動生成與持久化自簽憑證（暴露 `tlsFingerprint`）、免傳明文 Bearer 的純 HMAC 驗證、Desktop / Agent 介面開關與指紋顯示，並補齊 Vitest 測試。
 - **Stage 10.1：Android 專案骨架與協定通訊層（Core & Network）**
-  - 建立 `apps/android/` Gradle 工程、Kotlin DTO、`HmacSigner`、`KeystoreVault`、`GsmApiClient`、`GsmSseClient`，並完成與 PC 端 `signAgentRequest` 完全一致的 JUnit + MockWebServer 單元測試。
-- **Stage 10.2：節點配對與伺服器控制面板（Nodes & Controls UI）**
-  - 完成新增／切換節點頁面（手動 IP / Port / 配對金鑰、TOFU 指紋首次確認對話框）與伺服器控制主頁（四態燈號、人數／延遲、開服／安全關服確認／重啟／存檔）。
+  - 建立 `apps/android/` Gradle 工程、Kotlin DTO、`HmacSigner`、`TlsPinning`（TOFU 憑證指紋嚴格驗證）、`KeystoreVault`、`GsmApiClient`、`GsmSseClient`，並完成與 PC 端 `signAgentRequest` 完全一致的 JUnit + MockWebServer 單元測試。
+- **Stage 10.2：節點配對、雙位址切換與伺服器控制面板（Nodes & Controls UI）**
+  - 完成新增／切換節點頁面（LAN + WAN 公網 IP/DDNS 雙位址自動切換、配對金鑰、TOFU 憑證／節點指紋確認）與伺服器控制主頁（四態燈號、人數／延遲、開服／安全關服確認／重啟／存檔）。
 - **Stage 10.3：即時後台主控台與指令互動（Live Console UI）**
   - 完成歷史日誌載入、SSE 即時日誌串流著色、自動捲動／暫停開關、關鍵字篩選，以及指令輸入列、近期指令紀錄與快捷指令按鈕。
 - **Stage 10.4：雙語完善、配對體驗優化與打包（Polish & Release APK）**

@@ -49,9 +49,10 @@ This project is delivered incrementally so every phase remains independently run
 - [x] **Stage 9.4**: Bilingual `README` + `docs/`, i18n key-parity unit tests, GitHub Topics, and `v0.6.0` release
 
 ## Phase 10: Native Android Remote Control App (`GSM Mobile`) 🚧
-**Goal**: Deliver a minimalist native Kotlin + Jetpack Compose Android companion app focused on remote Start / Safe Stop / Restart / Save controls and a live interactive console command bar, directly reusing `@gsm/agent-protocol` (`gsm-agent-v1`) over LAN, Tailscale/WireGuard VPN, or HTTPS proxy. Full architecture in [ANDROID_APP_ARCHITECTURE.md](./ANDROID_APP_ARCHITECTURE.md).
+**Goal**: Deliver a minimalist native Kotlin + Jetpack Compose Android companion app focused on remote Start / Safe Stop / Restart / Save controls and a live interactive console command bar, supporting **zero-VPN direct WAN access (`Public IP / DDNS`) via PC-side self-signed HTTPS + TOFU certificate pinning**. Full architecture in [ANDROID_APP_ARCHITECTURE.md](./ANDROID_APP_ARCHITECTURE.md).
 
-- [ ] **Stage 10.1**: Scaffold `apps/android/` (Kotlin + Jetpack Compose + Material 3), protocol DTOs, `HmacSigner`, `KeystoreVault`, `GsmApiClient`, `GsmSseClient`, and JUnit + MockWebServer signature parity tests
-- [ ] **Stage 10.2**: Node Pairing & Multi-Host UI (IP/Port/Key entry + TOFU fingerprint check) and Server Control Cards (4-state status, latency/players, Start, Safe Stop confirmation, Restart, Save)
+- [ ] **Stage 10.0**: PC `AgentServer` opt-in self-signed HTTPS (`AGENT_TLS_ENABLED`), auto-generated certs + `tlsFingerprint`, HMAC-only authentication (no plaintext Bearer over wire), Desktop/Agent UI toggle + fingerprint display, and Vitest tests
+- [ ] **Stage 10.1**: Scaffold `apps/android/` (Kotlin + Jetpack Compose + Material 3), protocol DTOs, `HmacSigner`, `TlsPinning` (strict TOFU cert pin check), `KeystoreVault`, `GsmApiClient`, `GsmSseClient`, and JUnit + MockWebServer signature parity tests
+- [ ] **Stage 10.2**: Node Pairing & Multi-Host UI (LAN + WAN Public IP/DDNS dual-address fallback + TOFU cert/node fingerprint check) and Server Control Cards (4-state status, latency/players, Start, Safe Stop confirmation, Restart, Save)
 - [ ] **Stage 10.3**: Live Console & Command Bar UI (history load, real-time SSE stream, auto-scroll/pause, level coloring, command input, recent command history, and quick-command chips)
 - [ ] **Stage 10.4**: Bilingual (`en` / `zh-TW`) polish, optional QR code pairing / LAN discovery, and signed Release APK build pipeline

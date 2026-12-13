@@ -155,12 +155,14 @@
 ---
 
 ## Phase 10：原生 Android 遠端控服與後台指令 App（`GSM Mobile`，規劃中）
-**目標**：打造極簡、省電、原生的 Kotlin + Jetpack Compose 手機端控制台，聚焦一鍵開服／安全關服／重啟／存檔與即時後台日誌指令輸入，直接透過區網、Tailscale/WireGuard VPN 或 HTTPS 反向代理複用現有 `@gsm/agent-protocol`（`gsm-agent-v1`）。完整架構請見 [ANDROID_APP_ARCHITECTURE.zh-TW.md](./ANDROID_APP_ARCHITECTURE.zh-TW.md)。
+**目標**：打造極簡、省電、原生的 Kotlin + Jetpack Compose 手機端控制台，聚焦一鍵開服／安全關服／重啟／存檔與即時後台日誌指令輸入，支援**家裡 Wi-Fi 區網 + 外網公網 IP/DDNS 免 VPN 直連（內建自簽 HTTPS + TOFU 憑證指紋鎖定）**。完整架構請見 [ANDROID_APP_ARCHITECTURE.zh-TW.md](./ANDROID_APP_ARCHITECTURE.zh-TW.md)。
 
+- [ ] **Stage 10.0：PC 端 `AgentServer` 自簽 HTTPS 與純 HMAC 強化（免 VPN 直連前置）**
+  - [ ] 實作可選內建自簽 TLS（`AGENT_TLS_ENABLED`）、自動生成憑證與 `tlsFingerprint`、免傳明文 Bearer 的純 HMAC 驗證，以及桌面／Agent 介面一鍵開關、指紋複製與 Vitest 測試。
 - [ ] **Stage 10.1：Android 專案骨架與通訊層（Core & Network）**
-  - [ ] 建立 `apps/android/` Gradle 工程、Kotlin 資料模型、`HmacSigner`（對齊 PC 端 `signAgentRequest`）、`KeystoreVault`（Android Keystore + TOFU 指紋儲存）、`GsmApiClient`、`GsmSseClient` 與 JUnit + MockWebServer 單元測試。
-- [ ] **Stage 10.2：節點配對與開關服控制介面（Nodes & Controls UI）**
-  - [ ] 實作主機節點新增／切換與 TOFU 指紋首次確認對話框，以及伺服器四態狀態卡片與開服 / 安全關服確認 / 重啟 / 存檔操作。
+  - [ ] 建立 `apps/android/` Gradle 工程、Kotlin 資料模型、`HmacSigner`（對齊 PC 端 `signAgentRequest`）、`TlsPinning`（TOFU 憑證指紋嚴格驗證）、`KeystoreVault`（Android Keystore + 指紋儲存）、`GsmApiClient`、`GsmSseClient` 與 JUnit + MockWebServer 單元測試。
+- [ ] **Stage 10.2：節點配對、雙位址切換與開關服控制介面（Nodes & Controls UI）**
+  - [ ] 實作主機節點新增／切換（支援區網 LAN + 外網公網 IP/DDNS 雙位址自動切換與 TOFU 憑證／節點指紋確認對話框），以及伺服器四態狀態卡片與開服 / 安全關服確認 / 重啟 / 存檔操作。
 - [ ] **Stage 10.3：即時後台主控台與指令互動（Live Console & Command Bar）**
   - [ ] 實作歷史日誌載入、SSE 即時日誌著色串流、自動捲動／暫停、關鍵字搜尋，以及底部指令輸入列、近期指令紀錄與快捷指令按鈕。
 - [ ] **Stage 10.4：雙語完善、配對體驗優化與 APK 打包（Polish & Release APK）**

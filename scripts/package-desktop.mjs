@@ -130,110 +130,115 @@ function wrapPngAsIco(pngBuf) {
 
 async function main() {
   console.log('[Package] 1/4 準備 stage 目錄...');
-  fs.rmSync(stageDir, { recursive: true, force: true });
-  fs.rmSync(releaseDir, { recursive: true, force: true });
-  fs.mkdirSync(path.join(stageDir, 'dist'), { recursive: true });
-  fs.mkdirSync(path.join(stageDir, 'templates', 'profiles'), { recursive: true });
+  try {
+    fs.rmSync(stageDir, { recursive: true, force: true });
+    fs.rmSync(releaseDir, { recursive: true, force: true });
+    fs.mkdirSync(path.join(stageDir, 'dist'), { recursive: true });
+    fs.mkdirSync(path.join(stageDir, 'templates', 'profiles'), { recursive: true });
 
-  console.log('[Package] 2/4 產生應用程式圖示與打包 Electron 主程序...');
-  const iconPng = generateGsmIconPng(256);
-  fs.writeFileSync(path.join(stageDir, 'dist', 'icon.png'), iconPng);
-  fs.writeFileSync(path.join(stageDir, 'icon.ico'), wrapPngAsIco(iconPng));
+    console.log('[Package] 2/4 產生應用程式圖示與打包 Electron 主程序...');
+    const iconPng = generateGsmIconPng(256);
+    fs.writeFileSync(path.join(stageDir, 'dist', 'icon.png'), iconPng);
+    fs.writeFileSync(path.join(stageDir, 'icon.ico'), wrapPngAsIco(iconPng));
 
-  await esbuild.build({
-    entryPoints: [path.join(desktopDir, 'src', 'main.ts')],
-    bundle: true,
-    platform: 'node',
-    target: 'node20',
-    format: 'cjs',
-    outfile: path.join(stageDir, 'dist', 'main.cjs'),
-    alias: {
-      '@gsm/core': path.join(rootDir, 'packages', 'core', 'src', 'index.ts'),
-      '@gsm/adapters': path.join(rootDir, 'packages', 'adapters', 'src', 'index.ts'),
-      '@gsm/discord-bot': path.join(rootDir, 'packages', 'discord-bot', 'src', 'index.ts'),
-      '@gsm/status-web': path.join(rootDir, 'packages', 'status-web', 'src', 'index.ts'),
-    },
-    banner: {
-      js: 'const __gsm_meta_url = require("node:url").pathToFileURL(__filename).href;',
-    },
-    define: {
-      'import.meta.url': '__gsm_meta_url',
-    },
-    external: ['electron', 'zlib-sync', 'bufferutil', 'utf-8-validate', 'erlpack'],
-    logLevel: 'info',
-  });
+    await esbuild.build({
+      entryPoints: [path.join(desktopDir, 'src', 'main.ts')],
+      bundle: true,
+      platform: 'node',
+      target: 'node20',
+      format: 'cjs',
+      outfile: path.join(stageDir, 'dist', 'main.cjs'),
+      alias: {
+        '@gsm/core': path.join(rootDir, 'packages', 'core', 'src', 'index.ts'),
+        '@gsm/adapters': path.join(rootDir, 'packages', 'adapters', 'src', 'index.ts'),
+        '@gsm/discord-bot': path.join(rootDir, 'packages', 'discord-bot', 'src', 'index.ts'),
+        '@gsm/status-web': path.join(rootDir, 'packages', 'status-web', 'src', 'index.ts'),
+      },
+      banner: {
+        js: 'const __gsm_meta_url = require("node:url").pathToFileURL(__filename).href;',
+      },
+      define: {
+        'import.meta.url': '__gsm_meta_url',
+      },
+      external: ['electron', 'zlib-sync', 'bufferutil', 'utf-8-validate', 'erlpack'],
+      logLevel: 'info',
+    });
 
-  console.log('[Package] 3/4 複製前端頁面、Preload、StatusWeb 與設定範本...');
-  fs.copyFileSync(path.join(desktopDir, 'src', 'preload.cjs'), path.join(stageDir, 'dist', 'preload.cjs'));
-  fs.cpSync(path.join(desktopDir, 'src', 'renderer'), path.join(stageDir, 'dist', 'renderer'), {
-    recursive: true,
-  });
-  fs.cpSync(
-    path.join(rootDir, 'packages', 'status-web', 'src', 'public'),
-    path.join(stageDir, 'dist', 'public'),
-    { recursive: true }
-  );
+    console.log('[Package] 3/4 複製前端頁面、Preload、StatusWeb 與設定範本...');
+    fs.copyFileSync(path.join(desktopDir, 'src', 'preload.cjs'), path.join(stageDir, 'dist', 'preload.cjs'));
+    fs.cpSync(path.join(desktopDir, 'src', 'renderer'), path.join(stageDir, 'dist', 'renderer'), {
+      recursive: true,
+    });
+    fs.cpSync(
+      path.join(rootDir, 'packages', 'status-web', 'src', 'public'),
+      path.join(stageDir, 'dist', 'public'),
+      { recursive: true }
+    );
 
-  // Copy only *.example.json & .env.example (never private .env or local profiles)
-  fs.copyFileSync(path.join(rootDir, '.env.example'), path.join(stageDir, 'templates', '.env.example'));
-  for (const file of fs.readdirSync(path.join(rootDir, 'profiles'))) {
-    if (file.endsWith('.example.json')) {
-      fs.copyFileSync(
-        path.join(rootDir, 'profiles', file),
-        path.join(stageDir, 'templates', 'profiles', file)
-      );
+    // Copy only *.example.json & .env.example (never private .env or local profiles)
+    fs.copyFileSync(path.join(rootDir, '.env.example'), path.join(stageDir, 'templates', '.env.example'));
+    for (const file of fs.readdirSync(path.join(rootDir, 'profiles'))) {
+      if (file.endsWith('.example.json')) {
+        fs.copyFileSync(
+          path.join(rootDir, 'profiles', file),
+          path.join(stageDir, 'templates', 'profiles', file)
+        );
+      }
     }
-  }
 
-  fs.writeFileSync(
-    path.join(stageDir, 'package.json'),
-    JSON.stringify(
-      {
-        name: 'game-server-manager',
+    fs.writeFileSync(
+      path.join(stageDir, 'package.json'),
+      JSON.stringify(
+        {
+          name: 'game-server-manager',
+          productName: 'Game Server Manager',
+          version: rootPkg.version,
+          description: rootPkg.description,
+          author: 'Game Server Manager',
+          main: 'dist/main.cjs',
+          devDependencies: {
+            electron: electronPkg.version,
+          },
+        },
+        null,
+        2
+      )
+    );
+
+    console.log('[Package] 4/4 使用 electron-builder 封裝 Windows 執行檔...');
+    await electronBuild({
+      projectDir: stageDir,
+      config: {
+        appId: 'com.gsm.gameservermanager',
         productName: 'Game Server Manager',
-        version: rootPkg.version,
-        description: rootPkg.description,
-        author: 'Game Server Manager',
-        main: 'dist/main.cjs',
-        devDependencies: {
-          electron: electronPkg.version,
+        electronVersion: electronPkg.version,
+        electronDist: path.join(rootDir, 'node_modules', 'electron', 'dist'),
+        npmRebuild: false,
+        nodeGypRebuild: false,
+        directories: {
+          output: releaseDir,
+        },
+        files: ['dist/**/*', 'templates/**/*', 'package.json'],
+        asar: true,
+        win: {
+          icon: path.join(stageDir, 'icon.ico'),
+          signAndEditExecutable: false,
+          target: [
+            { target: 'portable', arch: ['x64'] },
+            { target: 'dir', arch: ['x64'] },
+          ],
+        },
+        portable: {
+          artifactName: `GameServerManager-${rootPkg.version}-portable.exe`,
         },
       },
-      null,
-      2
-    )
-  );
+    });
 
-  console.log('[Package] 4/4 使用 electron-builder 封裝 Windows 執行檔...');
-  await electronBuild({
-    projectDir: stageDir,
-    config: {
-      appId: 'com.gsm.gameservermanager',
-      productName: 'Game Server Manager',
-      electronVersion: electronPkg.version,
-      electronDist: path.join(rootDir, 'node_modules', 'electron', 'dist'),
-      npmRebuild: false,
-      nodeGypRebuild: false,
-      directories: {
-        output: releaseDir,
-      },
-      files: ['dist/**/*', 'templates/**/*', 'package.json'],
-      asar: true,
-      win: {
-        icon: path.join(stageDir, 'icon.ico'),
-        signAndEditExecutable: false,
-        target: [
-          { target: 'portable', arch: ['x64'] },
-          { target: 'dir', arch: ['x64'] },
-        ],
-      },
-      portable: {
-        artifactName: `GameServerManager-${rootPkg.version}-portable.exe`,
-      },
-    },
-  });
-
-  console.log('\n[Package] 封裝完成！輸出檔案位於：' + releaseDir);
+    fs.rmSync(path.join(releaseDir, 'builder-debug.yml'), { force: true });
+    console.log('\n[Package] 封裝完成！輸出檔案位於：' + releaseDir);
+  } finally {
+    fs.rmSync(stageDir, { recursive: true, force: true });
+  }
 }
 
 main().catch((err) => {

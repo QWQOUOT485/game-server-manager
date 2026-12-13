@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { ServerSnapshot } from '@gsm/core';
 import {
+  EMBED_ACCENT_COLOR,
+  STATE_COLOR,
+  buildAnnouncementEmbed,
   buildCapacityBar,
   buildPlayersEmbed,
   buildStatusEmbed,
+  buildStatusRefreshRow,
   formatLatencyBadge,
   formatUptime,
 } from '@gsm/discord-bot';
@@ -41,6 +45,7 @@ describe('Discord embed builders & formatters', () => {
     };
 
     const json = buildStatusEmbed(onlineSnap).toJSON();
+    expect(json.color).toBe(STATE_COLOR.online);
     expect(json.title).toContain('🟢 Cobblemon 6.0.2');
     expect(json.description).toContain('歡迎來到方可夢伺服器');
     expect(json.fields?.some((f) => f.name.includes('延遲') && f.value === '🟢 18 ms')).toBe(true);
@@ -58,11 +63,19 @@ describe('Discord embed builders & formatters', () => {
       },
     };
     const closingJson = buildStatusEmbed(closingSnap).toJSON();
+    expect(closingJson.color).toBe(STATE_COLOR.closing);
     expect(closingJson.description).toContain('<t:');
     expect(closingJson.description).toContain('例行重啟');
 
     const playersJson = buildPlayersEmbed([onlineSnap]).toJSON();
+    expect(playersJson.color).toBe(EMBED_ACCENT_COLOR.players);
     expect(playersJson.title).toContain('2 位玩家在線');
     expect(playersJson.fields?.[0]?.name).toContain('🟢 18 ms');
+
+    const crashedJson = buildAnnouncementEmbed('crashed', 'Cobblemon 6.0.2', undefined, { exitCode: 1 }).toJSON();
+    expect(crashedJson.color).toBe(EMBED_ACCENT_COLOR.crashed);
+
+    const rowJson = buildStatusRefreshRow('cobblemon').toJSON();
+    expect(rowJson.components[0]).toMatchObject({ style: 1, custom_id: 'gsm_refresh_status:cobblemon' });
   });
 });

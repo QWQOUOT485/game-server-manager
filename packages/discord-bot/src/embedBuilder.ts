@@ -21,11 +21,17 @@ export const STATE_LABEL: Record<ServerLifecycleState, string> = {
 };
 
 export const STATE_COLOR: Record<ServerLifecycleState, number> = {
-  online: 0x34d399,
-  starting: 0xfb923c,
-  closing: 0xfacc15,
-  offline: 0xf87171,
+  online: 0x00f5a0,
+  starting: 0xff7b00,
+  closing: 0xffd60a,
+  offline: 0xff2e63,
 };
+
+export const EMBED_ACCENT_COLOR = {
+  players: 0x00d9ff,
+  crashed: 0xd90429,
+  empty: 0x8b5cf6,
+} as const;
 
 export const REFRESH_BUTTON_PREFIX = 'gsm_refresh_status';
 
@@ -121,7 +127,7 @@ export function buildStatusEmbed(snap: ServerSnapshot): EmbedBuilder {
 export function buildPlayersEmbed(snaps: ServerSnapshot[]): EmbedBuilder {
   const totalOnline = snaps.reduce((sum, s) => sum + (s.playerCount || 0), 0);
   const embed = new EmbedBuilder()
-    .setColor(0x60a5fa)
+    .setColor(EMBED_ACCENT_COLOR.players)
     .setAuthor({ name: 'Game Server Manager • 玩家列表' })
     .setTitle(`👥 目前共有 ${totalOnline} 位玩家在線`)
     .setTimestamp();
@@ -155,7 +161,7 @@ export function buildStatusRefreshRow(profileId?: string): ActionRowBuilder<Butt
     new ButtonBuilder()
       .setCustomId(customId)
       .setLabel('🔄 重新整理狀態')
-      .setStyle(ButtonStyle.Secondary)
+      .setStyle(ButtonStyle.Primary)
   );
 }
 
@@ -210,7 +216,7 @@ export function buildAnnouncementEmbed(
   }
 
   return new EmbedBuilder()
-    .setColor(STATE_COLOR.offline)
+    .setColor(EMBED_ACCENT_COLOR.crashed)
     .setAuthor({ name: '伺服器異常告警' })
     .setTitle(`⚠️ ${profileName} 異常終止`)
     .setDescription(

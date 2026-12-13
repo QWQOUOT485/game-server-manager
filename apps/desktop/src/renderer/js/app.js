@@ -59,7 +59,48 @@
     });
   }
 
+  function wireLiquidBackdrop() {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const glow = document.getElementById('cursor-glow');
+    if (!glow) return;
+
+    let targetX = -999;
+    let targetY = -999;
+    let currentX = -999;
+    let currentY = -999;
+    let rafId = 0;
+
+    const tick = () => {
+      rafId = 0;
+      currentX += (targetX - currentX) * 0.085;
+      currentY += (targetY - currentY) * 0.085;
+      glow.style.transform = `translate3d(${currentX.toFixed(1)}px, ${currentY.toFixed(1)}px, 0)`;
+
+      if (Math.abs(targetX - currentX) > 0.5 || Math.abs(targetY - currentY) > 0.5) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    window.addEventListener('pointermove', (e) => {
+      targetX = e.clientX - 210;
+      targetY = e.clientY - 210;
+      if (currentX < -500) {
+        currentX = targetX;
+        currentY = targetY;
+      }
+      glow.classList.add('active');
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    }, { passive: true });
+
+    const hideGlow = () => glow.classList.remove('active');
+    document.addEventListener('pointerleave', hideGlow);
+    window.addEventListener('blur', hideGlow);
+  }
+
   async function init() {
+    wireLiquidBackdrop();
     wireNavigation();
     G.wireDashboardEvents();
     G.wireQuickCommandsEvents();

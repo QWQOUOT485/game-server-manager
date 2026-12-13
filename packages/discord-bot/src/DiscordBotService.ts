@@ -12,6 +12,7 @@ import {
 import type { GlobalRuntimeConfig, ServerManager, ServerSnapshot } from '@gsm/core';
 import { ChannelRenameQueue } from './ChannelRenameQueue.js';
 import {
+  EMBED_ACCENT_COLOR,
   buildAnnouncementEmbed,
   buildPlayersEmbed,
   buildStatusEmbed,
@@ -377,7 +378,7 @@ export class DiscordBotService {
     if (snaps.length === 0) {
       return [
         new EmbedBuilder()
-          .setColor(0x94a3b8)
+          .setColor(EMBED_ACCENT_COLOR.empty)
           .setTitle('伺服器狀態')
           .setDescription('目前沒有設定任何公開伺服器。')
           .setTimestamp(),

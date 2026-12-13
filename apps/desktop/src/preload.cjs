@@ -79,6 +79,7 @@ contextBridge.exposeInMainWorld('gsm', {
   onStateChanged: (cb) => subscribe('gsm:stateChanged', cb),
   onBackupCompleted: (cb) => subscribe('gsm:backupCompleted', cb),
   onServerCrashed: (cb) => subscribe('gsm:serverCrashed', cb),
+  onServerAlert: (cb) => subscribe('gsm:serverAlert', cb),
   onServiceStatus: (cb) => subscribe('gsm:serviceStatus', cb),
   onUpdateAvailable: (cb) => subscribe('gsm:updateAvailable', cb),
   onUpdateProgress: (cb) => subscribe('gsm:updateProgress', cb),

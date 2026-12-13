@@ -126,6 +126,23 @@ export interface SteamUpdateConfig {
   steamCmdPath?: string;
 }
 
+export interface SmartOpsConfig {
+  autoRestartOnCrash: boolean;
+  maxCrashRestarts: number;
+  crashWindowMin: number;
+  idleShutdownMin: number;
+  allowDiscordWakeStart: boolean;
+  alertMemoryThresholdMB: number;
+  alertLatencyThresholdMs: number;
+  alertDiskMinFreeGB: number;
+}
+
+export interface PublicInfoConfig {
+  connectAddress?: string;
+  modpackUrl?: string;
+  modpackLabel?: string;
+}
+
 export interface ServerProfile {
   id: string;
   name: string;
@@ -140,4 +157,6 @@ export interface ServerProfile {
   schedules?: ScheduleConfig;
   quickCommands?: QuickCommandItem[];
   steamUpdate?: SteamUpdateConfig;
+  smartOps?: SmartOpsConfig;
+  publicInfo?: PublicInfoConfig;
 }

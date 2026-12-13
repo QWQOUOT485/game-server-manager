@@ -1,0 +1,185 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..');
+
+function runCmd(cmd, args, cwd = rootDir) {
+  const isWinCmd = process.platform === 'win32' && (cmd === 'npm' || cmd === 'npx');
+  const res = isWinCmd
+    ? spawnSync('cmd.exe', ['/c', cmd, ...args], { cwd, stdio: 'inherit' })
+    : spawnSync(cmd, args, { cwd, stdio: 'inherit' });
+  if (res.status !== 0) {
+    throw new Error(`指令執行失敗 (${res.status}): ${cmd} ${args.join(' ')}`);
+  }
+}
+
+function captureCmd(cmd, args, cwd = rootDir) {
+  return execFileSync(cmd, args, { cwd, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+}
+
+function updateJsonVersion(filePath, newVersion) {
+  const json = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+  json.version = newVersion;
+  fs.writeFileSync(filePath, `${JSON.stringify(json, null, 2)}\n`, 'utf-8');
+}
+
+function generateChangelog(root) {
+  let prevTag = '';
+  try {
+    prevTag = captureCmd('git', ['describe', '--tags', '--abbrev=0'], root);
+  } catch {
+    prevTag = '';
+  }
+
+  let range = prevTag ? `${prevTag}..HEAD` : 'HEAD';
+  if (!prevTag) {
+    try {
+      const count = Number(captureCmd('git', ['rev-list', '--count', 'HEAD'], root));
+      if (count > 15) range = 'HEAD~15..HEAD';
+    } catch {
+      range = 'HEAD';
+    }
+  }
+
+  let logText = '';
+  try {
+    logText = captureCmd('git', ['log', range, '--pretty=format:- %s (`%h`)'], root);
+  } catch {
+    logText = '';
+  }
+  return { prevTag, logText: logText || '- 定期維護與功能更新' };
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const dryRun = args.includes('--dry-run');
+  const skipPush = args.includes('--skip-push');
+  const allowDirty = args.includes('--allow-dirty');
+  const versionArg = args.find((a) => !a.startsWith('-'));
+
+  if (!versionArg || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(versionArg)) {
+    console.error('用法: npm run release -- <version> [--dry-run] [--skip-push] [--allow-dirty]');
+    console.error('範例: npm run release -- 0.3.0 --dry-run');
+    process.exit(1);
+  }
+
+  const tagName = `v${versionArg}`;
+  if (!dryRun && !allowDirty) {
+    const dirty = captureCmd('git', ['status', '-s'], rootDir);
+    if (dirty) {
+      throw new Error(`工作區尚有未提交變更，請先處理或加上 --allow-dirty：\n${dirty}`);
+    }
+  }
+
+  const changelog = generateChangelog(rootDir);
+  const notesBody = [
+    `# Game Server Manager ${tagName}`,
+    '',
+    changelog.prevTag ? `自 \`${changelog.prevTag}\` 以來的更新內容：` : '本次發布更新內容：',
+    '',
+    changelog.logText,
+    '',
+    '---',
+    '',
+    '## 下載說明（Windows x64）',
+    `- \`GameServerManager-${versionArg}-portable.exe\`：單檔免安裝可攜版`,
+    `- \`GameServerManager-${versionArg}-win-x64.zip\`：免壓縮綠色資料夾版`,
+    '- `SHA256SUMS.txt`：SHA-256 檔案完整性校驗碼',
+    '',
+  ].join('\n');
+
+  if (dryRun) {
+    console.log(`[Release Dry-Run] 目標版本: ${tagName}`);
+    console.log(`[Release Dry-Run] 將更新 package.json、apps/desktop/package.json 與 index.html`);
+    console.log(`[Release Dry-Run] 將執行: build -> typecheck -> test -> git push -> package:win -> gh release create ${tagName}`);
+    console.log('\n--- 預計產生的 Release Notes ---\n' + notesBody);
+    return;
+  }
+
+  console.log(`[Release] 1/5 更新版本號為 ${versionArg}...`);
+  updateJsonVersion(path.join(rootDir, 'package.json'), versionArg);
+  updateJsonVersion(path.join(rootDir, 'apps', 'desktop', 'package.json'), versionArg);
+
+  const indexHtmlPath = path.join(rootDir, 'apps', 'desktop', 'src', 'renderer', 'index.html');
+  const html = fs.readFileSync(indexHtmlPath, 'utf-8');
+  fs.writeFileSync(
+    indexHtmlPath,
+    html.replace(/(id="app-version-label"[^>]*>)v[^<]+(<\/span>)/, `$1${tagName}$2`),
+    'utf-8'
+  );
+
+  console.log('[Release] 2/5 執行建置、型別檢查與全部測試...');
+  runCmd('npm', ['run', 'build']);
+  runCmd('npm', ['run', 'typecheck']);
+  runCmd('npm', ['test']);
+
+  if (!skipPush) {
+    console.log(`[Release] 3/5 提交並推送 ${tagName} 至 GitHub main...`);
+    runCmd('git', ['add', 'package.json', 'apps/desktop/package.json', 'apps/desktop/src/renderer/index.html']);
+    runCmd('git', ['commit', '-m', `chore(release): bump version to ${tagName}`]);
+    runCmd('git', ['push', 'origin', 'main']);
+  }
+
+  console.log('[Release] 4/5 封裝 Windows 執行檔...');
+  runCmd('npm', ['run', 'package:win']);
+
+  const releaseDir = path.join(rootDir, 'release');
+  const portableExe = path.join(releaseDir, `GameServerManager-${versionArg}-portable.exe`);
+  const unpackedDir = path.join(releaseDir, 'win-unpacked');
+  if (!fs.existsSync(portableExe) || !fs.existsSync(unpackedDir)) {
+    throw new Error('找不到封裝產物 portable.exe 或 win-unpacked');
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `gsm-release-${versionArg}-`));
+  try {
+    const zipPath = path.join(tmpDir, `GameServerManager-${versionArg}-win-x64.zip`);
+    const notesPath = path.join(tmpDir, 'notes.md');
+    const sumsPath = path.join(tmpDir, 'SHA256SUMS.txt');
+
+    runCmd('powershell.exe', [
+      '-NoProfile',
+      '-Command',
+      `Compress-Archive -Path '${unpackedDir}\\*' -DestinationPath '${zipPath}' -CompressionLevel Optimal`,
+    ]);
+
+    const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    const sumsContent = [
+      `${sha(portableExe)}  ${path.basename(portableExe)}`,
+      `${sha(zipPath)}  ${path.basename(zipPath)}`,
+      '',
+    ].join('\n');
+
+    fs.writeFileSync(sumsPath, sumsContent, 'utf-8');
+    fs.writeFileSync(notesPath, notesBody, 'utf-8');
+
+    console.log(`[Release] 5/5 發布 GitHub Release ${tagName}...`);
+    runCmd('gh', [
+      'release',
+      'create',
+      tagName,
+      portableExe,
+      zipPath,
+      sumsPath,
+      '--target',
+      'main',
+      '--title',
+      `Game Server Manager ${tagName}`,
+      '--notes-file',
+      notesPath,
+    ]);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  console.log(`\n[Release] 完成！GitHub Release ${tagName} 已成功發布！`);
+}
+
+main().catch((err) => {
+  console.error('[Release] 失敗:', err instanceof Error ? err.message : String(err));
+  process.exit(1);
+});

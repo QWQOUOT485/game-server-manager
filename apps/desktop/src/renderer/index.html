@@ -58,6 +58,7 @@
         <div class="sidebar-version-row">
           <span id="app-version-label" class="muted">v0.2.1</span>
           <div class="btn-group">
+            <button type="button" id="btn-toggle-theme" class="btn-ghost-sm" title="切換背景琉璃主題配色">極光</button>
             <button type="button" id="btn-toggle-eco" class="btn-ghost-sm" title="切換動態流光與靜態省電模式">流光: 開</button>
             <button type="button" id="btn-check-update" class="btn-ghost-sm">檢查更新</button>
           </div>
@@ -596,6 +597,47 @@
             </div>
           </div>
 
+          <div class="section-divider span-2">智慧自動顧服 & 防呆 (Smart Ops)</div>
+          <div class="field row-checks span-2">
+            <label class="checkbox-inline"><input type="checkbox" id="pf-ops-autorestart" /> 異常崩潰時自動重啟</label>
+            <label class="checkbox-inline"><input type="checkbox" id="pf-ops-dcwake" /> 允許一般成員在 Discord 用 `/start` 喚醒開服</label>
+          </div>
+          <label class="field">
+            <span>崩潰自動重啟上限 (次) / 時間窗 (分鐘)</span>
+            <div class="inline-pair">
+              <input type="number" id="pf-ops-maxrestarts" value="3" min="1" max="20" />
+              <input type="number" id="pf-ops-windowmin" value="10" min="1" max="120" />
+            </div>
+          </label>
+          <label class="field">
+            <span>無人自動休眠關服（分鐘，0 代表停用）</span>
+            <input type="number" id="pf-ops-idlemin" value="0" min="0" max="1440" />
+          </label>
+          <label class="field">
+            <span>記憶體告警門檻 (MB，0 停用)</span>
+            <input type="number" id="pf-ops-memmb" value="0" min="0" step="256" />
+          </label>
+          <label class="field">
+            <span>延遲告警門檻 (ms) / 磁碟最低剩餘 (GB)</span>
+            <div class="inline-pair">
+              <input type="number" id="pf-ops-latms" value="0" min="0" step="50" />
+              <input type="number" id="pf-ops-diskgb" value="0" min="0" step="1" />
+            </div>
+          </label>
+
+          <div class="section-divider span-2">公開狀態網頁顯示資訊（選填）</div>
+          <label class="field">
+            <span>伺服器公開連線位址 (讓玩家一鍵複製 IP)</span>
+            <input type="text" id="pf-pub-addr" placeholder="例如 play.example.com:25565" />
+          </label>
+          <label class="field">
+            <span>整合包下載按鈕名稱 / 下載網址 (https://...)</span>
+            <div class="inline-pair">
+              <input type="text" id="pf-pub-modlabel" placeholder="下載整合包" />
+              <input type="url" id="pf-pub-modurl" placeholder="https://..." />
+            </div>
+          </label>
+
           <div class="sticky-save-bar span-2">
             <span id="pf-dirty-hint" class="muted">設定修改後請記得儲存</span>
             <button type="submit" class="btn btn-primary">儲存設定檔</button>
@@ -638,6 +680,10 @@
           <label class="field">
             <span>網頁連接埠 (STATUS_WEB_PORT)</span>
             <input type="number" id="gl-web-port" value="3000" min="1" max="65535" />
+          </label>
+          <label class="field span-2">
+            <span>網頁管理員遠端控服密碼 (STATUS_WEB_ADMIN_PASSWORD，留空則保持純唯讀)</span>
+            <input type="password" id="gl-web-admin-pw" placeholder="設定後可用手機／瀏覽器登入網頁直接看 Console 與開關服" />
           </label>
 
           <div class="section-divider span-2">Discord 機器人</div>

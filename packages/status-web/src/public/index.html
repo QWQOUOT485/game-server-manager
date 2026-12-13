@@ -7,15 +7,20 @@
   <style>
     :root {
       --bg: #070a12;
-      --glass: rgba(255, 255, 255, 0.055);
+      --glass: linear-gradient(160deg, rgba(255, 255, 255, 0.068) 0%, rgba(14, 20, 34, 0.72) 100%);
+      --glass-strong: linear-gradient(160deg, rgba(255, 255, 255, 0.085) 0%, rgba(16, 22, 36, 0.9) 100%);
       --glass-border: rgba(255, 255, 255, 0.13);
-      --glass-highlight: rgba(255, 255, 255, 0.2);
+      --glass-highlight: rgba(255, 255, 255, 0.22);
       --text: #eef3fc;
       --muted: #9aa6be;
       --online: #34d399;
       --starting: #fb923c;
       --closing: #facc15;
       --offline: #f87171;
+      --primary: #3b82f6;
+      --info: #06b6d4;
+      --warning: #f59e0b;
+      --danger: #ef4444;
     }
     * { box-sizing: border-box; }
     body {
@@ -24,7 +29,7 @@
       background: radial-gradient(circle at 20% 0%, #101b33 0%, var(--bg) 62%);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Microsoft JhengHei", sans-serif;
-      padding: 36px 16px;
+      padding: 28px 16px 40px 16px;
       position: relative;
       overflow-x: hidden;
     }
@@ -34,32 +39,46 @@
       z-index: 0;
       pointer-events: none;
       overflow: hidden;
+      contain: strict;
     }
     .orb {
       position: absolute;
       border-radius: 50%;
-      filter: blur(110px);
-      opacity: 0.32;
+      will-change: transform;
     }
     .orb-1 {
-      width: 420px;
-      height: 420px;
-      background: radial-gradient(circle, #3b82f6 0%, transparent 70%);
-      top: -120px;
-      left: -60px;
+      width: 640px;
+      height: 640px;
+      background: radial-gradient(circle, rgba(59, 130, 246, 0.4) 0%, rgba(6, 182, 212, 0.18) 38%, transparent 72%);
+      top: -200px;
+      left: -130px;
+      animation: driftA 24s ease-in-out infinite alternate;
     }
     .orb-2 {
-      width: 460px;
-      height: 460px;
-      background: radial-gradient(circle, #10b981 0%, transparent 70%);
-      bottom: -150px;
-      right: -40px;
+      width: 680px;
+      height: 680px;
+      background: radial-gradient(circle, rgba(16, 185, 129, 0.36) 0%, rgba(139, 92, 246, 0.16) 40%, transparent 72%);
+      bottom: -220px;
+      right: -110px;
+      animation: driftB 28s ease-in-out infinite alternate;
     }
+    @keyframes driftA {
+      0% { transform: translate3d(0, 0, 0); }
+      100% { transform: translate3d(140px, 80px, 0); }
+    }
+    @keyframes driftB {
+      0% { transform: translate3d(0, 0, 0); }
+      100% { transform: translate3d(-150px, -90px, 0); }
+    }
+    .hidden { display: none !important; }
     .container {
       position: relative;
       z-index: 1;
-      max-width: 900px;
+      max-width: 960px;
       margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
     }
     header {
       display: flex;
@@ -67,166 +86,265 @@
       align-items: center;
       flex-wrap: wrap;
       gap: 12px;
-      margin-bottom: 24px;
     }
     h1 {
       margin: 0;
-      font-size: 25px;
+      font-size: 24px;
       font-weight: 700;
       letter-spacing: 0.3px;
+    }
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
     }
     .live-pill {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      font-size: 13px;
-      color: var(--muted);
+      padding: 6px 14px;
+      border-radius: 999px;
       background: var(--glass);
-      backdrop-filter: blur(20px) saturate(165%);
-      -webkit-backdrop-filter: blur(20px) saturate(165%);
       border: 1px solid var(--glass-border);
       box-shadow: inset 0 1px 0 var(--glass-highlight);
-      padding: 7px 14px;
-      border-radius: 999px;
+      font-size: 12.5px;
+      color: var(--muted);
     }
     .live-dot {
-      width: 8px;
-      height: 8px;
+      width: 9px;
+      height: 9px;
       border-radius: 50%;
       background: var(--online);
       box-shadow: 0 0 10px var(--online);
     }
     .live-dot.disconnected {
       background: var(--offline);
-      box-shadow: none;
+      box-shadow: 0 0 8px var(--offline);
     }
+    .btn {
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 10px;
+      padding: 7px 13px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #fff;
+      background: rgba(255, 255, 255, 0.08);
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: transform 0.12s, background 0.16s, border-color 0.16s;
+    }
+    .btn:hover { background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.28); }
+    .btn:active { transform: scale(0.97); }
+    .btn-primary { background: rgba(59, 130, 246, 0.85); border-color: rgba(96, 165, 250, 0.6); }
+    .btn-success { background: rgba(16, 185, 129, 0.82); border-color: rgba(52, 211, 153, 0.5); }
+    .btn-info { background: rgba(6, 182, 212, 0.8); border-color: rgba(103, 232, 249, 0.5); }
+    .btn-warning { background: rgba(245, 158, 11, 0.82); border-color: rgba(251, 191, 36, 0.5); }
+    .btn-danger { background: rgba(239, 68, 68, 0.82); border-color: rgba(248, 113, 113, 0.5); }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
-      gap: 18px;
+      gap: 16px;
     }
     .card {
       background: var(--glass);
-      backdrop-filter: blur(24px) saturate(170%);
-      -webkit-backdrop-filter: blur(24px) saturate(170%);
       border: 1px solid var(--glass-border);
-      border-radius: 20px;
-      padding: 22px;
-      box-shadow: inset 0 1px 0 var(--glass-highlight), 0 16px 38px rgba(0, 0, 0, 0.38);
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-      transition: transform 0.18s ease, border-color 0.18s ease;
-    }
-    .card:hover {
-      transform: translateY(-2px);
-      border-color: rgba(255, 255, 255, 0.24);
+      border-radius: 18px;
+      padding: 20px 22px;
+      box-shadow: inset 0 1px 0 var(--glass-highlight), 0 14px 36px rgba(0, 0, 0, 0.34);
     }
     .card-top {
       display: flex;
       justify-content: space-between;
       align-items: flex-start;
       gap: 12px;
+      flex-wrap: wrap;
     }
-    .server-name {
-      font-size: 18px;
-      font-weight: 700;
-      margin: 0 0 4px 0;
-    }
-    .server-meta {
-      font-size: 12px;
-      color: var(--muted);
-    }
+    .server-name { margin: 0; font-size: 19px; font-weight: 700; }
+    .server-meta { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
     .badge {
       display: inline-flex;
       align-items: center;
-      gap: 7px;
-      font-size: 12.5px;
-      font-weight: 600;
-      padding: 6px 12px;
+      gap: 8px;
+      padding: 6px 13px;
       border-radius: 999px;
-      white-space: nowrap;
+      font-size: 12.5px;
+      font-weight: 700;
       border: 1px solid transparent;
     }
-    .badge .dot {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-    }
+    .dot { width: 9px; height: 9px; border-radius: 50%; }
     .badge.online { color: var(--online); background: rgba(52, 211, 153, 0.14); border-color: rgba(52, 211, 153, 0.34); }
     .badge.online .dot { background: var(--online); box-shadow: 0 0 10px var(--online); }
-
     .badge.starting { color: var(--starting); background: rgba(251, 146, 60, 0.14); border-color: rgba(251, 146, 60, 0.34); }
-    .badge.starting .dot { background: var(--starting); animation: pulse 1.2s infinite; }
-
+    .badge.starting .dot { background: var(--starting); }
     .badge.closing { color: var(--closing); background: rgba(250, 204, 21, 0.14); border-color: rgba(250, 204, 21, 0.34); }
-    .badge.closing .dot { background: var(--closing); animation: pulse 1s infinite; }
-
+    .badge.closing .dot { background: var(--closing); }
     .badge.offline { color: var(--offline); background: rgba(248, 113, 113, 0.14); border-color: rgba(248, 113, 113, 0.28); }
     .badge.offline .dot { background: var(--offline); }
-
-    @keyframes pulse {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.4; transform: scale(0.85); }
-    }
-
     .closing-banner {
-      background: rgba(250, 204, 21, 0.12);
-      border: 1px solid rgba(250, 204, 21, 0.35);
-      color: #fde68a;
+      margin-top: 14px;
+      padding: 12px 14px;
       border-radius: 12px;
-      padding: 10px 13px;
-      font-size: 13px;
+      background: rgba(250, 204, 21, 0.12);
+      border: 1px solid rgba(250, 204, 21, 0.34);
+      color: #fde68a;
+      font-size: 13.5px;
       line-height: 1.5;
     }
     .stats {
+      margin-top: 14px;
       display: flex;
-      gap: 16px;
       flex-wrap: wrap;
-      font-size: 13px;
+      gap: 10px 20px;
+      font-size: 13.5px;
       color: var(--muted);
-      font-variant-numeric: tabular-nums;
     }
-    .stats strong {
-      color: var(--text);
-      font-weight: 600;
-    }
+    .stats strong { color: var(--text); }
     .cap-bar {
-      height: 6px;
+      margin-top: 10px;
+      width: 100%;
+      height: 7px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.09);
+      background: rgba(255, 255, 255, 0.08);
       overflow: hidden;
     }
     .cap-fill {
       height: 100%;
       border-radius: 999px;
-      background: linear-gradient(90deg, #34d399, #3b82f6);
-      transition: width 0.3s ease;
+      background: linear-gradient(90deg, #3b82f6, #10b981);
+      transition: width 0.35s ease;
     }
-    .players-wrap {
+    .quick-links {
+      margin-top: 12px;
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
+      gap: 8px;
+      align-items: center;
+    }
+    .ip-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 11px;
+      border-radius: 10px;
+      background: rgba(5, 8, 15, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font-family: "Cascadia Mono", Consolas, monospace;
+      font-size: 12.5px;
+    }
+    .spark-wrap {
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .spark-label {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-bottom: 4px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .spark-svg {
+      width: 100%;
+      height: 46px;
+      display: block;
+    }
+    .players-wrap {
+      margin-top: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
     }
     .player-chip {
-      background: rgba(255, 255, 255, 0.07);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 999px;
       padding: 4px 10px;
-      font-size: 12px;
-      color: var(--text);
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-size: 12.5px;
     }
     .empty {
       text-align: center;
+      padding: 46px 20px;
       color: var(--muted);
-      padding: 48px 16px;
       background: var(--glass);
-      backdrop-filter: blur(22px);
       border: 1px solid var(--glass-border);
-      border-radius: 20px;
+      border-radius: 18px;
+    }
+    /* Remote Admin Panel */
+    .admin-panel {
+      background: var(--glass-strong);
+      border: 1px solid rgba(96, 165, 250, 0.35);
+      border-radius: 18px;
+      padding: 18px 20px;
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .admin-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .admin-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    input, select {
+      background: rgba(5, 8, 15, 0.68);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 9px;
+      padding: 7px 11px;
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+    }
+    .console-box {
+      height: 240px;
+      overflow-y: auto;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(5, 8, 15, 0.8);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-family: "Cascadia Mono", Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .cmd-row {
+      display: flex;
+      gap: 8px;
+    }
+    .cmd-row input { flex: 1; }
+    .modal {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(3, 6, 14, 0.72);
+      backdrop-filter: blur(6px);
+      z-index: 40;
+    }
+    .modal-box {
+      width: 360px;
+      max-width: 92vw;
+      padding: 20px;
+      border-radius: 16px;
+      background: var(--glass-strong);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
     }
     footer {
-      margin-top: 24px;
       text-align: center;
       font-size: 12px;
       color: var(--muted);
@@ -241,17 +359,57 @@
   <div class="container">
     <header>
       <h1>遊戲伺服器即時狀態</h1>
-      <div class="live-pill">
-        <span class="live-dot" id="conn-dot"></span>
-        <span id="conn-text">即時連線中</span>
+      <div class="header-right">
+        <button id="btn-open-admin" class="btn hidden">🔐 管理員後台</button>
+        <div class="live-pill">
+          <span class="live-dot" id="conn-dot"></span>
+          <span id="conn-text">即時連線中</span>
+        </div>
       </div>
     </header>
+
+    <!-- 選配管理員遠端控服後台 -->
+    <section id="admin-panel" class="admin-panel hidden">
+      <div class="admin-head">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <strong>🛠️ 遠端控服後台</strong>
+          <select id="admin-server-select"></select>
+        </div>
+        <button id="btn-admin-logout" class="btn">登出</button>
+      </div>
+      <div class="admin-controls">
+        <button id="adm-start" class="btn btn-success">開服</button>
+        <button id="adm-save" class="btn btn-info">立即存檔</button>
+        <button id="adm-backup" class="btn">立即備份</button>
+        <button id="adm-restart" class="btn btn-warning">倒數重啟</button>
+        <button id="adm-stop" class="btn btn-danger">安全關服</button>
+      </div>
+      <div id="adm-quick-cmds" class="admin-controls"></div>
+      <div id="adm-console" class="console-box"></div>
+      <form id="adm-cmd-form" class="cmd-row">
+        <input type="text" id="adm-cmd-input" placeholder="輸入遊戲伺服器指令（如 list / say hi）..." />
+        <button type="submit" class="btn btn-primary">送出</button>
+      </form>
+    </section>
 
     <main id="list" class="grid">
       <div class="empty">正在載入伺服器狀態...</div>
     </main>
 
     <footer id="updated-at"></footer>
+  </div>
+
+  <!-- 管理員登入視窗 -->
+  <div id="admin-login-modal" class="modal hidden">
+    <form id="admin-login-form" class="modal-box">
+      <h3 style="margin:0;">管理員遠端登入</h3>
+      <input type="password" id="admin-login-pw" placeholder="請輸入 STATUS_WEB_ADMIN_PASSWORD" required />
+      <div id="admin-login-err" style="color:#f87171;font-size:12.5px;" class="hidden"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" id="btn-login-cancel" class="btn">取消</button>
+        <button type="submit" class="btn btn-primary">登入</button>
+      </div>
+    </form>
   </div>
 
   <script>
@@ -264,6 +422,9 @@
 
     let latestServers = [];
     let lastUpdatedAt = null;
+    let adminServers = [];
+    let activeAdminId = '';
+    let adminEs = null;
 
     function escapeHtml(str) {
       return String(str || '')
@@ -271,6 +432,11 @@
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;');
+    }
+
+    function safeHttpUrl(raw) {
+      const s = String(raw || '').trim();
+      return /^https?:\/\//i.test(s) ? s : '';
     }
 
     function formatLatency(ms) {
@@ -283,8 +449,27 @@
       if (sec == null) return '';
       const h = Math.floor(sec / 3600);
       const m = Math.floor((sec % 3600) / 60);
-      if (h > 0) return `${h}h ${m}m`;
-      return `${m}m`;
+      return h > 0 ? `${h}h ${m}m` : `${m}m`;
+    }
+
+    function renderSparkline(points) {
+      if (!Array.isArray(points) || points.length < 2) return '';
+      const w = 360;
+      const h = 42;
+      const maxP = Math.max(1, ...points.map((p) => Number(p.playerCount || 0)));
+      const coords = points.map((p, idx) => {
+        const x = 4 + (idx / (points.length - 1)) * (w - 8);
+        const y = h - 4 - ((Number(p.playerCount || 0) / maxP) * (h - 10));
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      });
+      return `
+        <div class="spark-wrap">
+          <div class="spark-label"><span>近 24 小時在線人數趨勢</span><span>峰值 ${maxP} 人</span></div>
+          <svg viewBox="0 0 ${w} ${h}" class="spark-svg" preserveAspectRatio="none">
+            <polyline points="${coords.join(' ')}" fill="none" stroke="#60a5fa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
+      `;
     }
 
     function render() {
@@ -320,6 +505,16 @@
           ? `<div class="cap-bar"><div class="cap-fill" style="width:${capPct}%"></div></div>`
           : '';
 
+        const addr = String(s.connectAddress || '').trim();
+        const modUrl = safeHttpUrl(s.modpackUrl);
+        const modLabel = escapeHtml(s.modpackLabel || '下載整合包 / 資源包');
+        const quickLinksHtml = (addr || modUrl) ? `
+          <div class="quick-links">
+            ${addr ? `<span class="ip-pill"><span>🌐 ${escapeHtml(addr)}</span><button type="button" class="btn copy-ip-btn" data-ip="${escapeHtml(addr)}" style="padding:3px 8px;font-size:11.5px;">複製 IP</button></span>` : ''}
+            ${modUrl ? `<a class="btn btn-info" href="${escapeHtml(modUrl)}" target="_blank" rel="noopener noreferrer">📦 ${modLabel}</a>` : ''}
+          </div>
+        ` : '';
+
         const playersHtml = Array.isArray(s.players) && s.players.length > 0
           ? `<div class="players-wrap">${s.players.map((p) => `<span class="player-chip">${escapeHtml(p.name)}${p.level != null ? ` Lv.${p.level}` : ''}</span>`).join('')}</div>`
           : '';
@@ -343,10 +538,26 @@
               ${uptimeStr ? `<span>運行：<strong>${uptimeStr}</strong></span>` : ''}
             </div>
             ${capBarHtml}
+            ${quickLinksHtml}
             ${playersHtml}
+            ${renderSparkline(s.history24h)}
           </article>
         `;
       }).join('');
+
+      document.querySelectorAll('.copy-ip-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const ip = btn.getAttribute('data-ip');
+          if (!ip) return;
+          try {
+            await navigator.clipboard.writeText(ip);
+            btn.textContent = '已複製!';
+            setTimeout(() => { btn.textContent = '複製 IP'; }, 1500);
+          } catch {
+            btn.textContent = ip;
+          }
+        });
+      });
 
       if (lastUpdatedAt) {
         updatedEl.textContent = '最後更新：' + new Date(lastUpdatedAt).toLocaleString('zh-TW');
@@ -374,7 +585,6 @@
         dot.classList.remove('disconnected');
         text.textContent = '即時推送連線中';
       };
-
       es.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
@@ -387,15 +597,174 @@
           // ignore
         }
       };
-
       es.onerror = () => {
         dot.classList.add('disconnected');
         text.textContent = '重新連線中...';
       };
     }
 
+    // ---- Remote Admin Logic ----
+    function appendAdmConsole(evt) {
+      if (!evt || evt.profileId !== activeAdminId) return;
+      const box = document.getElementById('adm-console');
+      const line = document.createElement('div');
+      line.textContent = `[${new Date(evt.timestamp).toLocaleTimeString('zh-TW', { hour12: false })}] ${evt.line}`;
+      box.appendChild(line);
+      if (box.childElementCount > 400) box.firstElementChild.remove();
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function loadAdmConsoleAndQuick() {
+      if (!activeAdminId) return;
+      const box = document.getElementById('adm-console');
+      box.innerHTML = '';
+      const res = await fetch(`/api/admin/servers/${encodeURIComponent(activeAdminId)}/console`);
+      if (res.ok) {
+        const data = await res.json();
+        for (const evt of data.logs || []) appendAdmConsole(evt);
+      }
+
+      const qcWrap = document.getElementById('adm-quick-cmds');
+      qcWrap.innerHTML = '';
+      const srv = adminServers.find((x) => x.snapshot.profileId === activeAdminId);
+      for (const qc of (srv?.quickCommands || []).filter((q) => !q.command.includes('{')).slice(0, 8)) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn';
+        b.textContent = qc.label;
+        b.addEventListener('click', () => sendAdmAction('command', { command: qc.command }));
+        qcWrap.appendChild(b);
+      }
+    }
+
+    async function sendAdmAction(action, body = {}) {
+      if (!activeAdminId) return;
+      await fetch(`/api/admin/servers/${encodeURIComponent(activeAdminId)}/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    }
+
+    async function openAdminPanel() {
+      const res = await fetch('/api/admin/servers');
+      if (!res.ok) return;
+      const data = await res.json();
+      adminServers = data.servers || [];
+      const select = document.getElementById('admin-server-select');
+      select.innerHTML = '';
+      for (const item of adminServers) {
+        const opt = document.createElement('option');
+        opt.value = item.snapshot.profileId;
+        opt.textContent = `${item.snapshot.name} (${STATE_TEXT[item.snapshot.state] || item.snapshot.state})`;
+        select.appendChild(opt);
+      }
+      if (!activeAdminId && adminServers[0]) {
+        activeAdminId = adminServers[0].snapshot.profileId;
+      }
+      select.value = activeAdminId;
+      document.getElementById('admin-panel').classList.remove('hidden');
+      await loadAdmConsoleAndQuick();
+
+      if (adminEs) adminEs.close();
+      adminEs = new EventSource('/api/admin/events');
+      adminEs.onmessage = (e) => {
+        try {
+          const msg = JSON.parse(e.data);
+          if (msg.type === 'admin:console') appendAdmConsole(msg.event);
+          if (msg.type === 'admin:update' && Array.isArray(msg.servers)) {
+            adminServers = msg.servers;
+          }
+        } catch {
+          // ignore
+        }
+      };
+    }
+
+    async function initAdminUi() {
+      try {
+        const metaRes = await fetch('/api/public-meta');
+        const meta = await metaRes.json();
+        if (!meta.adminEnabled) return;
+        document.getElementById('btn-open-admin').classList.remove('hidden');
+
+        const meRes = await fetch('/api/admin/me');
+        const me = await meRes.json();
+        if (me.authenticated) {
+          await openAdminPanel();
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    document.getElementById('btn-open-admin').addEventListener('click', async () => {
+      const meRes = await fetch('/api/admin/me');
+      const me = await meRes.json();
+      if (me.authenticated) {
+        document.getElementById('admin-panel').classList.toggle('hidden');
+      } else {
+        document.getElementById('admin-login-err').classList.add('hidden');
+        document.getElementById('admin-login-modal').classList.remove('hidden');
+      }
+    });
+
+    document.getElementById('btn-login-cancel').addEventListener('click', () => {
+      document.getElementById('admin-login-modal').classList.add('hidden');
+    });
+
+    document.getElementById('admin-login-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pw = document.getElementById('admin-login-pw').value;
+      const errEl = document.getElementById('admin-login-err');
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: pw }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        errEl.textContent = data.error || '登入失敗';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      document.getElementById('admin-login-pw').value = '';
+      document.getElementById('admin-login-modal').classList.add('hidden');
+      await openAdminPanel();
+    });
+
+    document.getElementById('btn-admin-logout').addEventListener('click', async () => {
+      await fetch('/api/admin/logout', { method: 'POST' });
+      if (adminEs) { adminEs.close(); adminEs = null; }
+      document.getElementById('admin-panel').classList.add('hidden');
+    });
+
+    document.getElementById('admin-server-select').addEventListener('change', (e) => {
+      activeAdminId = e.target.value;
+      void loadAdmConsoleAndQuick();
+    });
+
+    document.getElementById('adm-start').addEventListener('click', () => void sendAdmAction('start'));
+    document.getElementById('adm-save').addEventListener('click', () => void sendAdmAction('save'));
+    document.getElementById('adm-backup').addEventListener('click', () => void sendAdmAction('backup'));
+    document.getElementById('adm-restart').addEventListener('click', () => {
+      if (confirm('確定要倒數 30 秒重啟伺服器嗎？')) void sendAdmAction('restart', { countdownSec: 30 });
+    });
+    document.getElementById('adm-stop').addEventListener('click', () => {
+      if (confirm('確定要倒數 30 秒安全關服嗎？')) void sendAdmAction('stop', { countdownSec: 30 });
+    });
+    document.getElementById('adm-cmd-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('adm-cmd-input');
+      const cmd = input.value.trim();
+      if (!cmd) return;
+      input.value = '';
+      void sendAdmAction('command', { command: cmd });
+    });
+
     fetchOnce();
     connectSSE();
+    initAdminUi();
     setInterval(() => {
       if (latestServers.some((s) => s.state === 'closing')) {
         render();

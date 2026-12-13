@@ -32,11 +32,21 @@ export interface SchedulerTaskEvent {
   occurredAt: string;
 }
 
+export interface ServerAlertEvent {
+  profileId: string;
+  profileName: string;
+  kind: 'memory' | 'latency' | 'disk' | 'crash-restart' | 'crash-limit' | 'idle-shutdown';
+  severity: 'info' | 'warn' | 'error';
+  message: string;
+  occurredAt: string;
+}
+
 export interface GsmEventMap {
   'server:stateChanged': StateChangedEvent;
   'server:snapshotUpdated': ServerSnapshot;
   'server:consoleLog': ConsoleLogEvent;
   'server:crashed': ServerCrashedEvent;
+  'server:alert': ServerAlertEvent;
   'backup:completed': BackupRecord;
   'backup:failed': { profileId: string; error: string; occurredAt: string };
   'scheduler:taskExecuted': SchedulerTaskEvent;

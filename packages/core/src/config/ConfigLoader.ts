@@ -36,6 +36,7 @@ export interface GlobalRuntimeConfig {
   enableStatusWeb: boolean;
   statusWebHost: string;
   statusWebPort: number;
+  webAdminPassword: string;
   pollIntervalMs: number;
   autoCheckUpdates: boolean;
   updateRepo: string;
@@ -172,6 +173,7 @@ export function loadGlobalConfig(rootDir: string): GlobalRuntimeConfig {
     enableStatusWeb: process.env.ENABLE_STATUS_WEB !== 'false',
     statusWebHost: process.env.STATUS_WEB_HOST || '0.0.0.0',
     statusWebPort: Number(process.env.STATUS_WEB_PORT || 3000),
+    webAdminPassword: (process.env.STATUS_WEB_ADMIN_PASSWORD || '').trim(),
     pollIntervalMs: Math.max(3000, Number(process.env.STATUS_POLL_INTERVAL_MS || 5000)),
     autoCheckUpdates: process.env.AUTO_CHECK_UPDATES !== 'false',
     updateRepo: (process.env.UPDATE_REPO || 'QWQOUOT485/game-server-manager').trim(),
@@ -200,6 +202,8 @@ export function validateProfile(raw: unknown, fileLabel = 'profile'): ServerProf
   const discordRaw = obj.discord as Record<string, unknown> | undefined;
   const schedulesRaw = (obj.schedules ?? {}) as Record<string, unknown>;
   const steamRaw = obj.steamUpdate as Record<string, unknown> | undefined;
+  const smartOpsRaw = obj.smartOps as Record<string, unknown> | undefined;
+  const publicInfoRaw = obj.publicInfo as Record<string, unknown> | undefined;
 
   const channelNamesRaw = (discordRaw?.channelNames ?? {}) as Record<string, unknown>;
   const defaults = DEFAULT_CHANNEL_NAMES(id);
@@ -282,6 +286,33 @@ export function validateProfile(raw: unknown, fileLabel = 'profile'): ServerProf
             backupBeforeUpdate: steamRaw.backupBeforeUpdate !== false,
             validate: steamRaw.validate === true,
             ...(steamRaw.steamCmdPath ? { steamCmdPath: String(steamRaw.steamCmdPath).trim() } : {}),
+          },
+        }
+      : {}),
+    ...(smartOpsRaw && typeof smartOpsRaw === 'object'
+      ? {
+          smartOps: {
+            autoRestartOnCrash: smartOpsRaw.autoRestartOnCrash === true,
+            maxCrashRestarts: Math.max(1, Math.floor(Number(smartOpsRaw.maxCrashRestarts || 3))),
+            crashWindowMin: Math.max(1, Math.floor(Number(smartOpsRaw.crashWindowMin || 10))),
+            idleShutdownMin: Math.max(0, Math.floor(Number(smartOpsRaw.idleShutdownMin || 0))),
+            allowDiscordWakeStart: smartOpsRaw.allowDiscordWakeStart === true,
+            alertMemoryThresholdMB: Math.max(0, Math.floor(Number(smartOpsRaw.alertMemoryThresholdMB || 0))),
+            alertLatencyThresholdMs: Math.max(0, Math.floor(Number(smartOpsRaw.alertLatencyThresholdMs || 0))),
+            alertDiskMinFreeGB: Math.max(0, Number(smartOpsRaw.alertDiskMinFreeGB || 0)),
+          },
+        }
+      : {}),
+    ...(publicInfoRaw && typeof publicInfoRaw === 'object'
+      ? {
+          publicInfo: {
+            ...(publicInfoRaw.connectAddress
+              ? { connectAddress: String(publicInfoRaw.connectAddress).trim() }
+              : {}),
+            ...(publicInfoRaw.modpackUrl ? { modpackUrl: String(publicInfoRaw.modpackUrl).trim() } : {}),
+            ...(publicInfoRaw.modpackLabel
+              ? { modpackLabel: String(publicInfoRaw.modpackLabel).trim() }
+              : {}),
           },
         }
       : {}),

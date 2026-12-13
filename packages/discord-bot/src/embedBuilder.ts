@@ -8,6 +8,7 @@ import {
   formatPlaytime,
   type DiscordEmbedTheme,
   type PlayerPlaytimeStats,
+  type ServerAlertEvent,
   type ServerLifecycleState,
   type ServerSnapshot,
 } from '@gsm/core';
@@ -316,4 +317,25 @@ export function buildStatsEmbed(
   });
 
   return embed.setDescription(lines.join('\n'));
+}
+
+export function buildAlertEmbed(
+  alert: ServerAlertEvent,
+  theme?: Partial<DiscordEmbedTheme>
+): EmbedBuilder {
+  const palette = resolveEmbedPalette(theme);
+  const color =
+    alert.severity === 'error'
+      ? palette.crashed
+      : alert.severity === 'warn'
+        ? palette.closing
+        : palette.players;
+  const icon = alert.severity === 'error' ? '🚨' : alert.severity === 'warn' ? '⚠️' : 'ℹ️';
+
+  return new EmbedBuilder()
+    .setColor(color)
+    .setAuthor({ name: '智慧顧服告警 (Smart Ops)' })
+    .setTitle(`${icon} ${alert.profileName}`)
+    .setDescription(alert.message)
+    .setTimestamp(new Date(alert.occurredAt));
 }

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, dialog } from 'electron';
+import { app, BrowserWindow, dialog, Notification } from 'electron';
 import { createDefaultAdapters } from '@gsm/adapters';
 import {
   AppUpdater,
@@ -9,6 +9,7 @@ import {
   registerCrashGuard,
   Scheduler,
   ServerManager,
+  SmartOpsGuard,
   type DownloadedUpdateInfo,
   type GlobalRuntimeConfig,
   type InstallMode,
@@ -125,6 +126,7 @@ for (const adapter of createDefaultAdapters()) {
   manager.registerAdapter(adapter);
 }
 const scheduler = new Scheduler(manager);
+const smartOpsGuard = new SmartOpsGuard(manager);
 
 let statusWeb: StatusWebServer | null = null;
 let discordBot: DiscordBotService | null = null;
@@ -224,6 +226,7 @@ async function handleSafeQuit(): Promise<void> {
   isQuitting = true;
   if (updateStartupTimer) clearTimeout(updateStartupTimer);
   if (updateIntervalTimer) clearInterval(updateIntervalTimer);
+  smartOpsGuard.stop();
   scheduler.stop();
   manager.stopMonitoring();
   if (discordBot) await discordBot.stop();
@@ -273,6 +276,7 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
   isQuitting = true;
   if (updateStartupTimer) clearTimeout(updateStartupTimer);
   if (updateIntervalTimer) clearInterval(updateIntervalTimer);
+  smartOpsGuard.stop();
   scheduler.stop();
   manager.stopMonitoring();
   if (discordBot) await discordBot.stop();
@@ -293,6 +297,7 @@ async function syncIntegrations(): Promise<void> {
     statusWeb = new StatusWebServer(manager, {
       host: config.statusWebHost,
       port: config.statusWebPort,
+      adminPassword: config.webAdminPassword,
     });
     await statusWeb.start();
   }
@@ -330,6 +335,7 @@ void app.whenReady().then(async () => {
   manager.loadAllProfiles();
   manager.startMonitoring();
   scheduler.start();
+  smartOpsGuard.start();
 
   manager.events.on('server:snapshotUpdated', (snap) => sendToRenderer('gsm:snapshotUpdated', snap));
   manager.events.on('server:stateChanged', (evt) => {
@@ -341,6 +347,15 @@ void app.whenReady().then(async () => {
   manager.events.on('server:crashed', (evt) => {
     sendToRenderer('gsm:serverCrashed', evt);
     trayController.refresh();
+  });
+  manager.events.on('server:alert', (alert) => {
+    sendToRenderer('gsm:serverAlert', alert);
+    if (Notification.isSupported()) {
+      new Notification({
+        title: `伺服器告警：${alert.profileName}`,
+        body: alert.message,
+      }).show();
+    }
   });
 
   registerIpcHandlers({

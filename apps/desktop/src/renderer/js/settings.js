@@ -105,6 +105,19 @@
     setVal('pf-steam-branch', p.steamUpdate?.branch || '');
     setVal('pf-steam-cmdpath', p.steamUpdate?.steamCmdPath || '');
 
+    setChecked('pf-ops-autorestart', p.smartOps?.autoRestartOnCrash === true);
+    setChecked('pf-ops-dcwake', p.smartOps?.allowDiscordWakeStart === true);
+    setVal('pf-ops-maxrestarts', p.smartOps?.maxCrashRestarts ?? 3);
+    setVal('pf-ops-windowmin', p.smartOps?.crashWindowMin ?? 10);
+    setVal('pf-ops-idlemin', p.smartOps?.idleShutdownMin ?? 0);
+    setVal('pf-ops-memmb', p.smartOps?.alertMemoryThresholdMB ?? 0);
+    setVal('pf-ops-latms', p.smartOps?.alertLatencyThresholdMs ?? 0);
+    setVal('pf-ops-diskgb', p.smartOps?.alertDiskMinFreeGB ?? 0);
+
+    setVal('pf-pub-addr', p.publicInfo?.connectAddress || '');
+    setVal('pf-pub-modlabel', p.publicInfo?.modpackLabel || '');
+    setVal('pf-pub-modurl', p.publicInfo?.modpackUrl || '');
+
     document.getElementById('btn-delete-profile').disabled = isNew;
     setProfileDirty(false);
   }
@@ -194,6 +207,21 @@
         backupBeforeUpdate: document.getElementById('pf-steam-prebackup')?.checked !== false,
         validate: existing?.steamUpdate?.validate === true,
       },
+      smartOps: {
+        autoRestartOnCrash: document.getElementById('pf-ops-autorestart')?.checked === true,
+        allowDiscordWakeStart: document.getElementById('pf-ops-dcwake')?.checked === true,
+        maxCrashRestarts: Math.max(1, Number(document.getElementById('pf-ops-maxrestarts')?.value || 3)),
+        crashWindowMin: Math.max(1, Number(document.getElementById('pf-ops-windowmin')?.value || 10)),
+        idleShutdownMin: Math.max(0, Number(document.getElementById('pf-ops-idlemin')?.value || 0)),
+        alertMemoryThresholdMB: Math.max(0, Number(document.getElementById('pf-ops-memmb')?.value || 0)),
+        alertLatencyThresholdMs: Math.max(0, Number(document.getElementById('pf-ops-latms')?.value || 0)),
+        alertDiskMinFreeGB: Math.max(0, Number(document.getElementById('pf-ops-diskgb')?.value || 0)),
+      },
+      publicInfo: {
+        connectAddress: document.getElementById('pf-pub-addr')?.value.trim() || '',
+        modpackLabel: document.getElementById('pf-pub-modlabel')?.value.trim() || '',
+        modpackUrl: document.getElementById('pf-pub-modurl')?.value.trim() || '',
+      },
     };
 
     try {
@@ -220,6 +248,9 @@
     document.getElementById('gl-root-dir').value = G.state.rootDir || '';
     document.getElementById('gl-web-enabled').checked = !!settings.enableStatusWeb;
     document.getElementById('gl-web-port').value = settings.statusWebPort || 3000;
+    if (document.getElementById('gl-web-admin-pw')) {
+      document.getElementById('gl-web-admin-pw').value = settings.webAdminPassword || '';
+    }
     document.getElementById('gl-dc-enabled').checked = !!settings.enableDiscordBot;
     document.getElementById('gl-dc-token').value = settings.discordToken || '';
     document.getElementById('gl-dc-admins').value = settings.discordAdminUserIds || '';
@@ -395,6 +426,7 @@
       enableStatusWeb: document.getElementById('gl-web-enabled').checked,
       statusWebHost: '0.0.0.0',
       statusWebPort: Number(document.getElementById('gl-web-port').value || 3000),
+      webAdminPassword: document.getElementById('gl-web-admin-pw')?.value || '',
       enableDiscordBot: document.getElementById('gl-dc-enabled').checked,
       discordToken: document.getElementById('gl-dc-token').value.trim(),
       discordAdminUserIds: document.getElementById('gl-dc-admins').value.trim(),

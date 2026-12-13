@@ -48,6 +48,7 @@ export interface GlobalSettingsPayload {
   enableStatusWeb: boolean;
   statusWebHost: string;
   statusWebPort: number;
+  webAdminPassword?: string;
   enableDiscordBot: boolean;
   discordToken: string;
   discordAdminUserIds: string;
@@ -159,6 +160,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       enableStatusWeb: fresh.enableStatusWeb,
       statusWebHost: fresh.statusWebHost,
       statusWebPort: fresh.statusWebPort,
+      webAdminPassword: fresh.webAdminPassword,
       enableDiscordBot: fresh.enableDiscordBot,
       discordToken: fresh.discordToken,
       discordAdminUserIds: fresh.discordAdminUserIds.join(','),
@@ -262,6 +264,9 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       ENABLE_STATUS_WEB: settings.enableStatusWeb ? 'true' : 'false',
       STATUS_WEB_HOST: settings.statusWebHost || '0.0.0.0',
       STATUS_WEB_PORT: String(settings.statusWebPort || 3000),
+      ...(settings.webAdminPassword !== undefined
+        ? { STATUS_WEB_ADMIN_PASSWORD: String(settings.webAdminPassword || '').trim() }
+        : {}),
       ENABLE_DISCORD_BOT: settings.enableDiscordBot ? 'true' : 'false',
       DISCORD_TOKEN: settings.discordToken || '',
       DISCORD_ADMIN_USER_IDS: settings.discordAdminUserIds || '',

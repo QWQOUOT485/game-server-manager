@@ -12,5 +12,6 @@ export * from './engine/ServerFilesManager.js';
 export * from './engine/TelemetryStore.js';
 export * from './engine/SteamCmdManager.js';
 export * from './engine/AppUpdater.js';
+export * from './engine/SmartOpsGuard.js';
 export * from './engine/ServerManager.js';
 export * from './utils/time.js';

@@ -12,6 +12,7 @@ import {
 import type { GlobalRuntimeConfig, ServerManager, ServerSnapshot } from '@gsm/core';
 import { ChannelRenameQueue } from './ChannelRenameQueue.js';
 import {
+  buildAlertEmbed,
   buildAnnouncementEmbed,
   buildPlayersEmbed,
   buildStatsEmbed,
@@ -205,7 +206,16 @@ export class DiscordBotService {
       );
     });
 
-    this.unsubscribers = [unsubState, unsubCrash];
+    const unsubAlert = this.manager.events.on('server:alert', (alert) => {
+      const profile = this.manager.getProfile(alert.profileId);
+      if (!profile?.discord?.announceChannelId) return;
+      void this.sendAnnouncement(
+        profile.discord.announceChannelId,
+        buildAlertEmbed(alert, this.config.discordEmbedTheme)
+      );
+    });
+
+    this.unsubscribers = [unsubState, unsubCrash, unsubAlert];
   }
 
   syncAllChannelNames(): void {
@@ -294,6 +304,10 @@ export class DiscordBotService {
         .addStringOption((opt) => opt.setName('server').setDescription('指定伺服器 ID（可留空）').setRequired(false))
         .addStringOption((opt) => opt.setName('player').setDescription('指定玩家名稱（可留空查看排行榜）').setRequired(false)),
       new SlashCommandBuilder()
+        .setName('start')
+        .setDescription('啟動伺服器（支援管理員或已開啟 Discord 喚醒開服的伺服器）')
+        .addStringOption((opt) => opt.setName('server').setDescription('目標伺服器 ID（可留空）').setRequired(false)),
+      new SlashCommandBuilder()
         .setName('save')
         .setDescription('[管理員] 立即執行遊戲世界存檔')
         .addStringOption((opt) => opt.setName('server').setDescription('目標伺服器 ID').setRequired(true)),
@@ -348,6 +362,47 @@ export class DiscordBotService {
       await interaction.reply({
         embeds: [buildStatsEmbed(targetSnap.name, stats, playerArg, this.config.discordEmbedTheme)],
       });
+      return;
+    }
+
+    if (interaction.commandName === 'start') {
+      const snaps = this.filterPublicSnapshots(serverArg);
+      const targetProfile = snaps[0]
+        ? this.manager.getProfile(snaps[0].profileId)
+        : serverArg
+          ? this.manager.getProfile(serverArg)
+          : undefined;
+      if (!targetProfile) {
+        await interaction.reply({ content: '找不到目標伺服器設定檔。', ephemeral: true });
+        return;
+      }
+
+      const isAdmin = this.isAuthorizedAdmin(interaction);
+      const allowWake = targetProfile.smartOps?.allowDiscordWakeStart === true;
+      if (!isAdmin && !allowWake) {
+        await interaction.reply({
+          content: '權限不足：此伺服器未開啟「允許 Discord 喚醒開服」，請聯繫管理員啟動。',
+          ephemeral: true,
+        });
+        return;
+      }
+
+      const snap = this.manager.getSnapshot(targetProfile.id);
+      if (snap && snap.state !== 'offline') {
+        await interaction.reply({
+          content: `伺服器「${targetProfile.name}」目前狀態為 **${snap.state}**，無需重複啟動。`,
+          ephemeral: true,
+        });
+        return;
+      }
+
+      await interaction.deferReply();
+      try {
+        await this.manager.startServer(targetProfile.id);
+        await interaction.editReply(`🚀 已啟動伺服器 **${targetProfile.name}**（\`${targetProfile.id}\`），請稍候伺服器載入完成！`);
+      } catch (err) {
+        await interaction.editReply(`啟動失敗：${err instanceof Error ? err.message : String(err)}`);
+      }
       return;
     }
 

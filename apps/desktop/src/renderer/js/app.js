@@ -97,6 +97,28 @@
       localStorage.setItem('gsm_perf_eco', ecoEnabled ? '1' : '0');
       applyEco(ecoEnabled);
     });
+
+    const GLASS_THEMES = [
+      { id: 'aurora', label: '極光' },
+      { id: 'sakura', label: '櫻花' },
+      { id: 'sunset', label: '夕陽' },
+      { id: 'cyber', label: '賽博' },
+    ];
+    const themeBtn = document.getElementById('btn-toggle-theme');
+    const applyTheme = (themeId) => {
+      const idx = Math.max(0, GLASS_THEMES.findIndex((t) => t.id === themeId));
+      const picked = GLASS_THEMES[idx];
+      document.body.setAttribute('data-theme', picked.id);
+      if (themeBtn) themeBtn.textContent = picked.label;
+      return idx;
+    };
+    let themeIdx = applyTheme(localStorage.getItem('gsm_glass_theme') || 'aurora');
+    themeBtn?.addEventListener('click', () => {
+      themeIdx = (themeIdx + 1) % GLASS_THEMES.length;
+      const next = GLASS_THEMES[themeIdx];
+      localStorage.setItem('gsm_glass_theme', next.id);
+      applyTheme(next.id);
+    });
   }
 
   function wireLiquidBackdrop() {
@@ -186,6 +208,11 @@
 
     window.gsm.onServerCrashed((evt) => {
       G.showToast(`警告：伺服器 ${evt.profileId} 異常終止！`, 'error');
+    });
+
+    window.gsm.onServerAlert?.((alert) => {
+      const type = alert.severity === 'error' ? 'error' : 'info';
+      G.showToast(`[${alert.profileName}] ${alert.message}`, type);
     });
 
     window.gsm.onServiceStatus((svc) => {

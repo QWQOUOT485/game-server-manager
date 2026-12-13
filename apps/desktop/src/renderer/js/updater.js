@@ -4,10 +4,11 @@
   let currentCheck = null;
   let isDownloading = false;
 
-  const MODE_LABEL = {
-    unpacked: '綠色免安裝版',
-    dev: '開發模式 (Dev)',
-  };
+  function getModeLabel(mode) {
+    if (mode === 'unpacked') return G.t('upd.mode.unpacked');
+    if (mode === 'dev') return G.t('upd.mode.dev');
+    return mode;
+  }
 
   function showUpdateModal(check, hasRunningServers = false) {
     if (!check) return;
@@ -16,14 +17,16 @@
     const modal = document.getElementById('modal-update');
     if (!modal) return;
 
-    document.getElementById('upd-modal-title').textContent = check.releaseName || `發現新版本 v${check.latestVersion}`;
+    document.getElementById('upd-modal-title').textContent =
+      check.releaseName || G.t('upd.modalTitleVer', { ver: check.latestVersion });
     document.getElementById('upd-modal-sub').textContent = check.asset
-      ? `安裝檔：${check.asset.name}`
-      : '請確認 GitHub Release 資產清單';
-    document.getElementById('upd-mode-tag').textContent = MODE_LABEL[check.installMode] || check.installMode;
+      ? G.t('upd.modalSubAsset', { name: check.asset.name })
+      : G.t('upd.modalSubMissing');
+    document.getElementById('upd-mode-tag').textContent = getModeLabel(check.installMode);
     document.getElementById('upd-current-ver').textContent = `v${check.currentVersion}`;
     document.getElementById('upd-latest-ver').textContent = `v${check.latestVersion}`;
-    document.getElementById('upd-notes').textContent = (check.releaseNotes || '').trim() || '（此版本未提供額外更新說明）';
+    document.getElementById('upd-notes').textContent =
+      (check.releaseNotes || '').trim() || G.t('upd.notesEmpty');
 
     const warnEl = document.getElementById('upd-running-warn');
     if (warnEl) warnEl.classList.toggle('hidden', !hasRunningServers);
@@ -34,7 +37,7 @@
     const installBtn = document.getElementById('btn-upd-install');
     if (installBtn) {
       installBtn.disabled = !check.asset || isDownloading;
-      installBtn.textContent = check.installMode === 'dev' ? '下載新版檔案 (Dev測試)' : '立即下載並更新';
+      installBtn.textContent = check.installMode === 'dev' ? G.t('upd.devInstall') : G.t('upd.install');
     }
 
     modal.classList.remove('hidden');
@@ -51,7 +54,7 @@
     if (!pill || !verEl) return;
     if (check?.hasUpdate) {
       currentCheck = check;
-      verEl.textContent = `v${check.latestVersion}（點擊更新）`;
+      verEl.textContent = G.t('sidebar.update.click', { version: check.latestVersion });
       pill.classList.remove('hidden');
     } else {
       pill.classList.add('hidden');
@@ -67,7 +70,7 @@
     try {
       const res = await window.gsm.checkForUpdates();
       if (!res?.ok || !res.result) {
-        G.showToast(`檢查更新失敗：${res?.error || '未知錯誤'}`, 'error');
+        G.showToast(G.t('upd.checkFailed', { err: res?.error || G.t('common.unknown') }), 'error');
         return;
       }
 
@@ -77,7 +80,7 @@
       if (check.hasUpdate) {
         showUpdateModal(check, res.hasRunningServers);
       } else {
-        G.showToast(`目前 v${check.currentVersion} 已是最新版本`, 'success');
+        G.showToast(G.t('upd.alreadyLatest', { version: check.currentVersion }), 'success');
       }
     } finally {
       if (btnSidebar) btnSidebar.disabled = false;
@@ -126,7 +129,7 @@
         const laterBtn = document.getElementById('btn-upd-later');
         if (btn) {
           btn.disabled = false;
-          btn.textContent = '重試更新';
+          btn.textContent = G.t('upd.retry');
         }
         if (skipBtn) skipBtn.disabled = false;
         if (laterBtn) laterBtn.disabled = false;
@@ -165,9 +168,9 @@
         await window.gsm.skipUpdateVersion(currentCheck.latestVersion);
         updateSidebarBadge(null);
         hideUpdateModal();
-        G.showToast(`已跳過 v${currentCheck.latestVersion} 提醒`, 'info');
+        G.showToast(G.t('upd.skipped', { ver: currentCheck.latestVersion }), 'info');
       } catch (err) {
-        G.showToast(`跳過失敗：${err.message}`, 'error');
+        G.showToast(G.t('upd.skipFailed', { err: G.translateError(err) }), 'error');
       }
     });
 
@@ -188,22 +191,22 @@
       try {
         const res = await window.gsm.downloadAndInstallUpdate();
         if (!res?.ok) {
-          G.showToast(`更新失敗：${res?.error || '未知錯誤'}`, 'error');
+          G.showToast(G.t('upd.failed', { err: res?.error || G.t('common.unknown') }), 'error');
           return;
         }
         if (res.devMode) {
-          G.showToast(`開發模式下載測試完成：${res.filePath}`, 'success');
+          G.showToast(G.t('upd.devDone', { path: res.filePath }), 'success');
           isDownloading = false;
           hideUpdateModal();
         } else {
           stayLocked = Boolean(res.installing);
           if (stayLocked && btn) {
-            btn.textContent = '正在關閉並重啟...';
+            btn.textContent = G.t('upd.restarting');
           }
-          G.showToast('更新檔準備完成，正在關閉並自動重啟 App！', 'success');
+          G.showToast(G.t('upd.started'), 'success');
         }
       } catch (err) {
-        G.showToast(`更新失敗：${err.message}`, 'error');
+        G.showToast(G.t('upd.failed', { err: G.translateError(err) }), 'error');
       } finally {
         if (!stayLocked) {
           isDownloading = false;

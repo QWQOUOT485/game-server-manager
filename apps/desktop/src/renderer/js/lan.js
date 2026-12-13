@@ -1,11 +1,12 @@
 (() => {
   const G = window.GSM_APP;
 
-  const SOURCE_LABEL = {
-    'gsm-peer': 'GSM 節點',
-    'mc-lan': 'MC 區網',
-    'subnet-scan': '網段掃描',
-  };
+  function getSourceLabel(src) {
+    if (src === 'gsm-peer') return G.t('lan.src.gsm-peer');
+    if (src === 'mc-lan') return G.t('lan.src.mc-lan');
+    if (src === 'subnet-scan') return G.t('lan.src.subnet-scan');
+    return src;
+  }
 
   const escapeHtml = G.escapeHtml || ((str) =>
     String(str ?? '')
@@ -25,7 +26,7 @@
   function parsePortsInput() {
     const raw = document.getElementById('lan-scan-ports')?.value || '25565';
     const ports = raw
-      .split(/[,，\s]+/)
+      .split(/[,\uff0c\s]+/)
       .map((s) => Number.parseInt(s.trim(), 10))
       .filter((n) => Number.isInteger(n) && n >= 1 && n <= 65535);
     return ports.length > 0 ? Array.from(new Set(ports)).slice(0, 5) : [25565];
@@ -42,7 +43,7 @@
       keyInput.focus();
       keyInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
-    G.showToast(`已帶入 ${host}:${port}，請輸入對方節點顯示的配對金鑰後點「配對連線」`, 'info');
+    G.showToast(G.t('lan.pairPrompt', { host, port }), 'info');
   }
 
   function renderPairedNodes() {
@@ -52,8 +53,7 @@
     const remoteServers = G.state.remoteServers || [];
 
     if (nodes.length === 0) {
-      grid.innerHTML =
-        '<div class="muted">尚未配對任何遠端電腦機台。請在上方輸入對方 IP 與配對金鑰，或於下方「自動發現」卡片點「配對連線」。</div>';
+      grid.innerHTML = `<div class="muted">${escapeHtml(G.t('lan.noPaired'))}</div>`;
       return;
     }
 
@@ -64,28 +64,28 @@
       const stClass = node.state === 'online' ? 'online' : node.state === 'connecting' ? 'starting' : 'offline';
       const stText =
         node.state === 'online'
-          ? '已連線'
+          ? G.t('lan.stOnline')
           : node.state === 'connecting'
-            ? '連線中'
+            ? G.t('lan.stConnecting')
             : node.state === 'auth_failed'
-              ? '金鑰錯誤'
-              : '離線';
+              ? G.t('lan.stAuthFail')
+              : G.t('lan.stOffline');
 
       const hi = node.hostInfo;
       const hostStats = hi
-        ? `RAM ${hi.memoryUsedMB}/${hi.memoryTotalMB} MB (${hi.memoryPercent}%)${hi.diskFreeGB != null ? ` · 磁碟剩餘 ${hi.diskFreeGB} GB` : ''}`
-        : node.lastError || '等待主機回報資訊...';
+        ? `RAM ${hi.memoryUsedMB}/${hi.memoryTotalMB} MB (${hi.memoryPercent}%)${hi.diskFreeGB != null ? G.t('lan.diskFree', { gb: hi.diskFreeGB }) : ''}`
+        : node.lastError || G.t('lan.waitingHost');
 
-          const fpText = node.fingerprint ? ` · 指紋 ${escapeHtml(node.fingerprint)}` : '';
-          const head = document.createElement('div');
-          head.className = 'lan-peer-head';
-          head.innerHTML = `
-            <div>
-              <div class="lan-peer-title"><span class="dot ${stClass}" style="margin-right:6px;"></span>${escapeHtml(node.name)}</div>
-              <div class="lan-peer-sub">${escapeHtml(node.host)}:${Number(node.port) || 0} · ${escapeHtml(stText)}${node.latencyMs != null ? ` · 延遲 ${Number(node.latencyMs)} ms` : ''}${fpText}</div>
-              <div class="lan-peer-sub" style="margin-top:4px;">${escapeHtml(hostStats)}</div>
-            </div>
-          `;
+      const fpText = node.fingerprint ? G.t('lan.fp', { fp: escapeHtml(node.fingerprint) }) : '';
+      const head = document.createElement('div');
+      head.className = 'lan-peer-head';
+      head.innerHTML = `
+        <div>
+          <div class="lan-peer-title"><span class="dot ${stClass}" style="margin-right:6px;"></span>${escapeHtml(node.name)}</div>
+          <div class="lan-peer-sub">${escapeHtml(node.host)}:${Number(node.port) || 0} · ${escapeHtml(stText)}${node.latencyMs != null ? ` · ${escapeHtml(G.t('metric.latValue', { ms: Number(node.latencyMs) }))}` : ''}${fpText}</div>
+          <div class="lan-peer-sub" style="margin-top:4px;">${escapeHtml(hostStats)}</div>
+        </div>
+      `;
 
       const actionWrap = document.createElement('div');
       actionWrap.className = 'btn-group';
@@ -93,35 +93,35 @@
       const btnReconnect = document.createElement('button');
       btnReconnect.type = 'button';
       btnReconnect.className = 'btn-ghost-sm';
-      btnReconnect.textContent = '重連';
+      btnReconnect.textContent = G.t('lan.reconnect');
       btnReconnect.addEventListener('click', () => {
         void window.gsm.reconnectNode(node.id);
-        G.showToast(`正在重新連線至 ${node.name}...`, 'info');
+        G.showToast(G.t('lan.reconnecting', { name: node.name }), 'info');
       });
 
       const btnShutdown = document.createElement('button');
       btnShutdown.type = 'button';
       btnShutdown.className = 'btn-ghost-sm';
-      btnShutdown.textContent = '全關';
+      btnShutdown.textContent = G.t('lan.shutdownNode');
       btnShutdown.disabled = node.state !== 'online';
       btnShutdown.addEventListener('click', async () => {
-        if (!confirm(`確定要安全存檔並關閉「${node.name}」上的全部伺服器嗎？`)) return;
+        if (!confirm(G.t('lan.confirmNodeStop', { name: node.name }))) return;
         try {
           await window.gsm.shutdownAllOnNode(node.id, 10);
-          G.showToast(`已送出安全關服指令至 ${node.name}`, 'success');
+          G.showToast(G.t('lan.nodeStopSent', { name: node.name }), 'success');
         } catch (err) {
-          G.showToast(`失敗：${err.message}`, 'error');
+          G.showToast(G.t('common.failed', { err: G.translateError(err) }), 'error');
         }
       });
 
       const btnRemove = document.createElement('button');
       btnRemove.type = 'button';
       btnRemove.className = 'btn-ghost-sm';
-      btnRemove.textContent = '解除配對';
+      btnRemove.textContent = G.t('lan.unpair');
       btnRemove.addEventListener('click', async () => {
-        if (!confirm(`確定要解除配對「${node.name}」嗎？`)) return;
+        if (!confirm(G.t('lan.confirmUnpair', { name: node.name }))) return;
         await window.gsm.removeNode(node.id);
-        G.showToast(`已解除配對 ${node.name}`, 'info');
+        G.showToast(G.t('lan.unpaired', { name: node.name }), 'info');
       });
 
       actionWrap.append(btnReconnect, btnShutdown, btnRemove);
@@ -132,7 +132,7 @@
       const serversWrap = document.createElement('div');
       serversWrap.className = 'lan-peer-servers';
       if (nodeServers.length === 0) {
-        serversWrap.innerHTML = '<div class="muted" style="font-size:12px;">此機台目前沒有已設定的伺服器。</div>';
+        serversWrap.innerHTML = `<div class="muted" style="font-size:12px;">${escapeHtml(G.t('lan.nodeNoServers'))}</div>`;
       } else {
         for (const rs of nodeServers) {
           const s = rs.snapshot;
@@ -143,13 +143,13 @@
           row.innerHTML = `
             <div>
               <div style="font-weight:600;font-size:12.5px;">${icon} ${escapeHtml(s.name)}</div>
-              <div class="lan-peer-server-meta">${escapeHtml(s.version || '尚未取得版本')} · ${s.latencyMs != null ? `延遲 ${Number(s.latencyMs)} ms` : escapeHtml(G.STATE_LABEL[st] || st)} · ${Number(s.playerCount) || 0} 人</div>
+              <div class="lan-peer-server-meta">${escapeHtml(s.version || G.t('metric.noVersion'))} · ${s.latencyMs != null ? escapeHtml(G.t('metric.latValue', { ms: Number(s.latencyMs) })) : escapeHtml(G.STATE_LABEL[st] || st)} · ${Number(s.playerCount) || 0} ${escapeHtml(G.t('common.unitPeople'))}</div>
             </div>
           `;
           const openBtn = document.createElement('button');
           openBtn.type = 'button';
           openBtn.className = 'btn-ghost-sm';
-          openBtn.textContent = '進入主控台';
+          openBtn.textContent = G.t('lan.openConsole');
           openBtn.addEventListener('click', async () => {
             await G.selectProfile(rs.remoteId);
             G.switchTab('overview');
@@ -170,11 +170,14 @@
       if (idx >= 0) G.state.profiles[idx] = saved;
       else G.state.profiles.push(saved);
 
-      G.showToast(`已加入遠端監控「${saved.name}」(${saved.network.host}:${saved.network.port})`, 'success');
+      G.showToast(
+        G.t('lan.imported', { name: saved.name, host: saved.network.host, port: saved.network.port }),
+        'success'
+      );
       await G.selectProfile(saved.id);
       G.switchTab('overview');
     } catch (err) {
-      G.showToast(`加入監控失敗：${err.message}`, 'error');
+      G.showToast(G.t('lan.importFail', { err: G.translateError(err) }), 'error');
     }
   }
 
@@ -186,33 +189,36 @@
       const ipsText =
         Array.isArray(snap.localIps) && snap.localIps.length > 0
           ? snap.localIps.join(' / ')
-          : '未偵測到外部 IPv4';
-      localInfo.textContent = `本機：${snap.localHostname || '—'} · 區網 IP：${ipsText}`;
+          : G.t('lan.noIpv4');
+      localInfo.textContent = G.t('lan.localInfo', { host: snap.localHostname || '—', ips: ipsText });
     }
 
     const beaconBadge = document.getElementById('lan-beacon-badge');
     if (beaconBadge) {
-      beaconBadge.textContent = snap.broadcastActive ? '節點廣播：運行中' : '節點廣播：未啟用';
+      beaconBadge.textContent = G.t(snap.broadcastActive ? 'lan.beaconOn' : 'lan.beaconOff');
     }
     const mcLanBadge = document.getElementById('lan-mclan-badge');
     if (mcLanBadge) {
-      mcLanBadge.textContent = snap.mcLanListening ? 'MC 區網監聽：運行中' : 'MC 區網監聽：未啟用';
+      mcLanBadge.textContent = G.t(snap.mcLanListening ? 'lan.mclanOn' : 'lan.mclanOff');
     }
 
     const scanBtn = document.getElementById('btn-lan-scan');
     if (scanBtn) {
       scanBtn.disabled = Boolean(snap.scanning);
-      scanBtn.textContent = snap.scanning ? '掃描中...' : '掃描同網段伺服器';
+      scanBtn.textContent = G.t(snap.scanning ? 'lan.scanning' : 'lan.scanBtn');
     }
 
+    const timeLocale = G.getLocale?.() === 'en' ? 'en-US' : 'zh-TW';
     const lastScanEl = document.getElementById('lan-last-scan');
     if (lastScanEl) {
       if (snap.scanning) {
-        lastScanEl.textContent = '正在併發掃描同網段 IP，請稍候約 1～3 秒...';
+        lastScanEl.textContent = G.t('lan.lastScanActive');
       } else if (snap.lastScanAt) {
-        lastScanEl.textContent = `最後掃描時間：${new Date(snap.lastScanAt).toLocaleTimeString('zh-TW', { hour12: false })}`;
+        lastScanEl.textContent = G.t('lan.lastScanTime', {
+          time: new Date(snap.lastScanAt).toLocaleTimeString(timeLocale, { hour12: false }),
+        });
       } else {
-        lastScanEl.textContent = '尚未執行網段主動掃描';
+        lastScanEl.textContent = G.t('lan.lastScanNone');
       }
     }
 
@@ -220,8 +226,7 @@
     if (peersGrid) {
       const peers = Array.isArray(snap.peers) ? snap.peers : [];
       if (peers.length === 0) {
-        peersGrid.innerHTML =
-          '<div class="muted">目前區網內未發現其他運行 GSM 的電腦。請確認對方已啟動「GSM 接收器節點」並連上同一網路，或直接使用上方手動輸入 IP + 配對金鑰。</div>';
+        peersGrid.innerHTML = `<div class="muted">${escapeHtml(G.t('lan.noPeers'))}</div>`;
       } else {
         peersGrid.innerHTML = '';
         for (const peer of peers) {
@@ -230,12 +235,12 @@
 
           const head = document.createElement('div');
           head.className = 'lan-peer-head';
-          const roleLabel = peer.role === 'agent' ? '接收器節點' : '主控電腦';
+          const roleLabel = G.t(peer.role === 'agent' ? 'lan.roleAgent' : 'lan.roleMaster');
           const info = document.createElement('div');
-          const peerFp = peer.fingerprint ? ` · 指紋 ${escapeHtml(peer.fingerprint)}` : '';
+          const peerFp = peer.fingerprint ? G.t('lan.fp', { fp: escapeHtml(peer.fingerprint) }) : '';
           info.innerHTML = `
-            <div class="lan-peer-title">💻 ${escapeHtml(peer.hostname)} <span class="muted" style="font-weight:400;font-size:11.5px;">(${escapeHtml(roleLabel)} · 未驗證廣播)</span></div>
-            <div class="lan-peer-sub">${escapeHtml(peer.ip)}:${Number(peer.agentPort) || 3456} · v${escapeHtml(peer.appVersion || '—')} · ${peer.peerLatencyMs != null ? `延遲 ${Number(peer.peerLatencyMs)} ms` : '等待量測延遲'}${peerFp}</div>
+            <div class="lan-peer-title">💻 ${escapeHtml(peer.hostname)} <span class="muted" style="font-weight:400;font-size:11.5px;">(${escapeHtml(roleLabel)} · ${escapeHtml(G.t('lan.unverified'))})</span></div>
+            <div class="lan-peer-sub">${escapeHtml(peer.ip)}:${Number(peer.agentPort) || 3456} · v${escapeHtml(peer.appVersion || '—')} · ${peer.peerLatencyMs != null ? escapeHtml(G.t('metric.latValue', { ms: Number(peer.peerLatencyMs) })) : escapeHtml(G.t('lan.waitLatency'))}${peerFp}</div>
           `;
           head.appendChild(info);
 
@@ -245,7 +250,7 @@
           const pairBtn = document.createElement('button');
           pairBtn.type = 'button';
           pairBtn.className = alreadyPaired ? 'btn-ghost-sm' : 'btn btn-primary';
-          pairBtn.textContent = alreadyPaired ? '已配對' : '配對連線';
+          pairBtn.textContent = G.t(alreadyPaired ? 'lan.paired' : 'lan.pairBtn');
           pairBtn.disabled = !peer.agentRunning;
           pairBtn.addEventListener('click', () => {
             openPairPrompt(peer.ip, peer.agentPort || 3456, peer.hostname);
@@ -257,7 +262,7 @@
           serversWrap.className = 'lan-peer-servers';
           const servers = Array.isArray(peer.servers) ? peer.servers : [];
           if (servers.length === 0) {
-            serversWrap.innerHTML = '<div class="muted" style="font-size:12px;">對方目前沒有公開伺服器。</div>';
+            serversWrap.innerHTML = `<div class="muted" style="font-size:12px;">${escapeHtml(G.t('lan.peerNoServers'))}</div>`;
           } else {
             for (const srv of servers) {
               const row = document.createElement('div');
@@ -265,7 +270,9 @@
               const resParts = [];
               if (srv.version) resParts.push(srv.version);
               resParts.push(
-                srv.maxPlayers != null ? `${srv.playerCount}/${srv.maxPlayers} 人` : `${srv.playerCount || 0} 人`
+                srv.maxPlayers != null
+                  ? `${srv.playerCount}/${srv.maxPlayers} ${G.t('common.unitPeople')}`
+                  : `${srv.playerCount || 0} ${G.t('common.unitPeople')}`
               );
               if (srv.memoryMB != null) resParts.push(`${srv.memoryMB} MB`);
               const stateIcon =
@@ -290,14 +297,13 @@
       const list = Array.isArray(snap.discoveredServers) ? snap.discoveredServers : [];
       tbody.innerHTML = '';
       if (list.length === 0) {
-        tbody.innerHTML =
-          '<tr><td colspan="7" class="muted" style="text-align:center;">尚未偵測到任何區網遊戲伺服器，可點選「掃描同網段伺服器」。</td></tr>';
+        tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center;">${escapeHtml(G.t('lan.noServers'))}</td></tr>`;
         return;
       }
 
       for (const srv of list) {
         const tr = document.createElement('tr');
-        const srcText = SOURCE_LABEL[srv.source] || srv.source;
+        const srcText = getSourceLabel(srv.source);
         const playersText =
           srv.playerCount != null
             ? srv.maxPlayers != null
@@ -311,7 +317,7 @@
           <td><span class="lan-source-badge src-${escapeHtml(srv.source)}">${escapeHtml(srcText)}</span></td>
           <td><strong>${stateIcon}${escapeHtml(srv.name)}</strong>${srv.hostLabel ? `<div class="muted" style="font-size:11px;">${escapeHtml(srv.hostLabel)}</div>` : ''}</td>
           <td><code>${escapeHtml(srv.host)}:${Number(srv.port) || 0}</code></td>
-          <td>${escapeHtml(srv.version || '尚未取得版本')}</td>
+          <td>${escapeHtml(srv.version || G.t('metric.noVersion'))}</td>
           <td>${escapeHtml(playersText)}</td>
           <td>${formatLatencyHtml(srv.latencyMs)}</td>
           <td></td>
@@ -321,7 +327,7 @@
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'btn-ghost-sm';
-        btn.textContent = '僅監控狀態';
+        btn.textContent = G.t('lan.monitorOnly');
         btn.addEventListener('click', () => {
           void importRemoteTarget({
             host: srv.host,
@@ -351,7 +357,7 @@
       const pairingKey = keyEl?.value.trim() || '';
       const name = keyEl?.dataset.suggestedName || '';
       if (!host || !pairingKey) {
-        G.showToast('請輸入對方 IP 與配對金鑰', 'error');
+        G.showToast(G.t('lan.pairNeedInput'), 'error');
         return;
       }
       const btn = document.getElementById('btn-pair-node');
@@ -362,21 +368,24 @@
           keyEl.value = '';
           delete keyEl.dataset.suggestedName;
         }
-        G.showToast(`已成功配對機台「${node.name}」(${node.host}:${node.port})`, 'success');
+        G.showToast(
+          G.t('lan.pairOk', { name: node.name, host: node.host, port: node.port }),
+          'success'
+        );
       } catch (err) {
-        G.showToast(`配對失敗：${err.message}`, 'error');
+        G.showToast(G.t('lan.pairFail', { err: G.translateError(err) }), 'error');
       } finally {
         if (btn) btn.disabled = false;
       }
     });
 
     document.getElementById('btn-nodes-shutdown-all')?.addEventListener('click', async () => {
-      if (!confirm('確定要安全存檔並關閉「全部已配對遠端機台」上的所有伺服器嗎？')) return;
+      if (!confirm(G.t('lan.confirmStopAll'))) return;
       try {
         await window.gsm.shutdownAllNodes(10);
-        G.showToast('已對全部已連線機台送出安全關服指令', 'success');
+        G.showToast(G.t('lan.stopAllSent'), 'success');
       } catch (err) {
-        G.showToast(`執行失敗：${err.message}`, 'error');
+        G.showToast(G.t('lan.execFail', { err: G.translateError(err) }), 'error');
       }
     });
 
@@ -385,19 +394,19 @@
       const btn = document.getElementById('btn-lan-scan');
       if (btn) {
         btn.disabled = true;
-        btn.textContent = '掃描中...';
+        btn.textContent = G.t('lan.scanning');
       }
       try {
         const snap = await window.gsm.scanLanSubnet(ports);
         renderLanSnapshot(snap);
         const count = snap?.discoveredServers?.length ?? 0;
-        G.showToast(`區網掃描完成，共偵測到 ${count} 個伺服器`, count > 0 ? 'success' : 'info');
+        G.showToast(G.t('lan.scanDone', { count }), count > 0 ? 'success' : 'info');
       } catch (err) {
-        G.showToast(`掃描失敗：${err.message}`, 'error');
+        G.showToast(G.t('lan.scanFail', { err: G.translateError(err) }), 'error');
       } finally {
         if (btn) {
           btn.disabled = false;
-          btn.textContent = '掃描同網段伺服器';
+          btn.textContent = G.t('lan.scanBtn');
         }
       }
     });

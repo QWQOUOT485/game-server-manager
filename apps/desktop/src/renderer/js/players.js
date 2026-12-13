@@ -7,7 +7,7 @@
     if (!entries || entries.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'muted';
-      empty.textContent = '目前為空';
+      empty.textContent = G.t('common.empty');
       container.appendChild(empty);
       return;
     }
@@ -15,7 +15,7 @@
       const row = document.createElement('div');
       row.className = 'list-entry';
       const nameSpan = document.createElement('span');
-      nameSpan.textContent = item.name || item.uuid || '(未知)';
+      nameSpan.textContent = item.name || item.uuid || G.t('common.unknownName');
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn-ghost-sm';
@@ -35,14 +35,14 @@
     try {
       const res = await window.gsm.runPlayerAction(G.state.activeProfileId, action, playerName);
       if (res && res.ok === false) {
-        G.showToast(res.error || `操作失敗 (${action})`, 'error');
+        G.showToast(res.error || G.t('players.actionFail', { action }), 'error');
         return false;
       }
-      G.showToast(`已對 ${playerName} 執行操作 (${action})`, 'success');
+      G.showToast(G.t('players.actionOk', { name: playerName, action }), 'success');
       await refreshPlayersTab();
       return true;
     } catch (err) {
-      G.showToast(err.message, 'error');
+      G.showToast(G.translateError(err), 'error');
       return false;
     }
   }
@@ -54,23 +54,21 @@
     const hint = document.getElementById('players-status-hint');
 
     if (!profile) {
-      onlineContainer.innerHTML = '<div class="muted">請先選擇伺服器</div>';
+      onlineContainer.innerHTML = `<div class="muted">${G.escapeHtml(G.t('common.selectServer'))}</div>`;
       mcListsContainer.classList.add('hidden');
       return;
     }
 
     const snap = G.getActiveSnapshot();
     const isOnline = snap?.state === 'online' || snap?.state === 'closing';
-    hint.textContent = isOnline
-      ? '可對目前在線玩家執行踢出、白名單與管理員授權'
-      : '伺服器目前未運行；白名單/OP/封禁名單操作需在開服後才可透過主控台指令生效';
+    hint.textContent = G.t(isOnline ? 'players.hintOnline' : 'players.hintOffline');
 
     try {
       const data = await window.gsm.getPlayerLists(profile.id);
       const online = data.onlinePlayers || [];
 
       if (online.length === 0) {
-        onlineContainer.innerHTML = '<div class="muted">目前沒有玩家在線上</div>';
+        onlineContainer.innerHTML = `<div class="muted">${G.escapeHtml(G.t('players.empty'))}</div>`;
       } else {
         onlineContainer.innerHTML = '';
         for (const pl of online) {
@@ -85,9 +83,9 @@
           actions.className = 'btn-group';
           if (profile.adapter === 'minecraft') {
             const btns = [
-              { label: '加白名單', action: 'whitelist_add', cls: 'btn-ghost-sm' },
-              { label: '設為 OP', action: 'op', cls: 'btn-ghost-sm' },
-              { label: '踢出', action: 'kick', cls: 'btn-danger-outline btn-ghost-sm' },
+              { label: G.t('players.addWhitelist'), action: 'whitelist_add', cls: 'btn-ghost-sm' },
+              { label: G.t('players.setOp'), action: 'op', cls: 'btn-ghost-sm' },
+              { label: G.t('players.kick'), action: 'kick', cls: 'btn-danger-outline btn-ghost-sm' },
             ];
             for (const b of btns) {
               const btn = document.createElement('button');
@@ -105,14 +103,14 @@
 
       if (profile.adapter === 'minecraft') {
         mcListsContainer.classList.remove('hidden');
-        renderPlayerListStack('list-whitelist', data.whitelist || [], 'whitelist_remove', '移除');
-        renderPlayerListStack('list-ops', data.ops || [], 'deop', '取消 OP');
-        renderPlayerListStack('list-banned', data.banned || [], 'pardon', '解封');
+        renderPlayerListStack('list-whitelist', data.whitelist || [], 'whitelist_remove', G.t('players.remove'));
+        renderPlayerListStack('list-ops', data.ops || [], 'deop', G.t('players.deop'));
+        renderPlayerListStack('list-banned', data.banned || [], 'pardon', G.t('players.pardon'));
       } else {
         mcListsContainer.classList.add('hidden');
       }
     } catch (err) {
-      G.showToast(`讀取玩家名單失敗：${err.message}`, 'error');
+      G.showToast(G.t('players.loadFail', { err: G.translateError(err) }), 'error');
     }
   }
 

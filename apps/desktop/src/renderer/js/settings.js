@@ -1,23 +1,30 @@
 (() => {
   const G = window.GSM_APP;
 
+  let isProfileDirty = false;
+
   function setProfileDirty(dirty) {
+    isProfileDirty = Boolean(dirty);
     const hint = document.getElementById('pf-dirty-hint');
     if (!hint) return;
-    if (dirty) {
-      hint.textContent = '尚有未儲存的變更';
+    if (isProfileDirty) {
+      hint.textContent = G.t('pf.dirtyUnsaved');
       hint.classList.add('dirty-active');
     } else {
-      hint.textContent = '設定已同步至磁碟';
+      hint.textContent = G.t('pf.dirtySaved');
       hint.classList.remove('dirty-active');
     }
+  }
+
+  function refreshDirtyHint() {
+    setProfileDirty(isProfileDirty);
   }
 
   function populateProfileForm(profile) {
     const isNew = !profile;
     const p = profile || {
       id: `server-${Date.now().toString().slice(-4)}`,
-      name: '新遊戲伺服器',
+      name: G.t('pf.newServerName'),
       adapter: 'minecraft',
       enabled: true,
       publicVisible: true,
@@ -31,7 +38,7 @@
       network: { host: '127.0.0.1', port: 25565, protocol: 'tcp' },
       adapterOptions: {
         defaultShutdownCountdownSec: 30,
-        defaultShutdownMessage: '伺服器即將關閉，請注意保存進度',
+        defaultShutdownMessage: G.t('pf.defaultShutdownMsg'),
       },
       backup: {
         enabled: true,
@@ -44,10 +51,10 @@
         statusChannelId: '',
         announceChannelId: '',
         channelNames: {
-          online: '🟢開-server',
-          starting: '🟠啟動中-server',
-          closing: '🟡關閉中-server',
-          offline: '🔴關-server',
+          online: '🟢online-server',
+          starting: '🟠starting-server',
+          closing: '🟡closing-server',
+          offline: '🔴offline-server',
         },
         notifyOnStart: true,
         notifyOnShutdown: true,
@@ -73,7 +80,7 @@
 
     document.getElementById('pf-countdown').value = p.adapterOptions?.defaultShutdownCountdownSec ?? 30;
     document.getElementById('pf-shutdown-msg').value =
-      p.adapterOptions?.defaultShutdownMessage || '伺服器即將關閉，請注意保存進度';
+      p.adapterOptions?.defaultShutdownMessage || G.t('pf.defaultShutdownMsg');
 
     document.getElementById('pf-backup-sources').value = (p.backup?.sourceDirs || []).join(', ');
     document.getElementById('pf-backup-dir').value = p.backup?.outputDir || '';
@@ -83,13 +90,13 @@
 
     document.getElementById('pf-dc-status-ch').value = p.discord?.statusChannelId || '';
     document.getElementById('pf-dc-announce-ch').value = p.discord?.announceChannelId || '';
-    document.getElementById('pf-dc-name-online').value = p.discord?.channelNames?.online || `🟢開-${p.id}`;
+    document.getElementById('pf-dc-name-online').value = p.discord?.channelNames?.online || `🟢online-${p.id}`;
     document.getElementById('pf-dc-name-starting').value =
-      p.discord?.channelNames?.starting || `🟠啟動中-${p.id}`;
+      p.discord?.channelNames?.starting || `🟠starting-${p.id}`;
     document.getElementById('pf-dc-name-closing').value =
-      p.discord?.channelNames?.closing || `🟡關閉中-${p.id}`;
+      p.discord?.channelNames?.closing || `🟡closing-${p.id}`;
     document.getElementById('pf-dc-name-offline').value =
-      p.discord?.channelNames?.offline || `🔴關-${p.id}`;
+      p.discord?.channelNames?.offline || `🔴offline-${p.id}`;
 
     const setVal = (elId, val) => {
       const el = document.getElementById(elId);
@@ -123,13 +130,13 @@
     const isValidLocalId = /^[a-zA-Z0-9_-]+$/.test(id);
     const isValidRemoteId = /^node::[a-zA-Z0-9_-]+::[a-zA-Z0-9_-]+$/.test(id);
     if (!id || (!isValidLocalId && !isValidRemoteId)) {
-      G.showToast('設定檔 ID 只能包含英數字、底線 (_) 與連字號 (-)', 'error');
+      G.showToast(G.t('pf.errInvalidId'), 'error');
       return null;
     }
     const shortId = G.isRemoteServerId(id) ? id.split('::')[2] || id : id;
     const name = document.getElementById('pf-name').value.trim();
     if (!name) {
-      G.showToast('請輸入伺服器顯示名稱', 'error');
+      G.showToast(G.t('pf.errNeedName'), 'error');
       return null;
     }
     const hostValue = document.getElementById('pf-host').value.trim() || '127.0.0.1';
@@ -137,7 +144,7 @@
     const workingDir = document.getElementById('pf-workdir').value.trim();
     const executable = document.getElementById('pf-exe').value.trim();
     if (!isRemoteHost && (!workingDir || !executable)) {
-      G.showToast('請填寫伺服器工作目錄與執行檔路徑', 'error');
+      G.showToast(G.t('pf.errNeedPaths'), 'error');
       return null;
     }
 
@@ -189,10 +196,10 @@
         statusChannelId: document.getElementById('pf-dc-status-ch').value.trim(),
         announceChannelId: document.getElementById('pf-dc-announce-ch').value.trim(),
         channelNames: {
-          online: document.getElementById('pf-dc-name-online').value.trim() || `🟢開-${shortId}`,
-          starting: document.getElementById('pf-dc-name-starting').value.trim() || `🟠啟動中-${shortId}`,
-          closing: document.getElementById('pf-dc-name-closing').value.trim() || `🟡關閉中-${shortId}`,
-          offline: document.getElementById('pf-dc-name-offline').value.trim() || `🔴關-${shortId}`,
+          online: document.getElementById('pf-dc-name-online').value.trim() || `🟢online-${shortId}`,
+          starting: document.getElementById('pf-dc-name-starting').value.trim() || `🟠starting-${shortId}`,
+          closing: document.getElementById('pf-dc-name-closing').value.trim() || `🟡closing-${shortId}`,
+          offline: document.getElementById('pf-dc-name-offline').value.trim() || `🔴offline-${shortId}`,
         },
         notifyOnStart: existing?.discord?.notifyOnStart ?? true,
         notifyOnShutdown: existing?.discord?.notifyOnShutdown ?? true,
@@ -224,11 +231,11 @@
       const saved = await window.gsm.upsertProfile(payload);
       G.syncUpsertedProfile(saved);
 
-      G.showToast(`設定檔「${saved.name}」已儲存`, 'success');
+      G.showToast(G.t('pf.saved', { name: saved.name }), 'success');
       await G.selectProfile(saved.id);
       return saved;
     } catch (err) {
-      G.showToast(`儲存失敗：${err.message}`, 'error');
+      G.showToast(G.t('common.saveFailed', { err: G.translateError(err) }), 'error');
       return null;
     }
   }
@@ -351,9 +358,9 @@
     const usernameInput = document.getElementById('dc-app-username');
     const bioInput = document.getElementById('dc-app-bio');
 
-    if (nameEl) nameEl.textContent = usernameInput?.value.trim() || 'Discord 機器人';
+    if (nameEl) nameEl.textContent = usernameInput?.value.trim() || G.t('sidebar.discord');
     const bioText = bioInput?.value || '';
-    if (bioEl) bioEl.textContent = bioText || '（尚未設定簡介）';
+    if (bioEl) bioEl.textContent = bioText || G.t('dc.bioEmpty');
     if (countEl) countEl.textContent = `${bioText.length} / 400`;
 
     const avatarSrc =
@@ -393,10 +400,10 @@
     const res = await window.gsm.getDiscordBotProfile(token || undefined);
     if (!res?.ok || !res.profile) {
       if (statusEl) {
-        statusEl.textContent = res?.error || '尚未讀取機器人資料';
+        statusEl.textContent = res?.error || G.t('dc.notLoaded');
       }
       if (!silent) {
-        G.showToast(`讀取機器人外觀失敗：${res?.error || '未知錯誤'}`, 'error');
+        G.showToast(G.t('dc.loadFail', { err: res?.error || G.t('common.unknown') }), 'error');
       }
       return;
     }
@@ -414,13 +421,13 @@
 
     const avatarLabel = document.getElementById('dc-avatar-file-label');
     const bannerLabel = document.getElementById('dc-banner-file-label');
-    if (avatarLabel) avatarLabel.textContent = p.avatarHash ? '使用目前線上頭像' : '尚未設定頭像';
-    if (bannerLabel) bannerLabel.textContent = p.bannerHash ? '使用目前線上橫幅' : '尚未設定橫幅';
+    if (avatarLabel) avatarLabel.textContent = G.t(p.avatarHash ? 'dc.avatarOnline' : 'dc.avatarUnset');
+    if (bannerLabel) bannerLabel.textContent = G.t(p.bannerHash ? 'dc.bannerOnline' : 'dc.bannerUnset');
     if (statusEl) statusEl.textContent = `App ID: ${p.id || '—'}`;
 
     renderBotAppearancePreview();
     if (!silent) {
-      G.showToast(`已載入機器人「${p.username}」目前外觀`, 'success');
+      G.showToast(G.t('dc.loaded', { name: p.username }), 'success');
     }
   }
 
@@ -464,25 +471,25 @@
       try {
         const res = await window.gsm.testDiscordChannelSync(saved.id);
         if (res?.ok) {
-          G.showToast(`Discord 頻道名稱已同步為：${res.channelName}`, 'success');
+          G.showToast(G.t('pf.dcSynced', { name: res.channelName }), 'success');
         } else {
-          G.showToast(`Discord 同步失敗：${res?.error || '未知錯誤'}`, 'error');
+          G.showToast(G.t('pf.dcSyncFail', { err: G.translateError(res?.error || G.t('common.unknown')) }), 'error');
         }
       } catch (err) {
-        G.showToast(`Discord 同步失敗：${err.message}`, 'error');
+        G.showToast(G.t('pf.dcSyncFail', { err: G.translateError(err) }), 'error');
       }
     });
 
     document.getElementById('btn-delete-profile').addEventListener('click', async () => {
       const p = G.getActiveProfile();
       if (!p) return;
-      if (!confirm(`確定要刪除伺服器設定檔「${p.name}」嗎？（不會刪除伺服器本體檔案）`)) return;
+      if (!confirm(G.t('pf.confirmDelete', { name: p.name }))) return;
       try {
         await window.gsm.deleteProfile(p.id, { deleteFiles: false });
-        G.showToast(`已刪除設定檔「${p.name}」`, 'success');
+        G.showToast(G.t('pf.deleted', { name: p.name }), 'success');
         await G.afterProfileRemoved(p.id);
       } catch (err) {
-        G.showToast(err.message, 'error');
+        G.showToast(G.translateError(err), 'error');
       }
     });
 
@@ -493,14 +500,14 @@
     });
 
     document.getElementById('btn-regen-agent-key')?.addEventListener('click', async () => {
-      if (!confirm('重設本機配對金鑰後，已連線的其他主控電腦需重新配對，確定重設？')) return;
+      if (!confirm(G.t('gl.confirmRegenKey'))) return;
       try {
         const next = await window.gsm.regenerateAgentKey();
         const input = document.getElementById('gl-agent-key');
         if (input) input.value = next;
-        G.showToast(`已產生新配對金鑰：${next}`, 'success');
+        G.showToast(G.t('gl.regenKeyOk', { key: next }), 'success');
       } catch (err) {
-        G.showToast(`重設金鑰失敗：${err.message}`, 'error');
+        G.showToast(G.t('gl.regenKeyFail', { err: G.translateError(err) }), 'error');
       }
     });
 
@@ -508,10 +515,10 @@
       e.preventDefault();
       try {
         await saveGlobalSettingsWithTheme();
-        G.showToast('全域整合設定已儲存並即時套用', 'success');
+        G.showToast(G.t('gl.saved'), 'success');
         void loadDiscordBotAppearance(true);
       } catch (err) {
-        G.showToast(`套用失敗：${err.message}`, 'error');
+        G.showToast(G.t('common.applyFailed', { err: G.translateError(err) }), 'error');
       }
     });
 
@@ -525,31 +532,31 @@
     document.getElementById('btn-dc-pick-avatar')?.addEventListener('click', async () => {
       const picked = await window.gsm.pickImageDataUri();
       if (!picked?.ok) {
-        if (picked?.error) G.showToast(picked.error, 'error');
+        if (picked?.error) G.showToast(G.translateError(picked.error), 'error');
         return;
       }
       botAppearanceDraft.avatarDataUri = picked.dataUri;
       const label = document.getElementById('dc-avatar-file-label');
-      if (label) label.textContent = `待套用：${picked.fileName}`;
+      if (label) label.textContent = G.t('dc.pendingFile', { name: picked.fileName });
       renderBotAppearancePreview();
     });
 
     document.getElementById('btn-dc-pick-banner')?.addEventListener('click', async () => {
       const picked = await window.gsm.pickImageDataUri();
       if (!picked?.ok) {
-        if (picked?.error) G.showToast(picked.error, 'error');
+        if (picked?.error) G.showToast(G.translateError(picked.error), 'error');
         return;
       }
       botAppearanceDraft.bannerDataUri = picked.dataUri;
       const label = document.getElementById('dc-banner-file-label');
-      if (label) label.textContent = `待套用：${picked.fileName}`;
+      if (label) label.textContent = G.t('dc.pendingFile', { name: picked.fileName });
       renderBotAppearancePreview();
     });
 
     document.getElementById('btn-dc-clear-banner')?.addEventListener('click', () => {
       botAppearanceDraft.bannerDataUri = null;
       const label = document.getElementById('dc-banner-file-label');
-      if (label) label.textContent = '待套用：清除目前橫幅';
+      if (label) label.textContent = G.t('dc.bannerClearPending');
       renderBotAppearancePreview();
     });
 
@@ -572,7 +579,7 @@
       try {
         const res = await window.gsm.updateDiscordBotProfile(payload, token || undefined);
         if (!res?.ok || !res.profile) {
-          G.showToast(`套用外觀失敗：${res?.error || '未知錯誤'}`, 'error');
+          G.showToast(G.t('dc.applyFail', { err: res?.error || G.t('common.unknown') }), 'error');
           return;
         }
         botAppearanceDraft.avatarDataUri = undefined;
@@ -582,11 +589,11 @@
 
         const avatarLabel = document.getElementById('dc-avatar-file-label');
         const bannerLabel = document.getElementById('dc-banner-file-label');
-        if (avatarLabel) avatarLabel.textContent = res.profile.avatarHash ? '已更新線上頭像' : '尚未設定頭像';
-        if (bannerLabel) bannerLabel.textContent = res.profile.bannerHash ? '已更新線上橫幅' : '尚未設定橫幅';
+        if (avatarLabel) avatarLabel.textContent = G.t(res.profile.avatarHash ? 'dc.avatarUpdated' : 'dc.avatarUnset');
+        if (bannerLabel) bannerLabel.textContent = G.t(res.profile.bannerHash ? 'dc.bannerUpdated' : 'dc.bannerUnset');
 
         renderBotAppearancePreview();
-        G.showToast('Discord 機器人外觀已成功更新！', 'success');
+        G.showToast(G.t('dc.applied'), 'success');
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -606,9 +613,9 @@
     document.getElementById('btn-dc-save-colors')?.addEventListener('click', async () => {
       try {
         await saveGlobalSettingsWithTheme();
-        G.showToast('Discord 狀態卡片主題配色已儲存並套用！', 'success');
+        G.showToast(G.t('dc.colorsSaved'), 'success');
       } catch (err) {
-        G.showToast(`儲存配色失敗：${err.message}`, 'error');
+        G.showToast(G.t('dc.colorsFail', { err: G.translateError(err) }), 'error');
       }
     });
 
@@ -618,18 +625,18 @@
         const res = await window.gsm.detectSteamCmd(customPath || undefined, G.state.activeProfileId || undefined);
         const hintEl = document.getElementById('steam-status-hint');
         if (res.found) {
-          if (hintEl) hintEl.textContent = `已偵測到 SteamCMD：${res.executablePath}`;
+          if (hintEl) hintEl.textContent = G.t('pf.steamFound', { path: res.executablePath });
           if (!customPath) {
             const input = document.getElementById('pf-steam-cmdpath');
             if (input) input.value = res.executablePath;
           }
-          G.showToast(`已找到 SteamCMD：${res.executablePath}`, 'success');
+          G.showToast(G.t('pf.steamFound', { path: res.executablePath }), 'success');
         } else {
-          if (hintEl) hintEl.textContent = `未找到 SteamCMD（可放置於 tools/steamcmd/steamcmd.exe 或填入完整路徑）`;
-          G.showToast('找不到 SteamCMD，請先確認目標電腦安裝路徑', 'error');
+          if (hintEl) hintEl.textContent = G.t('pf.steamNotFound');
+          G.showToast(G.t('pf.steamNotFoundToast'), 'error');
         }
       } catch (err) {
-        G.showToast(`偵測失敗：${err.message}`, 'error');
+        G.showToast(G.t('pf.steamDetectFail', { err: G.translateError(err) }), 'error');
       }
     });
 
@@ -637,25 +644,25 @@
       const saved = await saveProfileFromForm();
       if (!saved) return;
       if (!saved.steamUpdate?.appId) {
-        G.showToast('請先填入有效的 Steam AppID', 'error');
+        G.showToast(G.t('pf.steamNeedAppId'), 'error');
         return;
       }
       const btn = document.getElementById('btn-steam-update');
       const hintEl = document.getElementById('steam-status-hint');
       if (btn) btn.disabled = true;
-      if (hintEl) hintEl.textContent = `正在執行 AppID ${saved.steamUpdate.appId} 更新（過程即時寫入主控台）...`;
+      if (hintEl) hintEl.textContent = G.t('pf.steamRunning', { appId: saved.steamUpdate.appId });
       try {
         const res = await window.gsm.runSteamUpdate(saved.id);
         if (res.ok) {
-          if (hintEl) hintEl.textContent = `SteamCMD 更新完成 (AppID: ${res.appId})`;
-          G.showToast(`SteamCMD 更新完成 (AppID: ${res.appId})`, 'success');
+          if (hintEl) hintEl.textContent = G.t('pf.steamDone', { appId: res.appId });
+          G.showToast(G.t('pf.steamDone', { appId: res.appId }), 'success');
         } else {
-          if (hintEl) hintEl.textContent = `SteamCMD 結束 (exit code: ${res.exitCode})`;
-          G.showToast(`SteamCMD 更新異常 (code: ${res.exitCode})`, 'error');
+          if (hintEl) hintEl.textContent = G.t('pf.steamExit', { code: res.exitCode });
+          G.showToast(G.t('pf.steamErrToast', { code: res.exitCode }), 'error');
         }
       } catch (err) {
-        if (hintEl) hintEl.textContent = `更新失敗：${err.message}`;
-        G.showToast(`SteamCMD 更新失敗：${err.message}`, 'error');
+        if (hintEl) hintEl.textContent = G.t('pf.steamFail', { err: G.translateError(err) });
+        G.showToast(G.t('pf.steamFail', { err: G.translateError(err) }), 'error');
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -664,6 +671,7 @@
 
   Object.assign(G, {
     setProfileDirty,
+    refreshDirtyHint,
     populateProfileForm,
     saveProfileFromForm,
     loadGlobalForm,

@@ -1,15 +1,15 @@
 window.GSM_APP = {
   STATE_LABEL: {
-    online: '運行中',
-    starting: '啟動載入中',
-    closing: '關閉倒數中',
-    offline: '離線',
+    online: 'Online',
+    starting: 'Starting',
+    closing: 'Closing',
+    offline: 'Offline',
   },
 
   TRIGGER_LABEL: {
-    manual: '手動備份',
-    scheduled: '排程備份',
-    'pre-shutdown': '關服前自動',
+    manual: 'Manual Backup',
+    scheduled: 'Scheduled Backup',
+    'pre-shutdown': 'Pre-Shutdown',
   },
 
   state: {

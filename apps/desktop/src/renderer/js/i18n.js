@@ -79,6 +79,10 @@
       const key = el.getAttribute('data-i18n-title');
       if (key) el.setAttribute('title', t(key));
     });
+    root.querySelectorAll('[data-i18n-aria]').forEach((el) => {
+      const key = el.getAttribute('data-i18n-aria');
+      if (key) el.setAttribute('aria-label', t(key));
+    });
 
     const langBtn = document.getElementById('btn-toggle-lang');
     if (langBtn) {
@@ -98,10 +102,22 @@
     if (syncMain && window.gsm?.setLocale) {
       void window.gsm.setLocale(currentLocale).catch(() => undefined);
     }
+    G.syncPerfLabels?.();
     G.renderSidebar?.();
     G.renderHeaderAndMetrics?.();
     G.renderQuickCommands?.();
-    G.renderPairedNodes?.();
+    G.refreshDirtyHint?.();
+    if (document.getElementById('tab-players')?.classList.contains('active')) {
+      void G.refreshPlayersTab?.();
+    } else if (document.getElementById('tab-backups')?.classList.contains('active')) {
+      void G.refreshBackups?.();
+    } else if (document.getElementById('tab-files')?.classList.contains('active')) {
+      void G.refreshFilesTab?.();
+    } else if (document.getElementById('tab-telemetry')?.classList.contains('active')) {
+      void G.refreshTelemetryTab?.();
+    } else if (document.getElementById('tab-lan')?.classList.contains('active')) {
+      void G.refreshLanTab?.();
+    }
   }
 
   syncLabels();

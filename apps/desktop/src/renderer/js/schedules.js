@@ -9,19 +9,19 @@
     const cronInput = document.createElement('input');
     cronInput.type = 'text';
     cronInput.className = 'bc-cron';
-    cronInput.placeholder = 'Cron (如 */30 * * * *)';
+    cronInput.placeholder = G.t('sched.bcCronPh');
     cronInput.value = cron;
 
     const msgInput = document.createElement('input');
     msgInput.type = 'text';
     msgInput.className = 'bc-msg';
-    msgInput.placeholder = '廣播公告內容...';
+    msgInput.placeholder = G.t('sched.bcMsgPh');
     msgInput.value = message;
 
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'btn-ghost-sm';
-    delBtn.textContent = '刪除';
+    delBtn.textContent = G.t('common.delete');
     delBtn.onclick = () => row.remove();
 
     row.append(cronInput, msgInput, delBtn);
@@ -36,7 +36,7 @@
     document.getElementById('sc-restart-cron').value = sched.restartCron || '';
     document.getElementById('sc-restart-sec').value = sched.restartCountdownSec ?? 60;
     document.getElementById('sc-restart-msg').value =
-      sched.restartMessage || '排程自動重啟，請盡快下線保存進度';
+      sched.restartMessage || G.t('sched.defaultRestartMsg');
 
     const container = document.getElementById('sc-broadcast-list');
     container.innerHTML = '';
@@ -102,9 +102,9 @@
         const saved = await window.gsm.upsertProfile(updated);
         G.syncUpsertedProfile(saved);
         populateScheduleForm(saved);
-        G.showToast('排程設定已儲存並立即生效', 'success');
+        G.showToast(G.t('sched.saved'), 'success');
       } catch (err) {
-        G.showToast(`儲存排程失敗：${err.message}`, 'error');
+        G.showToast(G.t('sched.saveFail', { err: G.translateError(err) }), 'error');
       }
     });
   }

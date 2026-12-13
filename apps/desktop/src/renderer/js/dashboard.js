@@ -52,7 +52,7 @@
       confirmBtn.disabled = false;
     }
 
-    confirmBtn.textContent = cfg.confirmLabel || '確認執行';
+    confirmBtn.textContent = cfg.confirmLabel || G.t('btn.confirm');
     confirmBtn.className = `btn ${cfg.confirmClass || 'btn-danger'}`;
     modal.classList.remove('hidden');
   }
@@ -89,67 +89,72 @@
 
     if (isRemote) {
       items.push({
-        label: '🔌 斷開機台連線',
-        sub: `暫停連線「${item.nodeName}」，保留配對可隨時重連`,
+        label: G.t('menu.disconnectNode'),
+        sub: G.t('menu.disconnectNodeSub', { name: item.nodeName }),
         onClick: async () => {
           try {
             await window.gsm.disconnectNode(item.nodeId);
-            G.showToast(`已斷開機台「${item.nodeName}」連線`, 'info');
+            G.showToast(G.t('toast.nodeDisconnected', { name: item.nodeName }), 'info');
           } catch (err) {
-            G.showToast(`斷開失敗：${err.message}`, 'error');
+            G.showToast(G.t('toast.disconnectFailed', { err: G.translateError(err) }), 'error');
           }
         },
       });
       items.push({
-        label: '🔗 解除配對機台',
-        sub: `斷開並從機台看板移除「${item.nodeName}」`,
+        label: G.t('menu.unpairNode'),
+        sub: G.t('menu.unpairNodeSub', { name: item.nodeName }),
         onClick: () => {
           openServerActionModal({
-            title: `解除配對機台「${item.nodeName}」？`,
-            desc: '將斷開連線並從機台看板移除此電腦，不會影響對方電腦上的任何伺服器與檔案。',
-            confirmLabel: '確認解除配對',
+            title: G.t('menu.unpairNodeTitle', { name: item.nodeName }),
+            desc: G.t('menu.unpairNodeDesc'),
+            confirmLabel: G.t('menu.unpairNodeConfirm'),
             confirmClass: 'btn-warning',
             onConfirm: async () => {
               await window.gsm.removeNode(item.nodeId);
-              G.showToast(`已解除配對「${item.nodeName}」`, 'info');
+              G.showToast(G.t('toast.nodeUnpaired', { name: item.nodeName }), 'info');
             },
           });
         },
       });
       items.push({ divider: true });
       items.push({
-        label: '📋 刪除託管',
-        sub: '移除遠端設定檔，保留伺服器本體檔案',
+        label: G.t('menu.deleteRemoteHosting'),
+        sub: G.t('menu.deleteRemoteHostingSub'),
         onClick: () => {
           openServerActionModal({
-            title: `刪除遠端託管「${p.name}」？`,
-            desc: `將移除遠端機台「${item.nodeName}」上的此伺服器設定檔，但不會刪除伺服器資料夾與世界存檔。`,
-            confirmLabel: '確認刪除託管',
+            title: G.t('menu.deleteRemoteHostingTitle', { name: p.name }),
+            desc: G.t('menu.deleteRemoteHostingDesc', { node: item.nodeName }),
+            confirmLabel: G.t('menu.deleteHostingConfirm'),
             confirmClass: 'btn-warning',
             onConfirm: async () => {
               await window.gsm.deleteProfile(item.remoteId, { deleteFiles: false });
-              G.showToast(`已刪除遠端託管「${p.name}」`, 'success');
+              G.showToast(G.t('toast.remoteHostingDeleted', { name: p.name }), 'success');
               await afterProfileRemoved(item.remoteId);
             },
           });
         },
       });
       items.push({
-        label: '🗑️ 刪除伺服器檔案',
-        sub: workingDir ? '永久刪除遠端伺服器資料夾與設定' : '未設定遠端工作目錄，無法刪除檔案',
+        label: G.t('menu.deleteFiles'),
+        sub: workingDir ? G.t('menu.deleteRemoteFilesSub') : G.t('menu.deleteRemoteFilesNoDir'),
         danger: true,
         disabled: !workingDir,
         onClick: () => {
           openServerActionModal({
-            title: `永久刪除遠端伺服器檔案「${p.name}」？`,
-            desc: `此操作將永久刪除遠端電腦「${item.nodeName}」上的整個伺服器資料夾與設定檔，且無法復原！`,
-            pathText: `目標機台：${item.nodeName} (${item.nodeHost}:${item.nodePort})\n刪除路徑：${workingDir}`,
+            title: G.t('menu.deleteRemoteFilesTitle', { name: p.name }),
+            desc: G.t('menu.deleteRemoteFilesDesc', { node: item.nodeName }),
+            pathText: G.t('menu.deleteRemoteFilesPath', {
+              node: item.nodeName,
+              host: item.nodeHost,
+              port: item.nodePort,
+              path: workingDir,
+            }),
             requireCheck: true,
-            confirmLabel: '永久刪除檔案',
+            confirmLabel: G.t('menu.deleteFilesConfirm'),
             confirmClass: 'btn-danger',
             onConfirm: async () => {
               await window.gsm.deleteProfile(item.remoteId, { deleteFiles: true });
-              G.showToast(`已刪除遠端伺服器檔案「${p.name}」`, 'success');
+              G.showToast(G.t('toast.remoteFilesDeleted', { name: p.name }), 'success');
               await afterProfileRemoved(item.remoteId);
             },
           });
@@ -163,11 +168,11 @@
       items.push(
         isEnabled
           ? {
-              label: '🔌 斷開連線',
-              sub: '暫停監控與自動連線，保留設定與檔案',
+              label: G.t('menu.disconnect'),
+              sub: G.t('menu.disconnectSub'),
               onClick: async () => {
                 if (snap?.managedByApp && st !== 'offline') {
-                  G.showToast('伺服器正在由 App 託管運行中，請先安全關服再斷開連線', 'error');
+                  G.showToast(G.t('menu.disconnectRunningErr'), 'error');
                   return;
                 }
                 try {
@@ -179,15 +184,15 @@
                   }
                   G.renderSidebar();
                   G.renderHeaderAndMetrics();
-                  G.showToast(`已斷開「${p.name}」連線`, 'info');
+                  G.showToast(G.t('toast.localDisconnected', { name: p.name }), 'info');
                 } catch (err) {
-                  G.showToast(`斷開失敗：${err.message}`, 'error');
+                  G.showToast(G.t('toast.disconnectFailed', { err: G.translateError(err) }), 'error');
                 }
               },
             }
           : {
-              label: '🔌 重新連線',
-              sub: '恢復監控與狀態探測',
+              label: G.t('menu.reconnect'),
+              sub: G.t('menu.reconnectSub'),
               onClick: async () => {
                 try {
                   const saved = await window.gsm.upsertProfile({ ...p, enabled: true });
@@ -198,25 +203,25 @@
                   }
                   G.renderSidebar();
                   G.renderHeaderAndMetrics();
-                  G.showToast(`已重新連線「${p.name}」`, 'success');
+                  G.showToast(G.t('toast.localReconnected', { name: p.name }), 'success');
                 } catch (err) {
-                  G.showToast(`重新連線失敗：${err.message}`, 'error');
+                  G.showToast(G.t('toast.reconnectFailed', { err: G.translateError(err) }), 'error');
                 }
               },
             }
       );
       items.push({
-        label: '📋 刪除託管',
-        sub: '僅移除清單設定檔，保留本機檔案',
+        label: G.t('menu.deleteHosting'),
+        sub: G.t('menu.deleteHostingSub'),
         onClick: () => {
           openServerActionModal({
-            title: `刪除託管「${p.name}」？`,
-            desc: '將從左側清單移除此伺服器設定檔，但不會刪除本機上的伺服器資料夾與世界存檔。',
-            confirmLabel: '確認刪除託管',
+            title: G.t('menu.deleteHostingTitle', { name: p.name }),
+            desc: G.t('menu.deleteHostingDesc'),
+            confirmLabel: G.t('menu.deleteHostingConfirm'),
             confirmClass: 'btn-warning',
             onConfirm: async () => {
               await window.gsm.deleteProfile(p.id, { deleteFiles: false });
-              G.showToast(`已刪除託管「${p.name}」`, 'success');
+              G.showToast(G.t('toast.hostingDeleted', { name: p.name }), 'success');
               await afterProfileRemoved(p.id);
             },
           });
@@ -224,20 +229,20 @@
       });
       items.push({ divider: true });
       items.push({
-        label: '🗑️ 刪除伺服器檔案',
-        sub: '永久刪除本機伺服器資料夾與設定檔',
+        label: G.t('menu.deleteFiles'),
+        sub: G.t('menu.deleteLocalFilesSub'),
         danger: true,
         onClick: () => {
           openServerActionModal({
-            title: `永久刪除伺服器檔案「${p.name}」？`,
-            desc: '此操作將永久刪除整個伺服器資料夾（包含世界存檔、模組與設定檔），且無法復原！',
-            pathText: `目標主機：本機電腦\n刪除路徑：${workingDir}`,
+            title: G.t('menu.deleteLocalFilesTitle', { name: p.name }),
+            desc: G.t('menu.deleteLocalFilesDesc'),
+            pathText: G.t('menu.deleteLocalFilesPath', { path: workingDir }),
             requireCheck: true,
-            confirmLabel: '永久刪除檔案',
+            confirmLabel: G.t('menu.deleteFilesConfirm'),
             confirmClass: 'btn-danger',
             onConfirm: async () => {
               await window.gsm.deleteProfile(p.id, { deleteFiles: true });
-              G.showToast(`已刪除伺服器檔案與託管「${p.name}」`, 'success');
+              G.showToast(G.t('toast.filesDeleted', { name: p.name }), 'success');
               await afterProfileRemoved(p.id);
             },
           });
@@ -246,27 +251,27 @@
       return items;
     }
 
-    // 本機純遠端監控檔（例如 LAN 掃描匯入，無 workingDir）
+    // Monitor-only local profile (e.g. LAN scan import, no workingDir)
     items.push({
-      label: '🔌 斷開連線',
-      sub: '移除此遠端監控項目，不影響對方主機',
+      label: G.t('menu.disconnect'),
+      sub: G.t('menu.disconnectMonitorSub'),
       onClick: () => {
         openServerActionModal({
-          title: `斷開並移除遠端監控「${p.name}」？`,
-          desc: '將移除此本機遠端監控設定檔，不會影響對方電腦上的伺服器或檔案。',
-          confirmLabel: '確認斷開',
+          title: G.t('menu.disconnectMonitorTitle', { name: p.name }),
+          desc: G.t('menu.disconnectMonitorDesc'),
+          confirmLabel: G.t('menu.disconnectMonitorConfirm'),
           confirmClass: 'btn-warning',
           onConfirm: async () => {
             await window.gsm.deleteProfile(p.id, { deleteFiles: false });
-            G.showToast(`已斷開遠端監控「${p.name}」`, 'info');
+            G.showToast(G.t('toast.monitorDisconnected', { name: p.name }), 'info');
             await afterProfileRemoved(p.id);
           },
         });
       },
     });
     items.push({
-      label: '🗑️ 刪除伺服器檔案',
-      sub: '純遠端監控，無本機伺服器資料夾',
+      label: G.t('menu.deleteFiles'),
+      sub: G.t('menu.deleteMonitorDisabledSub'),
       danger: true,
       disabled: true,
     });
@@ -360,8 +365,8 @@
       const menuBtn = document.createElement('button');
       menuBtn.type = 'button';
       menuBtn.className = `profile-menu-btn ${openMenuTargetId === p.id ? 'menu-open' : ''}`;
-      menuBtn.title = '更多操作';
-      menuBtn.setAttribute('aria-label', '更多操作');
+      menuBtn.title = G.t('sidebar.moreActions');
+      menuBtn.setAttribute('aria-label', G.t('sidebar.moreActions'));
       menuBtn.textContent = '⋮';
       menuBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -381,9 +386,9 @@
       const subEl = document.createElement('div');
       subEl.className = 'profile-item-sub';
       const playerInfo = isDisabled
-        ? (G.t ? G.t('sidebar.disconnected') : '已斷開連線')
+        ? G.t('sidebar.disconnected')
         : st === 'online' || st === 'closing'
-          ? (G.t ? G.t('sidebar.onlinePlayers', { count: snap?.playerCount ?? 0 }) : `${snap?.playerCount ?? 0} 人線上`)
+          ? G.t('sidebar.onlinePlayers', { count: snap?.playerCount ?? 0 })
           : G.STATE_LABEL[st];
       subEl.textContent = isRemote
         ? `${item.nodeName} · ${playerInfo}`
@@ -426,14 +431,14 @@
       const empty = document.createElement('div');
       empty.className = 'muted';
       empty.style.padding = '12px 4px';
-      empty.textContent = G.t ? G.t('sidebar.empty') : '尚未設定任何伺服器，請點上方「＋ 新增」或至「機台看板」配對遠端電腦。';
+      empty.textContent = G.t('sidebar.empty');
       list.appendChild(empty);
     } else {
       if (G.state.profiles.length > 0) {
-        renderSidebarGroup(list, G.t ? G.t('sidebar.group.local') : '本機伺服器', G.state.profiles, false);
+        renderSidebarGroup(list, G.t('sidebar.group.local'), G.state.profiles, false);
       }
       if (remoteServers.length > 0) {
-        renderSidebarGroup(list, G.t ? G.t('sidebar.group.remote') : '遠端電腦機台', remoteServers, true);
+        renderSidebarGroup(list, G.t('sidebar.group.remote'), remoteServers, true);
       }
     }
 
@@ -446,18 +451,21 @@
     if (agentDetail) {
       agentDetail.textContent =
         nodeCount > 0
-          ? `已配對 ${onlineNodes}/${nodeCount} 台 · 本機埠 ${agent.port || 3456}`
+          ? G.t('sidebar.agent.paired', {
+              online: onlineNodes,
+              total: nodeCount,
+              port: agent.port || 3456,
+            })
           : agent.running
-            ? `Port ${agent.port || 3456}（待連線）`
-            : '未啟動';
+            ? G.t('sidebar.agent.portIdle', { port: agent.port || 3456 })
+            : G.t('sidebar.agent.stopped');
     }
 
     const dc = G.state.services.discordBot || {};
     document.getElementById('discord-dot').className = `dot ${dc.running ? 'online' : 'offline'}`;
-    const isEn = G.getLocale?.() === 'en';
     document.getElementById('discord-detail').textContent = dc.running
-      ? dc.tag || (isEn ? 'Online' : '已上線')
-      : dc.error || (G.t ? G.t('sidebar.discord.disabled') : '未啟用');
+      ? dc.tag || G.t('sidebar.discord.online')
+      : dc.error || G.t('sidebar.discord.disabled');
   }
 
   function renderHeaderAndMetrics() {
@@ -477,17 +485,15 @@
     const btnStop = document.getElementById('btn-stop');
 
     if (!profile || G.state.isNewDraft) {
-      nameEl.textContent = G.state.isNewDraft ? '新增伺服器設定檔' : '尚未選擇伺服器';
+      nameEl.textContent = G.t(G.state.isNewDraft ? 'topbar.newDraftTitle' : 'topbar.noSelection');
       pillEl.className = 'state-pill offline';
       pillEl.querySelector('.dot').className = 'dot offline';
       stateTextEl.textContent = '—';
       managedTag.classList.add('hidden');
-      subtitleEl.textContent = G.state.isNewDraft
-        ? '請在下方填寫新伺服器設定後按下儲存'
-        : '請在右側建立或於左側選擇一個伺服器設定檔';
+      subtitleEl.textContent = G.t(G.state.isNewDraft ? 'topbar.newDraftSub' : 'topbar.noSelectionSub');
       [btnStart, btnSave, btnBackup, btnRestart, btnStop].forEach((b) => (b.disabled = true));
       document.getElementById('metric-state').textContent = '—';
-      document.getElementById('metric-state-sub').textContent = '等待選擇';
+      document.getElementById('metric-state-sub').textContent = G.t('metric.waitSelect');
       document.getElementById('metric-players').textContent = '—';
       document.getElementById('metric-players-list').textContent = '—';
       document.getElementById('metric-resources').textContent = '—';
@@ -505,7 +511,7 @@
     let stateDisplay = G.STATE_LABEL[st];
     if (st === 'closing' && snap?.closing) {
       const secs = Math.max(0, Math.ceil((new Date(snap.closing.until).getTime() - Date.now()) / 1000));
-      stateDisplay = G.t ? G.t('state.closingCountdown', { sec: secs }) : `關閉倒數 ${secs}s`;
+      stateDisplay = G.t('state.closingCountdown', { sec: secs });
     }
     stateTextEl.textContent = stateDisplay;
 
@@ -518,8 +524,13 @@
     const activePort = snap?.port || profile.network.port;
     const remoteMeta = profile._remoteNode;
     subtitleEl.textContent = remoteMeta
-      ? `遠端機台 ${remoteMeta.nodeName} (${remoteMeta.nodeHost}:${remoteMeta.nodePort}) · Port ${activePort}`
-      : `${profile.adapter.toUpperCase()} · ${profile.network.host}:${activePort} (${profile.network.protocol.toUpperCase()}) · ${profile.launch.workingDir || '未設定路徑'}`;
+      ? G.t('topbar.remoteSub', {
+          nodeName: remoteMeta.nodeName,
+          host: remoteMeta.nodeHost,
+          port: remoteMeta.nodePort,
+          srvPort: activePort,
+        })
+      : `${profile.adapter.toUpperCase()} · ${profile.network.host}:${activePort} (${profile.network.protocol.toUpperCase()}) · ${profile.launch.workingDir || G.t('topbar.noPath')}`;
 
     const isMonitorOnly = !profile._remoteNode && !(profile.launch?.workingDir || '').trim() && !(profile.launch?.executable || '').trim();
     btnStart.disabled = st !== 'offline' || isMonitorOnly;
@@ -533,10 +544,10 @@
       st === 'closing' && snap?.closing?.message
         ? snap.closing.message
         : snap?.managedByApp
-          ? (G.t ? G.t('metric.managed', { pid: snap.pid || '—' }) : `PID ${snap.pid || '—'} · App 託管中`)
+          ? G.t('metric.managed', { pid: snap.pid || '—' })
           : st === 'online'
-            ? (G.t ? G.t('metric.external') : '外部啟動偵測中')
-            : (G.t ? G.t('metric.ready') : '準備就緒');
+            ? G.t('metric.external')
+            : G.t('metric.ready');
 
     const countText =
       snap?.maxPlayers != null
@@ -546,34 +557,34 @@
     document.getElementById('metric-players-list').textContent =
       snap?.players?.length > 0
         ? snap.players.map((p) => (p.level != null ? `${p.name}(Lv.${p.level})` : p.name)).join(', ')
-        : (G.t ? G.t('metric.noPlayers') : '目前無人上線');
+        : G.t('metric.noPlayers');
 
     const mem = snap?.metrics?.memoryMB != null ? `${snap.metrics.memoryMB} MB` : '—';
     const cpu = snap?.metrics?.cpuPercent != null ? `${snap.metrics.cpuPercent}% CPU` : '';
     document.getElementById('metric-resources').textContent = cpu ? `${mem} · ${cpu}` : mem;
     document.getElementById('metric-uptime').textContent =
       snap?.metrics?.uptimeSec != null
-        ? (G.t ? G.t('metric.uptime', { dur: G.formatDuration(snap.metrics.uptimeSec) }) : `運行時間：${G.formatDuration(snap.metrics.uptimeSec)}`)
-        : (G.t ? G.t('metric.noProc') : '尚未取得進程資訊');
+        ? G.t('metric.uptime', { dur: G.formatDuration(snap.metrics.uptimeSec) })
+        : G.t('metric.noProc');
 
     const versionText = snap?.version
       ? snap.version
       : profile.adapter === 'minecraft'
-        ? (G.t ? G.t('metric.noCoreVersion') : '尚未取得核心版本')
-        : (G.t ? G.t('metric.noVersion') : '尚未取得版本');
+        ? G.t('metric.noCoreVersion')
+        : G.t('metric.noVersion');
     document.getElementById('metric-version').textContent = versionText;
 
-    let latencyText = G.t ? G.t('metric.latOffline') : '離線（無延遲）';
+    let latencyText = G.t('metric.latOffline');
     if (st === 'online' || st === 'closing') {
       if (snap?.latencyMs != null) {
-        latencyText = G.t ? G.t('metric.latValue', { ms: snap.latencyMs }) : `延遲 ${snap.latencyMs} ms`;
+        latencyText = G.t('metric.latValue', { ms: snap.latencyMs });
       } else if (snap?.probeError) {
-        latencyText = G.t ? G.t('metric.latErr', { err: snap.probeError }) : `無法量測（${snap.probeError}）`;
+        latencyText = G.t('metric.latErr', { err: snap.probeError });
       } else {
-        latencyText = G.t ? G.t('metric.latMeasuring') : '延遲量測中...';
+        latencyText = G.t('metric.latMeasuring');
       }
     } else if (st === 'starting') {
-      latencyText = G.t ? G.t('metric.latStarting') : '啟動中（等待量測）';
+      latencyText = G.t('metric.latStarting');
     }
     document.getElementById('metric-latency').textContent = latencyText;
   }
@@ -645,13 +656,13 @@
     const msgInput = document.getElementById('sd-message');
     const confirmBtn = document.getElementById('sd-confirm');
 
-    title.textContent = mode === 'restart' ? '安全倒數重啟伺服器' : '安全倒數關閉伺服器';
+    title.textContent = G.t(mode === 'restart' ? 'sd.titleRestart' : 'sd.titleStop');
     secInput.value = profile.adapterOptions?.defaultShutdownCountdownSec ?? 30;
     msgInput.value =
       mode === 'restart'
-        ? '伺服器即將重啟，請盡快下線保存進度'
-        : profile.adapterOptions?.defaultShutdownMessage || '伺服器即將關閉，請盡快下線保存進度';
-    confirmBtn.textContent = mode === 'restart' ? '確認重啟' : '確認關服';
+        ? G.t('sd.defaultRestartMsg')
+        : profile.adapterOptions?.defaultShutdownMessage || G.t('sd.defaultStopMsg');
+    confirmBtn.textContent = G.t(mode === 'restart' ? 'sd.confirmRestart' : 'sd.confirmStop');
     confirmBtn.className = mode === 'restart' ? 'btn btn-warning' : 'btn btn-danger';
     document.getElementById('modal-shutdown').classList.remove('hidden');
   }
@@ -662,9 +673,9 @@
       if (!id) return;
       try {
         await window.gsm.startServer(id);
-        G.showToast('已送出啟動指令，正在載入伺服器...', 'success');
+        G.showToast(G.t('toast.startSent'), 'success');
       } catch (err) {
-        G.showToast(err.message, 'error');
+        G.showToast(G.translateError(err), 'error');
       }
     });
 
@@ -673,9 +684,9 @@
       if (!id) return;
       try {
         await window.gsm.saveWorld(id);
-        G.showToast('已送出世界存檔指令', 'success');
+        G.showToast(G.t('toast.saveSent'), 'success');
       } catch (err) {
-        G.showToast(err.message, 'error');
+        G.showToast(G.translateError(err), 'error');
       }
     });
 
@@ -685,12 +696,12 @@
       const btn = document.getElementById('btn-backup');
       if (btn) btn.disabled = true;
       try {
-        G.showToast('開始建立世界備份，請稍候...');
+        G.showToast(G.t('toast.backupStarted'));
         const rec = await window.gsm.createBackup(id);
-        G.showToast(`備份完成：${rec.fileName}`, 'success');
+        G.showToast(G.t('toast.backupDone', { name: rec.fileName }), 'success');
         await G.refreshBackups();
       } catch (err) {
-        G.showToast(err.message, 'error');
+        G.showToast(G.translateError(err), 'error');
       } finally {
         if (btn) {
           const p = G.getActiveProfile();
@@ -715,14 +726,14 @@
 
       try {
         if (G.state.modalAction === 'restart') {
-          G.showToast(`已啟動重啟倒數（${countdownSec} 秒）`);
+          G.showToast(G.t('toast.restartCountdown', { sec: countdownSec }));
           await window.gsm.restartServer(id, { countdownSec, message });
         } else {
-          G.showToast(`已啟動安全關服倒數（${countdownSec} 秒）`);
+          G.showToast(G.t('toast.stopCountdown', { sec: countdownSec }));
           await window.gsm.stopServer(id, { countdownSec, message });
         }
       } catch (err) {
-        G.showToast(err.message, 'error');
+        G.showToast(G.translateError(err), 'error');
       }
     });
 

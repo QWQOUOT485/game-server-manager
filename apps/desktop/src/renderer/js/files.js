@@ -27,6 +27,12 @@
     else if (subName === 'logs') void refreshLogsList();
   }
 
+  function humanizePropKey(key) {
+    return String(key || '')
+      .replace(/[._-]+/g, ' ')
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+
   async function refreshProperties() {
     const id = G.state.activeProfileId;
     const grid = document.getElementById('props-grid');
@@ -34,8 +40,8 @@
     if (!grid || !status) return;
     if (!id) {
       cachedProps = [];
-      status.textContent = '請先選擇伺服器';
-      grid.innerHTML = '<div class="muted">請先選擇伺服器。</div>';
+      status.textContent = G.t('common.selectServer');
+      grid.innerHTML = `<div class="muted">${G.escapeHtml(G.t('common.selectServer'))}</div>`;
       return;
     }
 
@@ -43,15 +49,18 @@
       const res = await window.gsm.readServerProperties(id);
       if (!res.exists) {
         cachedProps = [];
-        status.textContent = res.filePath ? `找不到檔案：${res.filePath}` : '此設定檔尚未設定 workingDir';
-        grid.innerHTML = '<div class="muted">目前工作目錄內沒有 server.properties（非 Minecraft 伺服器或尚未首次啟動）。</div>';
+        status.textContent = res.filePath
+          ? G.t('files.propsNotFound', { path: res.filePath })
+          : G.t('files.noWorkdir');
+        grid.innerHTML = `<div class="muted">${G.escapeHtml(G.t('files.propsMissingHint'))}</div>`;
         return;
       }
 
       cachedProps = res.entries || [];
-      status.textContent = `檔案：${res.filePath}（共 ${cachedProps.length} 項）`;
+      status.textContent = G.t('files.propsStatus', { path: res.filePath, count: cachedProps.length });
       grid.innerHTML = '';
 
+      const isEn = G.getLocale?.() === 'en';
       for (const entry of cachedProps) {
         const card = document.createElement('label');
         card.className = 'prop-item';
@@ -60,13 +69,17 @@
         head.className = 'prop-item-head';
         const title = document.createElement('span');
         title.className = 'prop-label';
-        title.textContent = entry.known ? `${entry.label}` : entry.key;
+        title.textContent = isEn
+          ? humanizePropKey(entry.key)
+          : entry.known
+            ? `${entry.label}`
+            : entry.key;
         head.appendChild(title);
 
         if (entry.requiresRestart) {
           const badge = document.createElement('span');
           badge.className = 'prop-restart-badge';
-          badge.textContent = '需重啟生效';
+          badge.textContent = G.t('files.restartBadge');
           head.appendChild(badge);
         }
 
@@ -89,7 +102,7 @@
           for (const boolVal of ['true', 'false']) {
             const opt = document.createElement('option');
             opt.value = boolVal;
-            opt.textContent = boolVal === 'true' ? '開啟 (true)' : '關閉 (false)';
+            opt.textContent = G.t(boolVal === 'true' ? 'common.onTrue' : 'common.offFalse');
             if (String(entry.value).toLowerCase() === boolVal) opt.selected = true;
             control.appendChild(opt);
           }
@@ -104,7 +117,7 @@
         grid.appendChild(card);
       }
     } catch (err) {
-      status.textContent = `讀取失敗：${err.message}`;
+      status.textContent = G.t('common.readFailed', { err: G.translateError(err) });
     }
   }
 
@@ -130,21 +143,30 @@
         G.renderHeaderAndMetrics?.();
       }
       if (res.changedKeys.length === 0) {
-        G.showToast('server.properties 沒有變更', 'info');
+        G.showToast(G.t('files.propsNoChange'), 'info');
         return;
       }
       const syncNote =
-        res.syncedNetworkPort != null ? `，並已自動同步探測連接埠為 ${res.syncedNetworkPort}` : '';
+        res.syncedNetworkPort != null
+          ? G.t('files.propsSyncPort', { port: res.syncedNetworkPort })
+          : '';
       if (res.requiresRestartKeys.length > 0) {
         G.showToast(
-          `已更新 ${res.changedKeys.length} 項設定（其中 ${res.requiresRestartKeys.length} 項需重啟伺服器生效）${syncNote}`,
+          G.t('files.propsSavedRestart', {
+            changed: res.changedKeys.length,
+            restart: res.requiresRestartKeys.length,
+            sync: syncNote,
+          }),
           'success'
         );
       } else {
-        G.showToast(`已更新 ${res.changedKeys.length} 項設定${syncNote}`, 'success');
+        G.showToast(
+          G.t('files.propsSaved', { changed: res.changedKeys.length, sync: syncNote }),
+          'success'
+        );
       }
     } catch (err) {
-      G.showToast(`儲存失敗：${err.message}`, 'error');
+      G.showToast(G.t('common.saveFailed', { err: G.translateError(err) }), 'error');
     }
   }
 
@@ -158,11 +180,15 @@
       ? cachedMods.filter((m) => m.displayName.toLowerCase().includes(search))
       : cachedMods;
     const enabledCount = cachedMods.filter((m) => m.enabled).length;
-    countEl.textContent = `共 ${cachedMods.length} 個模組（已啟用 ${enabledCount} / 已停用 ${cachedMods.length - enabledCount}）`;
+    countEl.textContent = G.t('files.modsCount', {
+      total: cachedMods.length,
+      enabled: enabledCount,
+      disabled: cachedMods.length - enabledCount,
+    });
 
     listEl.innerHTML = '';
     if (filtered.length === 0) {
-      listEl.innerHTML = '<div class="muted" style="padding: 12px;">找不到符合條件的 .jar 模組。</div>';
+      listEl.innerHTML = `<div class="muted" style="padding: 12px;">${G.escapeHtml(G.t('files.modsEmpty'))}</div>`;
       return;
     }
 
@@ -177,7 +203,7 @@
       name.textContent = mod.displayName;
       const meta = document.createElement('div');
       meta.className = 'mod-meta';
-      meta.textContent = `${mod.enabled ? '已啟用 (.jar)' : '已停用 (.jar.disabled)'} · ${formatBytes(mod.sizeBytes)}`;
+      meta.textContent = `${G.t(mod.enabled ? 'files.modEnabled' : 'files.modDisabled')} · ${formatBytes(mod.sizeBytes)}`;
       info.append(name, meta);
 
       const actions = document.createElement('div');
@@ -186,29 +212,35 @@
       const toggleBtn = document.createElement('button');
       toggleBtn.type = 'button';
       toggleBtn.className = mod.enabled ? 'btn btn-secondary' : 'btn btn-info';
-      toggleBtn.textContent = mod.enabled ? '停用' : '啟用';
+      toggleBtn.textContent = G.t(mod.enabled ? 'common.disable' : 'common.enable');
       toggleBtn.addEventListener('click', async () => {
         try {
           await window.gsm.toggleMod(G.state.activeProfileId, mod.fileName, !mod.enabled);
-          G.showToast(`模組「${mod.displayName}」已${mod.enabled ? '停用' : '啟用'}`, 'success');
+          G.showToast(
+            G.t('files.modToggled', {
+              name: mod.displayName,
+              state: G.t(mod.enabled ? 'common.disable' : 'common.enable'),
+            }),
+            'success'
+          );
           await refreshMods();
         } catch (err) {
-          G.showToast(`切換失敗：${err.message}`, 'error');
+          G.showToast(G.t('files.modToggleFail', { err: G.translateError(err) }), 'error');
         }
       });
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'btn btn-danger';
-      delBtn.textContent = '刪除';
+      delBtn.textContent = G.t('common.delete');
       delBtn.addEventListener('click', async () => {
-        if (!confirm(`確定永久刪除模組「${mod.fileName}」嗎？`)) return;
+        if (!confirm(G.t('files.modConfirmDelete', { name: mod.fileName }))) return;
         try {
           await window.gsm.deleteMod(G.state.activeProfileId, mod.fileName);
-          G.showToast(`已刪除模組：${mod.fileName}`, 'success');
+          G.showToast(G.t('files.modDeleted', { name: mod.fileName }), 'success');
           await refreshMods();
         } catch (err) {
-          G.showToast(`刪除失敗：${err.message}`, 'error');
+          G.showToast(G.t('common.deleteFailed', { err: G.translateError(err) }), 'error');
         }
       });
 
@@ -226,11 +258,11 @@
     const dropzone = document.getElementById('mods-dropzone');
     if (pickBtn) {
       pickBtn.disabled = !id || isRemote;
-      pickBtn.title = isRemote ? '遠端機台暫不支援直接上傳本機 .jar，但仍可切換啟用/停用與刪除' : '';
+      pickBtn.title = isRemote ? G.t('files.modRemotePickTip') : '';
     }
     if (openBtn) {
       openBtn.disabled = !id || isRemote;
-      openBtn.title = isRemote ? '遠端機台檔案位於對方電腦' : '';
+      openBtn.title = isRemote ? G.t('files.modRemoteOpenTip') : '';
     }
     if (dropzone) {
       dropzone.classList.toggle('disabled', isRemote);
@@ -245,7 +277,7 @@
       cachedMods = res.mods || [];
       renderModsList();
     } catch (err) {
-      G.showToast(`讀取模組失敗：${err.message}`, 'error');
+      G.showToast(G.t('files.modsLoadFail', { err: G.translateError(err) }), 'error');
     }
   }
 
@@ -260,7 +292,7 @@
     if (!filePath) {
       viewer.textContent = '';
       currentErrorSummary = '';
-      meta.textContent = '目前沒有可檢視的日誌或崩潰紀錄。';
+      meta.textContent = G.t('files.logsEmpty');
       return;
     }
 
@@ -271,11 +303,15 @@
       const res = await window.gsm.readLogFile(id, filePath, { errorsOnly, search, maxLines: 1000 });
       if (seq !== logReadSeq) return;
       currentErrorSummary = res.errorSummary || '';
-      viewer.textContent = res.content || '（沒有符合篩選條件的日誌內容）';
+      viewer.textContent = res.content || G.t('files.logsNoMatch');
       const errCount = currentErrorSummary ? currentErrorSummary.split('\n').length : 0;
-      meta.textContent = `總行數 ${res.totalLines} · 符合顯示 ${res.matchedLines} 行 · 偵測關鍵錯誤行 ${errCount} 行`;
+      meta.textContent = G.t('files.logsMeta', {
+        total: res.totalLines,
+        matched: res.matchedLines,
+        errors: errCount,
+      });
     } catch (err) {
-      meta.textContent = `讀取日誌失敗：${err.message}`;
+      meta.textContent = G.t('files.logsReadFail', { err: G.translateError(err) });
       viewer.textContent = '';
     }
   }
@@ -290,7 +326,7 @@
       const viewer = document.getElementById('logs-viewer');
       const meta = document.getElementById('logs-meta');
       if (viewer) viewer.textContent = '';
-      if (meta) meta.textContent = '請先選擇伺服器';
+      if (meta) meta.textContent = G.t('common.selectServer');
       return;
     }
     try {
@@ -298,9 +334,9 @@
       const prev = select.value;
       select.innerHTML = '';
       const sourceLabels = {
-        logs: '[日誌]',
-        'crash-reports': '[伺服器崩潰]',
-        'app-crash': '[App異常]',
+        logs: G.t('files.logSrc.logs'),
+        'crash-reports': G.t('files.logSrc.crash'),
+        'app-crash': G.t('files.logSrc.appCrash'),
       };
       for (const f of cachedLogs) {
         const opt = document.createElement('option');
@@ -313,7 +349,7 @@
       }
       await readSelectedLog();
     } catch (err) {
-      G.showToast(`讀取日誌列表失敗：${err.message}`, 'error');
+      G.showToast(G.t('files.logsListFail', { err: G.translateError(err) }), 'error');
     }
   }
 
@@ -338,22 +374,25 @@
       const id = G.state.activeProfileId;
       if (!id) return;
       if (G.isRemoteServerId(id)) {
-        G.showToast('遠端機台暫不支援直接安裝本機 .jar 模組', 'info');
+        G.showToast(G.t('files.modRemoteNoInstall'), 'info');
         return;
       }
       try {
         const res = await window.gsm.pickModFiles(id);
         if (res?.canceled) return;
-        G.showToast(`已安裝 ${res.imported.length} 個模組（略過 ${res.skipped.length} 個）`, 'success');
+        G.showToast(
+          G.t('files.modImported', { count: res.imported.length, skipped: res.skipped.length }),
+          'success'
+        );
         await refreshMods();
       } catch (err) {
-        G.showToast(`安裝模組失敗：${err.message}`, 'error');
+        G.showToast(G.t('files.modInstallFail', { err: G.translateError(err) }), 'error');
       }
     });
     document.getElementById('btn-mods-open')?.addEventListener('click', () => {
       const p = G.getActiveProfile();
       if (!p || G.isRemoteServerId(p.id)) {
-        G.showToast('遠端機台無法直接開啟本機資料夾', 'info');
+        G.showToast(G.t('files.modRemoteNoOpen'), 'info');
         return;
       }
       if (p?.launch?.workingDir) {
@@ -375,22 +414,22 @@
         const id = G.state.activeProfileId;
         if (!id || !e.dataTransfer?.files?.length) return;
         if (G.isRemoteServerId(id)) {
-          G.showToast('遠端機台暫不支援拖曳安裝本機 .jar 模組', 'info');
+          G.showToast(G.t('files.modRemoteNoDrop'), 'info');
           return;
         }
         const paths = Array.from(e.dataTransfer.files)
           .map((f) => window.gsm.getPathForFile(f))
           .filter(Boolean);
         if (paths.length === 0) {
-          G.showToast('無法取得拖曳檔案的本機路徑', 'error');
+          G.showToast(G.t('files.modDropNoPath'), 'error');
           return;
         }
         try {
           const res = await window.gsm.importMods(id, paths);
-          G.showToast(`已拖曳安裝 ${res.imported.length} 個模組`, 'success');
+          G.showToast(G.t('files.modDropped', { count: res.imported.length }), 'success');
           await refreshMods();
         } catch (err) {
-          G.showToast(`拖曳安裝失敗：${err.message}`, 'error');
+          G.showToast(G.t('files.modDropFail', { err: G.translateError(err) }), 'error');
         }
       });
     }
@@ -404,14 +443,14 @@
     document.getElementById('btn-logs-refresh')?.addEventListener('click', () => void refreshLogsList());
     document.getElementById('btn-logs-copy-errors')?.addEventListener('click', async () => {
       if (!currentErrorSummary) {
-        G.showToast('這份日誌沒有偵測到 ERROR / Exception 摘要行', 'info');
+        G.showToast(G.t('files.logsNoErrors'), 'info');
         return;
       }
       try {
         await navigator.clipboard.writeText(currentErrorSummary);
-        G.showToast('已複製錯誤摘要到剪貼簿', 'success');
+        G.showToast(G.t('files.logsCopied'), 'success');
       } catch (err) {
-        G.showToast(`複製失敗：${err.message}`, 'error');
+        G.showToast(G.t('files.logsCopyFail', { err: G.translateError(err) }), 'error');
       }
     });
   }

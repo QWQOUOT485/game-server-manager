@@ -121,4 +121,129 @@ describe('i18n engine & bilingual parity', () => {
     expect(aZh.length).toBeGreaterThan(50);
     expect(aEn).toEqual(aZh);
   });
+
+  it('guarantees zero missing data-i18n keys and zero CJK leaks in English HTML & renderer JS', () => {
+    const root = path.resolve(__dirname, '..');
+    const CJK_RE = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/;
+
+    const loadDesktopDicts = () => {
+      const zhCode = fs.readFileSync(
+        path.join(root, 'apps', 'desktop', 'src', 'renderer', 'js', 'locales', 'zh-TW.js'),
+        'utf-8'
+      );
+      const enCode = fs.readFileSync(
+        path.join(root, 'apps', 'desktop', 'src', 'renderer', 'js', 'locales', 'en.js'),
+        'utf-8'
+      );
+      const ctx = { window: {} as { GSM_LOCALES?: Record<string, Record<string, string>> } };
+      vm.runInNewContext(zhCode, ctx);
+      vm.runInNewContext(enCode, ctx);
+      return ctx.window.GSM_LOCALES!;
+    };
+
+    const loadAgentDicts = () => {
+      const agentCode = fs.readFileSync(
+        path.join(root, 'apps', 'agent', 'src', 'renderer', 'i18n.js'),
+        'utf-8'
+      );
+      const ctx = {
+        window: {} as { GSM_AGENT_I18N?: { DICTS: Record<string, Record<string, string>> } },
+        localStorage: { getItem: () => null, setItem: () => {} },
+        navigator: { language: 'en-US' },
+        document: { documentElement: { lang: '' }, title: '', querySelectorAll: () => [], getElementById: () => null },
+      };
+      vm.runInNewContext(agentCode, ctx);
+      return ctx.window.GSM_AGENT_I18N!.DICTS;
+    };
+
+    const stripComments = (src: string) =>
+      src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/.*$/gm, '$1');
+
+    const checkHtml = (
+      htmlPath: string,
+      zhDict: Record<string, string>,
+      enDict: Record<string, string>,
+      label: string
+    ) => {
+      const raw = fs.readFileSync(htmlPath, 'utf-8');
+      const html = raw
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/<script[\s\S]*?<\/script>/gi, '')
+        .replace(/<style[\s\S]*?<\/style>/gi, '');
+
+      // 1. Every data-i18n* key exists in both dicts
+      const attrRe = /data-i18n(?:-(?:placeholder|title|aria))?="([^"]+)"/g;
+      const missingKeys: string[] = [];
+      let m: RegExpExecArray | null;
+      while ((m = attrRe.exec(html)) !== null) {
+        const key = m[1];
+        if (!(key in zhDict) || !(key in enDict)) missingKeys.push(key);
+      }
+      expect(missingKeys, `${label} missing i18n keys`).toEqual([]);
+
+      // 2. Simulate applying English dictionary to elements with data-i18n / data-i18n-placeholder
+      const simulated = html
+        .replace(/(<[^>]*\bdata-i18n="([^"]+)"[^>]*>)([^<]*)(<\/)/g, (_all, open, key, _txt, close) => {
+          return `${open}${enDict[key] ?? ''}${close}`;
+        })
+        .replace(/\bdata-i18n-placeholder="([^"]+)"([^>]*?)\bplaceholder="[^"]*"/g, (_all, key, mid) => {
+          return `data-i18n-placeholder="${key}"${mid}placeholder="${enDict[key] ?? ''}"`;
+        });
+
+      // Check visible text nodes between > and <
+      const textLeaks: string[] = [];
+      const textRe = />([^<]+)</g;
+      while ((m = textRe.exec(simulated)) !== null) {
+        const txt = m[1].trim();
+        if (!txt) continue;
+        if (txt === '繁中' || txt === '繁體中文 (zh-TW)') continue;
+        if (CJK_RE.test(txt)) textLeaks.push(txt);
+      }
+      expect(textLeaks, `${label} CJK text leaks in EN mode`).toEqual([]);
+
+      // Check placeholder attributes
+      const phLeaks: string[] = [];
+      const phRe = /\bplaceholder="([^"]*)"/g;
+      while ((m = phRe.exec(simulated)) !== null) {
+        const val = m[1].trim();
+        if (CJK_RE.test(val)) phLeaks.push(val);
+      }
+      expect(phLeaks, `${label} CJK placeholder leaks in EN mode`).toEqual([]);
+    };
+
+    const desktopDicts = loadDesktopDicts();
+    const agentDicts = loadAgentDicts();
+    checkHtml(
+      path.join(root, 'apps', 'desktop', 'src', 'renderer', 'index.html'),
+      desktopDicts['zh-TW'],
+      desktopDicts.en,
+      'Desktop index.html'
+    );
+    checkHtml(
+      path.join(root, 'apps', 'agent', 'src', 'renderer', 'index.html'),
+      agentDicts['zh-TW'],
+      agentDicts.en,
+      'Agent index.html'
+    );
+
+    // 3. Zero hardcoded CJK in non-locale renderer JS files
+    const desktopJsDir = path.join(root, 'apps', 'desktop', 'src', 'renderer', 'js');
+    const jsFiles = fs
+      .readdirSync(desktopJsDir)
+      .filter((f) => f.endsWith('.js') && f !== 'i18n.js')
+      .map((f) => path.join(desktopJsDir, f));
+    jsFiles.push(path.join(root, 'apps', 'agent', 'src', 'renderer', 'agent.js'));
+
+    const jsLeaks: string[] = [];
+    for (const file of jsFiles) {
+      const cleaned = stripComments(fs.readFileSync(file, 'utf-8'));
+      const lines = cleaned.split(/\r?\n/);
+      lines.forEach((line, idx) => {
+        if (CJK_RE.test(line)) {
+          jsLeaks.push(`${path.basename(file)}:${idx + 1}: ${line.trim()}`);
+        }
+      });
+    }
+    expect(jsLeaks, 'Hardcoded CJK found in renderer JS').toEqual([]);
+  });
 });

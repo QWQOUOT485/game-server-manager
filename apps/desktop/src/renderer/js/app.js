@@ -37,7 +37,7 @@
     } catch (err) {
       if (seq !== selectSeq) return;
       G.state.logs.set(profileId, []);
-      G.showToast(`讀取主控台紀錄失敗：${err.message}`, 'error');
+      G.showToast(G.t('toast.consoleLoadFailed', { err: G.translateError(err) }), 'error');
     }
 
     const active = G.getActiveProfile();
@@ -100,13 +100,30 @@
     syncPausedState();
 
     const ecoBtn = document.getElementById('btn-toggle-eco');
-    const applyEco = (enabled) => {
-      document.body.classList.toggle('perf-eco', enabled);
-      if (ecoBtn) ecoBtn.textContent = enabled ? '流光: 省電' : '流光: 開';
-    };
+    const GLASS_THEMES = ['aurora', 'sakura', 'sunset', 'cyber'];
+    const themeBtn = document.getElementById('btn-toggle-theme');
 
     let ecoEnabled = localStorage.getItem('gsm_perf_eco') === '1';
-    applyEco(ecoEnabled);
+    let themeIdx = Math.max(0, GLASS_THEMES.indexOf(localStorage.getItem('gsm_glass_theme') || 'aurora'));
+
+    const applyEco = (enabled) => {
+      document.body.classList.toggle('perf-eco', enabled);
+      if (ecoBtn) ecoBtn.textContent = G.t(enabled ? 'eco.saver' : 'eco.on');
+    };
+
+    const applyTheme = (idx) => {
+      const picked = GLASS_THEMES[idx] || 'aurora';
+      document.body.setAttribute('data-theme', picked);
+      if (themeBtn) themeBtn.textContent = G.t(`theme.${picked}`);
+      return idx;
+    };
+
+    const syncPerfLabels = () => {
+      applyEco(ecoEnabled);
+      applyTheme(themeIdx);
+    };
+
+    syncPerfLabels();
 
     ecoBtn?.addEventListener('click', () => {
       ecoEnabled = !ecoEnabled;
@@ -114,27 +131,14 @@
       applyEco(ecoEnabled);
     });
 
-    const GLASS_THEMES = [
-      { id: 'aurora', label: '極光' },
-      { id: 'sakura', label: '櫻花' },
-      { id: 'sunset', label: '夕陽' },
-      { id: 'cyber', label: '賽博' },
-    ];
-    const themeBtn = document.getElementById('btn-toggle-theme');
-    const applyTheme = (themeId) => {
-      const idx = Math.max(0, GLASS_THEMES.findIndex((t) => t.id === themeId));
-      const picked = GLASS_THEMES[idx];
-      document.body.setAttribute('data-theme', picked.id);
-      if (themeBtn) themeBtn.textContent = picked.label;
-      return idx;
-    };
-    let themeIdx = applyTheme(localStorage.getItem('gsm_glass_theme') || 'aurora');
     themeBtn?.addEventListener('click', () => {
       themeIdx = (themeIdx + 1) % GLASS_THEMES.length;
       const next = GLASS_THEMES[themeIdx];
-      localStorage.setItem('gsm_glass_theme', next.id);
-      applyTheme(next.id);
+      localStorage.setItem('gsm_glass_theme', next);
+      applyTheme(themeIdx);
     });
+
+    Object.assign(G, { syncPerfLabels });
   }
 
   function wireLiquidBackdrop() {
@@ -231,7 +235,7 @@
     });
 
     window.gsm.onServerCrashed((evt) => {
-      G.showToast(`警告：伺服器 ${evt.profileId} 異常終止！`, 'error');
+      G.showToast(G.t('toast.crashed', { id: evt.profileId }), 'error');
     });
 
     window.gsm.onServerAlert?.((alert) => {

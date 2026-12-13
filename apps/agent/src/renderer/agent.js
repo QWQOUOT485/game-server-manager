@@ -7,14 +7,15 @@
   let currentUpdateCheck = null;
   let isUpdating = false;
 
-  const MODE_LABEL = {
-    unpacked: '綠色免安裝版',
-    dev: '開發模式 (Dev)',
-  };
+  function getModeLabel(mode) {
+    if (mode === 'unpacked') return t('updModeUnpacked');
+    if (mode === 'dev') return t('updModeDev');
+    return mode;
+  }
 
   function formatSizeMB(bytes) {
     if (!bytes || bytes <= 0) return '';
-    return `（${(bytes / (1024 * 1024)).toFixed(1)} MB）`;
+    return ` (${(bytes / (1024 * 1024)).toFixed(1)} MB)`;
   }
 
   function updateBanner(check) {
@@ -22,10 +23,12 @@
     if (!banner) return;
     if (check?.hasUpdate) {
       currentUpdateCheck = check;
-      document.getElementById('update-banner-title').textContent =
-        `✨ 發現新版本 v${check.latestVersion} 可更新`;
-      document.getElementById('update-banner-sub').textContent =
-        check.asset ? `${check.asset.name}${formatSizeMB(check.asset.size)} · 點擊查看更新內容` : '點擊查看更新內容並升級';
+      document.getElementById('update-banner-title').textContent = t('updBannerTitle', {
+        ver: check.latestVersion,
+      });
+      document.getElementById('update-banner-sub').textContent = check.asset
+        ? t('updBannerSubAsset', { name: check.asset.name, size: formatSizeMB(check.asset.size) })
+        : t('updBannerSub');
       banner.classList.remove('hidden');
     } else {
       banner.classList.add('hidden');
@@ -52,16 +55,15 @@
     if (!modal) return;
 
     document.getElementById('upd-modal-title').textContent =
-      check.releaseName || `發現新版本 v${check.latestVersion}`;
+      check.releaseName || t('updModalTitleVer', { ver: check.latestVersion });
     document.getElementById('upd-modal-sub').textContent = check.asset
-      ? `安裝檔：${check.asset.name}${formatSizeMB(check.asset.size)}`
-      : '請確認 GitHub Release 資產清單';
-    document.getElementById('upd-mode-tag').textContent =
-      MODE_LABEL[check.installMode] || check.installMode;
+      ? t('updModalSubAsset', { name: check.asset.name, size: formatSizeMB(check.asset.size) })
+      : t('updModalSubMissing');
+    document.getElementById('upd-mode-tag').textContent = getModeLabel(check.installMode);
     document.getElementById('upd-current-ver').textContent = `v${check.currentVersion}`;
     document.getElementById('upd-latest-ver').textContent = `v${check.latestVersion}`;
     document.getElementById('upd-notes').textContent =
-      (check.releaseNotes || '').trim() || '（此版本未提供額外更新說明）';
+      (check.releaseNotes || '').trim() || t('updNotesEmpty');
 
     document.getElementById('upd-running-warn')?.classList.toggle('hidden', !hasRunningServers);
     if (!isUpdating) {
@@ -72,7 +74,7 @@
     const installBtn = document.getElementById('btn-upd-install');
     if (installBtn) {
       installBtn.disabled = !check.asset || isUpdating;
-      installBtn.textContent = check.installMode === 'dev' ? '下載新版檔案 (Dev測試)' : '立即下載並更新';
+      installBtn.textContent = check.installMode === 'dev' ? t('updDevInstall') : t('updInstall');
     }
     modal.classList.remove('hidden');
   }
@@ -86,24 +88,24 @@
     const btn = document.getElementById('btn-check-update');
     if (btn) {
       btn.disabled = true;
-      btn.textContent = '檢查中...';
+      btn.textContent = t('checking');
     }
     try {
       const res = await window.gsmAgent.checkUpdate();
       if (!res?.ok || !res.result) {
-        showToast(`檢查更新失敗：${res?.error || '未知錯誤'}`);
+        showToast(t('updCheckFailed', { err: res?.error || t('unknownErr') }));
         return;
       }
       updateBanner(res.result);
       if (res.result.hasUpdate) {
         showUpdateModal(res.result, Boolean(res.hasRunningServers));
       } else {
-        showToast(`目前 v${res.result.currentVersion} 已是最新版本`);
+        showToast(t('updLatestToast', { ver: res.result.currentVersion }));
       }
     } finally {
       if (btn) {
         btn.disabled = false;
-        btn.textContent = '檢查更新';
+        btn.textContent = t('checkUpdate');
       }
     }
   }
@@ -126,11 +128,11 @@
 
   function formatLatency(snap) {
     const st = snap?.state || 'offline';
-    if (st === 'online' && snap?.latencyMs != null) return `延遲 ${snap.latencyMs} ms`;
-    if (st === 'offline') return '離線';
-    if (st === 'starting') return '啟動中';
-    if (st === 'closing') return '關服中';
-    return snap?.probeError ? `無法量測 (${snap.probeError})` : '量測中';
+    if (st === 'online' && snap?.latencyMs != null) return t('latMs', { ms: snap.latencyMs });
+    if (st === 'offline') return t('stOffline');
+    if (st === 'starting') return t('stStarting');
+    if (st === 'closing') return t('stClosing');
+    return snap?.probeError ? t('stErr', { err: snap.probeError }) : t('stMeasuring');
   }
 
   function defaultProtocolForAdapter(adapter) {
@@ -145,13 +147,13 @@
     const card = document.getElementById('editor-card');
     const isEdit = Boolean(profile);
     document.getElementById('editor-title').textContent = isEdit
-      ? `編輯：${profile.name}`
-      : '指定伺服器路徑';
+      ? t('editorEdit', { name: profile.name })
+      : t('editorAdd');
     const idEl = document.getElementById('f-id');
     idEl.value = profile?.id || `server-${Date.now().toString().slice(-4)}`;
     idEl.readOnly = isEdit;
     const adapter = profile?.adapter || 'minecraft';
-    document.getElementById('f-name').value = profile?.name || 'Minecraft 伺服器';
+    document.getElementById('f-name').value = profile?.name || t('defaultServerName');
     document.getElementById('f-adapter').value = adapter;
     document.getElementById('f-port').value = profile?.network?.port || (adapter === 'palworld' ? 8211 : 25565);
     document.getElementById('f-workdir').value = profile?.launch?.workingDir || '';
@@ -173,7 +175,7 @@
       ips: (s.localIps || []).join(' / ') || t('noIp'),
       fp: fpPart,
     });
-    document.getElementById('pairing-key').textContent = s.pairingKey || '未設定';
+    document.getElementById('pairing-key').textContent = s.pairingKey || t('keyUnset');
     document.getElementById('client-count').textContent = String(s.connectedClients || 0);
     document.getElementById('chk-autostart').checked = Boolean(s.openAtLogin);
     const lockEl = document.getElementById('chk-security-lock');
@@ -185,7 +187,10 @@
     const snapMap = new Map((s.snapshots || []).map((x) => [x.profileId, x]));
 
     if (profiles.length === 0) {
-      listEl.innerHTML = '<div class="muted">尚未指定任何伺服器路徑，點擊右上角「＋ 指定伺服器路徑」新增。</div>';
+      const empty = document.createElement('div');
+      empty.className = 'muted';
+      empty.textContent = t('emptyServers');
+      listEl.appendChild(empty);
       return;
     }
 
@@ -230,7 +235,7 @@
       showToast(okMsg);
       return true;
     } catch (err) {
-      showToast(`失敗：${err.message}`);
+      showToast(t('failed', { err: err.message }));
       return false;
     }
   }
@@ -241,23 +246,24 @@
       const next = I18N.getLocale() === 'en' ? 'zh-TW' : 'en';
       I18N.setLocale(next, true);
       if (state) render(state);
+      if (currentUpdateCheck) updateBanner(currentUpdateCheck);
     });
     document.getElementById('btn-copy-key').addEventListener('click', async () => {
       await window.gsmAgent.copyKey();
-      showToast('已複製配對金鑰');
+      showToast(t('toastCopied'));
     });
     document.getElementById('btn-regen-key').addEventListener('click', async () => {
-      if (!confirm('重設配對金鑰後，已連線的主控電腦需要重新輸入新金鑰配對，確定重設嗎？')) return;
+      if (!confirm(t('confirmRegen'))) return;
       render(await window.gsmAgent.regenerateKey());
-      showToast('已產生新的配對金鑰');
+      showToast(t('toastRegen'));
     });
     document.getElementById('chk-autostart').addEventListener('change', async (e) => {
       const val = await window.gsmAgent.setOpenAtLogin(e.target.checked);
-      showToast(val ? '已開啟開機自動啟動' : '已關閉開機自動啟動');
+      showToast(val ? t('toastAutostartOn') : t('toastAutostartOff'));
     });
     document.getElementById('chk-security-lock')?.addEventListener('change', async (e) => {
       const val = await window.gsmAgent.setSecurityLock(e.target.checked);
-      showToast(val ? '已開啟安全鎖定（禁止遠端改路徑／刪檔）' : '已關閉安全鎖定');
+      showToast(val ? t('toastLockOn') : t('toastLockOff'));
     });
     document.getElementById('btn-add-server').addEventListener('click', () => openEditor(null));
     document.getElementById('btn-close-editor').addEventListener('click', () => {
@@ -273,8 +279,8 @@
     });
     document.getElementById('btn-delete-srv').addEventListener('click', async () => {
       const id = document.getElementById('f-id').value.trim();
-      if (!id || !confirm('確定要刪除此伺服器設定？（不會刪除伺服器本體檔案）')) return;
-      const ok = await act(() => window.gsmAgent.deleteProfile(id), '已刪除設定');
+      if (!id || !confirm(t('confirmDelete'))) return;
+      const ok = await act(() => window.gsmAgent.deleteProfile(id), t('toastDeleted'));
       if (ok) document.getElementById('editor-card').classList.add('hidden');
     });
     document.getElementById('server-form').addEventListener('submit', async (e) => {
@@ -304,7 +310,7 @@
               args,
             },
           }),
-        '已儲存伺服器路徑'
+        t('toastPathSaved')
       );
       if (ok) document.getElementById('editor-card').classList.add('hidden');
     });
@@ -347,7 +353,7 @@
       await window.gsmAgent.skipUpdate(currentUpdateCheck.latestVersion);
       updateBanner(null);
       hideUpdateModal();
-      showToast(`已跳過 v${currentUpdateCheck.latestVersion} 提醒`);
+      showToast(t('updSkippedToast', { ver: currentUpdateCheck.latestVersion }));
     });
 
     document.getElementById('btn-upd-install')?.addEventListener('click', async () => {
@@ -360,7 +366,7 @@
       const laterBtn = document.getElementById('btn-upd-later');
       if (installBtn) {
         installBtn.disabled = true;
-        installBtn.textContent = '正在下載更新...';
+        installBtn.textContent = t('updDownloading');
       }
       if (skipBtn) skipBtn.disabled = true;
       if (laterBtn) laterBtn.disabled = true;
@@ -372,24 +378,24 @@
       try {
         const res = await window.gsmAgent.installUpdate();
         if (!res?.ok) {
-          setUpdateError(`更新失敗：${res?.error || '未知錯誤'}`);
-          if (installBtn) installBtn.textContent = '重試更新';
+          setUpdateError(t('updFailed', { err: res?.error || t('unknownErr') }));
+          if (installBtn) installBtn.textContent = t('updRetry');
           return;
         }
         if (res.devMode) {
           isUpdating = false;
           hideUpdateModal();
-          showToast(`開發模式下載測試完成：${res.filePath}`);
+          showToast(t('updDevDoneToast', { path: res.filePath }));
         } else {
           stayLocked = Boolean(res.installing);
           if (stayLocked && installBtn) {
-            installBtn.textContent = '正在關閉並重啟...';
+            installBtn.textContent = t('updRestarting');
           }
-          showToast('更新程序已啟動，即將自動重啟 GSM Agent！');
+          showToast(t('updStartedToast'));
         }
       } catch (err) {
-        setUpdateError(`更新失敗：${err.message}`);
-        if (installBtn) installBtn.textContent = '重試更新';
+        setUpdateError(t('updFailed', { err: err.message }));
+        if (installBtn) installBtn.textContent = t('updRetry');
       } finally {
         if (!stayLocked) {
           isUpdating = false;

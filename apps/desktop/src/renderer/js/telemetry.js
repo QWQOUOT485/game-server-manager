@@ -23,16 +23,17 @@
 
     if (valid.length === 0) {
       valEl.textContent = '—';
-      container.innerHTML = '<div class="chart-empty">尚無取樣資料（伺服器運行中每分鐘自動記錄）</div>';
+      container.innerHTML = `<div class="chart-empty">${escapeHtml(G.t('tel.empty'))}</div>`;
       return;
     }
 
     const latest = valid[valid.length - 1].val;
     valEl.textContent = `${Number.isInteger(latest) ? latest : latest.toFixed(1)} ${unit}`.trim();
+    const timeLocale = G.getLocale?.() === 'en' ? 'en-US' : 'zh-TW';
 
     if (valid.length === 1) {
-      const t = new Date(valid[0].ts).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
-      container.innerHTML = `<div class="chart-empty">已收集 1 筆資料（${t}：${valEl.textContent}），累積 2 筆以上將顯示曲線</div>`;
+      const t = new Date(valid[0].ts).toLocaleTimeString(timeLocale, { hour: '2-digit', minute: '2-digit' });
+      container.innerHTML = `<div class="chart-empty">${escapeHtml(G.t('tel.singlePoint', { time: t, val: valEl.textContent }))}</div>`;
       return;
     }
 
@@ -56,8 +57,8 @@
     const baseY = h - padY;
     const areaPoints = `${firstX},${baseY} ${coords.join(' ')} ${lastX},${baseY}`;
     const gradId = `grad_${containerId}`;
-    const startTime = new Date(valid[0].ts).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
-    const endTime = new Date(valid[valid.length - 1].ts).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
+    const startTime = new Date(valid[0].ts).toLocaleTimeString(timeLocale, { hour: '2-digit', minute: '2-digit' });
+    const endTime = new Date(valid[valid.length - 1].ts).toLocaleTimeString(timeLocale, { hour: '2-digit', minute: '2-digit' });
 
     container.innerHTML = `
       <svg viewBox="0 0 ${w} ${h}" class="chart-svg" preserveAspectRatio="none">
@@ -73,7 +74,7 @@
       </svg>
       <div class="chart-axis">
         <span>${startTime}</span>
-        <span>峰值：${Number.isInteger(maxV) ? maxV : maxV.toFixed(1)} ${unit}</span>
+        <span>${escapeHtml(G.t('tel.peak', { val: Number.isInteger(maxV) ? maxV : maxV.toFixed(1), unit }))}</span>
         <span>${endTime}</span>
       </div>
     `;
@@ -84,14 +85,14 @@
     if (!id) {
       ['chart-cpu', 'chart-ram', 'chart-latency', 'chart-players'].forEach((cid) => {
         const el = document.getElementById(cid);
-        if (el) el.innerHTML = '<div class="chart-empty">請先選擇伺服器</div>';
+        if (el) el.innerHTML = `<div class="chart-empty">${escapeHtml(G.t('common.selectServer'))}</div>`;
       });
       ['chart-val-cpu', 'chart-val-ram', 'chart-val-latency', 'chart-val-players'].forEach((lid) => {
         const el = document.getElementById(lid);
         if (el) el.textContent = '—';
       });
       const tbody = document.getElementById('stats-table-body');
-      if (tbody) tbody.innerHTML = '<tr><td colspan="6" class="muted" style="text-align:center;">請先選擇伺服器</td></tr>';
+      if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center;">${escapeHtml(G.t('common.selectServer'))}</td></tr>`;
       return;
     }
 
@@ -103,32 +104,33 @@
         window.gsm.getPlayerStats(id),
       ]);
     } catch (err) {
-      G.showToast(`讀取監控統計失敗：${err.message}`, 'error');
+      G.showToast(G.t('tel.loadFail', { err: G.translateError(err) }), 'error');
       return;
     }
 
     renderSvgLineChart('chart-cpu', 'chart-val-cpu', points || [], (p) => p.cpuPercent, '#60a5fa', '%');
     renderSvgLineChart('chart-ram', 'chart-val-ram', points || [], (p) => p.memoryMB, '#34d399', 'MB');
     renderSvgLineChart('chart-latency', 'chart-val-latency', points || [], (p) => p.latencyMs, '#facc15', 'ms');
-    renderSvgLineChart('chart-players', 'chart-val-players', points || [], (p) => p.playerCount, '#c084fc', '人');
+    renderSvgLineChart('chart-players', 'chart-val-players', points || [], (p) => p.playerCount, '#c084fc', G.t('common.unitPeople'));
 
     const tbody = document.getElementById('stats-table-body');
     if (!tbody) return;
     tbody.innerHTML = '';
 
     if (!stats || stats.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="6" class="muted" style="text-align:center;">尚無玩家上線時長統計，待玩家連線後會自動累計。</td></tr>';
+      tbody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center;">${escapeHtml(G.t('tel.statsEmpty'))}</td></tr>`;
       return;
     }
 
+    const dateLocale = G.getLocale?.() === 'en' ? 'en-US' : 'zh-TW';
     for (const rowData of stats) {
       const tr = document.createElement('tr');
-      const lastDate = rowData.lastSeen ? new Date(rowData.lastSeen).toLocaleString('zh-TW') : '—';
+      const lastDate = rowData.lastSeen ? new Date(rowData.lastSeen).toLocaleString(dateLocale) : '—';
       tr.innerHTML = `
         <td><strong>${escapeHtml(rowData.name)}</strong></td>
-        <td>${rowData.isOnline ? '<span class="prop-restart-badge" style="color:#34d399;border-color:rgba(52,211,153,0.4);background:rgba(52,211,153,0.12);">🟢 在線</span>' : '<span class="muted">離線</span>'}</td>
+        <td>${rowData.isOnline ? `<span class="prop-restart-badge" style="color:#34d399;border-color:rgba(52,211,153,0.4);background:rgba(52,211,153,0.12);">${escapeHtml(G.t('tel.onlineBadge'))}</span>` : `<span class="muted">${escapeHtml(G.t('tel.offlineBadge'))}</span>`}</td>
         <td>${formatPlaytimeLocal(rowData.totalPlaySeconds)}</td>
-        <td>${Number(rowData.sessions) || 0} 次</td>
+        <td>${escapeHtml(G.t('common.unitTimes', { count: Number(rowData.sessions) || 0 }))}</td>
         <td>${String(Math.max(0, Math.min(23, Number(rowData.peakHour) || 0))).padStart(2, '0')}:00</td>
         <td class="muted">${escapeHtml(lastDate)}</td>
       `;

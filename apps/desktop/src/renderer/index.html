@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://cdn.discordapp.com; style-src 'self' 'unsafe-inline'; script-src 'self';" />
-  <title>Game Server Manager - 通用遊戲伺服器管理中心</title>
+  <title data-i18n="app.title">Game Server Manager - 通用遊戲伺服器管理中心</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -33,7 +33,7 @@
       <div id="profile-list" class="profile-list"></div>
 
       <div class="sidebar-footer">
-        <div class="service-pill" id="pill-agent" title="點擊開啟機台看板">
+        <div class="service-pill" id="pill-agent" data-i18n-title="sidebar.agent.title" title="點擊開啟機台看板">
           <span class="dot offline" id="agent-dot"></span>
           <div class="service-info">
             <div class="service-name" data-i18n="sidebar.agent">跨電腦機台連線</div>
@@ -47,7 +47,7 @@
             <div class="service-detail" id="discord-detail" data-i18n="sidebar.discord.disabled">未啟用</div>
           </div>
         </div>
-        <div class="service-pill update-pill hidden" id="pill-update-available" title="點擊查看並更新到最新版本">
+        <div class="service-pill update-pill hidden" id="pill-update-available" data-i18n-title="sidebar.update.pillTitle" title="點擊查看並更新到最新版本">
           <span class="dot online"></span>
           <div class="service-info">
             <div class="service-name" data-i18n="sidebar.update.title">有新版本可更新</div>
@@ -59,8 +59,8 @@
           <span id="app-version-label" class="muted">v0.6.0</span>
           <div class="btn-group">
             <button type="button" id="btn-toggle-lang" class="btn-ghost-sm" title="Switch Language">EN</button>
-            <button type="button" id="btn-toggle-theme" class="btn-ghost-sm" title="切換背景琉璃主題配色">極光</button>
-            <button type="button" id="btn-toggle-eco" class="btn-ghost-sm" title="切換動態流光與靜態省電模式">流光: 開</button>
+            <button type="button" id="btn-toggle-theme" class="btn-ghost-sm" data-i18n-title="sidebar.themeTitle" title="切換背景琉璃主題配色" data-i18n="theme.aurora">極光</button>
+            <button type="button" id="btn-toggle-eco" class="btn-ghost-sm" data-i18n-title="sidebar.ecoTitle" title="切換動態流光與靜態省電模式" data-i18n="eco.on">流光: 開</button>
             <button type="button" id="btn-check-update" class="btn-ghost-sm" data-i18n="sidebar.checkUpdate">檢查更新</button>
           </div>
         </div>
@@ -73,12 +73,12 @@
       <header class="topbar" id="server-topbar">
         <div class="topbar-left">
           <div class="title-row">
-            <h1 id="active-name">請選擇或新增伺服器</h1>
+            <h1 id="active-name" data-i18n="topbar.placeholder">請選擇或新增伺服器</h1>
             <span class="state-pill offline" id="active-state-pill">
               <span class="dot"></span>
-              <span id="active-state-text">離線</span>
+              <span id="active-state-text" data-i18n="state.offline">離線</span>
             </span>
-            <span class="tag-pill hidden" id="active-managed-tag">外部啟動</span>
+            <span class="tag-pill hidden" id="active-managed-tag" data-i18n="topbar.external">外部啟動</span>
           </div>
           <div class="subtitle-row" id="active-subtitle">—</div>
         </div>
@@ -110,7 +110,7 @@
         <div class="metrics-grid">
           <div class="metric-card">
             <div class="metric-label" data-i18n="metric.state">狀態與倒數</div>
-            <div class="metric-value" id="metric-state">離線</div>
+            <div class="metric-value" id="metric-state" data-i18n="state.offline">離線</div>
             <div class="metric-sub" id="metric-state-sub" data-i18n="metric.waiting">等待操作</div>
           </div>
           <div class="metric-card">
@@ -174,10 +174,10 @@
         <div class="panel-card">
           <div class="panel-head">
             <div>
-              <h2>線上玩家即時管理</h2>
-              <p id="players-status-hint" class="muted">可對目前在線玩家執行踢出、白名單與管理員授權</p>
+              <h2 data-i18n="players.title">線上玩家即時管理</h2>
+              <p id="players-status-hint" class="muted" data-i18n="players.hintOnline">可對目前在線玩家執行踢出、白名單與管理員授權</p>
             </div>
-            <button id="btn-players-refresh" class="btn btn-secondary">重新整理名單</button>
+            <button id="btn-players-refresh" class="btn btn-secondary" data-i18n="players.refresh">重新整理名單</button>
           </div>
           <div id="players-online-list" class="players-grid"></div>
         </div>
@@ -185,33 +185,33 @@
         <div id="mc-player-lists" class="three-col-grid">
           <div class="panel-card">
             <div class="panel-head-sm">
-              <h3>白名單 (Whitelist)</h3>
+              <h3 data-i18n="players.whitelist">白名單 (Whitelist)</h3>
             </div>
             <form class="inline-action-form" data-action="whitelist_add">
-              <input type="text" class="input-flex" placeholder="玩家名稱" required />
-              <button type="submit" class="btn btn-primary">加入</button>
+              <input type="text" class="input-flex" data-i18n-placeholder="players.namePlaceholder" placeholder="玩家名稱" required />
+              <button type="submit" class="btn btn-primary" data-i18n="players.add">加入</button>
             </form>
             <div id="list-whitelist" class="list-stack"></div>
           </div>
 
           <div class="panel-card">
             <div class="panel-head-sm">
-              <h3>管理員 (OP)</h3>
+              <h3 data-i18n="players.ops">管理員 (OP)</h3>
             </div>
             <form class="inline-action-form" data-action="op">
-              <input type="text" class="input-flex" placeholder="玩家名稱" required />
-              <button type="submit" class="btn btn-warning">設為 OP</button>
+              <input type="text" class="input-flex" data-i18n-placeholder="players.namePlaceholder" placeholder="玩家名稱" required />
+              <button type="submit" class="btn btn-warning" data-i18n="players.setOp">設為 OP</button>
             </form>
             <div id="list-ops" class="list-stack"></div>
           </div>
 
           <div class="panel-card">
             <div class="panel-head-sm">
-              <h3>封禁名單 (Banned)</h3>
+              <h3 data-i18n="players.banned">封禁名單 (Banned)</h3>
             </div>
             <form class="inline-action-form" data-action="ban">
-              <input type="text" class="input-flex" placeholder="玩家名稱" required />
-              <button type="submit" class="btn btn-danger">封禁</button>
+              <input type="text" class="input-flex" data-i18n-placeholder="players.namePlaceholder" placeholder="玩家名稱" required />
+              <button type="submit" class="btn btn-danger" data-i18n="players.ban">封禁</button>
             </form>
             <div id="list-banned" class="list-stack"></div>
           </div>
@@ -223,27 +223,27 @@
         <div class="panel-card">
           <div class="panel-head">
             <div>
-              <h2>世界備份管理</h2>
-              <p id="backup-summary" class="muted">備份路徑與規則</p>
+              <h2 data-i18n="backups.title">世界備份管理</h2>
+              <p id="backup-summary" class="muted" data-i18n="backups.summaryLoading">備份路徑與規則</p>
             </div>
             <div class="btn-group">
-              <button id="btn-backup-open-dir" class="btn btn-secondary">開啟備份資料夾</button>
-              <button id="btn-backup-now" class="btn btn-primary">立即建立備份</button>
+              <button id="btn-backup-open-dir" class="btn btn-secondary" data-i18n="backups.openDir">開啟備份資料夾</button>
+              <button id="btn-backup-now" class="btn btn-primary" data-i18n="backups.createNow">立即建立備份</button>
             </div>
           </div>
 
           <table class="data-table">
             <thead>
               <tr>
-                <th>備份檔案</th>
-                <th>觸發方式</th>
-                <th>檔案大小</th>
-                <th>建立時間</th>
-                <th>操作</th>
+                <th data-i18n="backups.col.file">備份檔案</th>
+                <th data-i18n="backups.col.trigger">觸發方式</th>
+                <th data-i18n="backups.col.size">檔案大小</th>
+                <th data-i18n="backups.col.time">建立時間</th>
+                <th data-i18n="backups.col.action">操作</th>
               </tr>
             </thead>
             <tbody id="backup-tbody">
-              <tr><td colspan="5" class="empty-cell">尚無備份紀錄</td></tr>
+              <tr><td colspan="5" class="empty-cell" data-i18n="backups.empty">尚無備份紀錄</td></tr>
             </tbody>
           </table>
         </div>
@@ -254,71 +254,71 @@
         <form id="schedule-form" class="panel-card form-grid" novalidate>
           <div class="panel-head span-2">
             <div>
-              <h2>排程自動化</h2>
-              <p class="muted">設定定時存檔、自動熱備份、自動重啟與定時全服公告（使用本機系統時間）。</p>
+              <h2 data-i18n="sched.title">排程自動化</h2>
+              <p class="muted" data-i18n="sched.sub">設定定時存檔、自動熱備份、自動重啟與定時全服公告（使用本機系統時間）。</p>
             </div>
-            <button type="submit" class="btn btn-primary">儲存排程設定</button>
+            <button type="submit" class="btn btn-primary" data-i18n="sched.save">儲存排程設定</button>
           </div>
 
-          <div class="section-divider span-2">定時存檔</div>
+          <div class="section-divider span-2" data-i18n="sched.div.autosave">定時存檔</div>
           <label class="field">
-            <span>自動存檔間隔（分鐘，0 = 關閉）</span>
+            <span data-i18n="sched.autosaveMin">自動存檔間隔（分鐘，0 = 關閉）</span>
             <input type="number" id="sc-autosave-min" min="0" max="1440" value="0" />
           </label>
           <div class="field">
-            <span>常用間隔預設</span>
+            <span data-i18n="sched.autosavePresets">常用間隔預設</span>
             <div class="btn-group">
-              <button type="button" class="chip" data-autosave="0">關閉</button>
-              <button type="button" class="chip" data-autosave="15">每 15 分鐘</button>
-              <button type="button" class="chip" data-autosave="30">每 30 分鐘</button>
-              <button type="button" class="chip" data-autosave="60">每 60 分鐘</button>
+              <button type="button" class="chip" data-autosave="0" data-i18n="sched.off">關閉</button>
+              <button type="button" class="chip" data-autosave="15" data-i18n="sched.every15m">每 15 分鐘</button>
+              <button type="button" class="chip" data-autosave="30" data-i18n="sched.every30m">每 30 分鐘</button>
+              <button type="button" class="chip" data-autosave="60" data-i18n="sched.every60m">每 60 分鐘</button>
             </div>
           </div>
 
-          <div class="section-divider span-2">定時世界備份（5 欄 Cron 表達式：分 時 日 月 週）</div>
+          <div class="section-divider span-2" data-i18n="sched.div.backup">定時世界備份（5 欄 Cron 表達式：分 時 日 月 週）</div>
           <label class="field">
-            <span>備份 Cron 排程（留空 = 關閉）</span>
-            <input type="text" id="sc-backup-cron" placeholder="例如 0 4 * * *（每天凌晨 4:00）" />
+            <span data-i18n="sched.backupCron">備份 Cron 排程（留空 = 關閉）</span>
+            <input type="text" id="sc-backup-cron" data-i18n-placeholder="sched.backupCronPh" placeholder="例如 0 4 * * *（每天凌晨 4:00）" />
           </label>
           <div class="field">
-            <span>快捷排程 & 選項</span>
+            <span data-i18n="sched.presetsOpts">快捷排程 & 選項</span>
             <div class="btn-group" style="flex-wrap: wrap; margin-bottom: 6px;">
-              <button type="button" class="chip" data-cron-target="sc-backup-cron" data-cron="">關閉</button>
-              <button type="button" class="chip" data-cron-target="sc-backup-cron" data-cron="0 */4 * * *">每 4 小時</button>
-              <button type="button" class="chip" data-cron-target="sc-backup-cron" data-cron="0 */6 * * *">每 6 小時</button>
-              <button type="button" class="chip" data-cron-target="sc-backup-cron" data-cron="0 4 * * *">每天 04:00</button>
+              <button type="button" class="chip" data-cron-target="sc-backup-cron" data-cron="" data-i18n="sched.off">關閉</button>
+              <button type="button" class="chip" data-cron-target="sc-backup-cron" data-cron="0 */4 * * *" data-i18n="sched.every4h">每 4 小時</button>
+              <button type="button" class="chip" data-cron-target="sc-backup-cron" data-cron="0 */6 * * *" data-i18n="sched.every6h">每 6 小時</button>
+              <button type="button" class="chip" data-cron-target="sc-backup-cron" data-cron="0 4 * * *" data-i18n="sched.daily04">每天 04:00</button>
             </div>
             <label class="checkbox-inline">
-              <input type="checkbox" id="sc-backup-online-only" checked /> 僅在伺服器運行中才執行排程備份
+              <input type="checkbox" id="sc-backup-online-only" checked /> <span data-i18n="sched.backupOnlineOnly">僅在伺服器運行中才執行排程備份</span>
             </label>
           </div>
 
-          <div class="section-divider span-2">定時安全重啟</div>
+          <div class="section-divider span-2" data-i18n="sched.div.restart">定時安全重啟</div>
           <label class="field">
-            <span>重啟 Cron 排程（留空 = 關閉）</span>
-            <input type="text" id="sc-restart-cron" placeholder="例如 0 5 * * *（每天凌晨 5:00）" />
+            <span data-i18n="sched.restartCron">重啟 Cron 排程（留空 = 關閉）</span>
+            <input type="text" id="sc-restart-cron" data-i18n-placeholder="sched.restartCronPh" placeholder="例如 0 5 * * *（每天凌晨 5:00）" />
           </label>
           <div class="field">
-            <span>快捷排程</span>
+            <span data-i18n="sched.presets">快捷排程</span>
             <div class="btn-group">
-              <button type="button" class="chip" data-cron-target="sc-restart-cron" data-cron="">關閉</button>
-              <button type="button" class="chip" data-cron-target="sc-restart-cron" data-cron="0 5 * * *">每天 05:00</button>
-              <button type="button" class="chip" data-cron-target="sc-restart-cron" data-cron="0 5 * * 1,4">每週一/四 05:00</button>
+              <button type="button" class="chip" data-cron-target="sc-restart-cron" data-cron="" data-i18n="sched.off">關閉</button>
+              <button type="button" class="chip" data-cron-target="sc-restart-cron" data-cron="0 5 * * *" data-i18n="sched.daily05">每天 05:00</button>
+              <button type="button" class="chip" data-cron-target="sc-restart-cron" data-cron="0 5 * * 1,4" data-i18n="sched.monThu05">每週一/四 05:00</button>
             </div>
           </div>
           <label class="field">
-            <span>重啟前倒數秒數</span>
+            <span data-i18n="sched.restartSec">重啟前倒數秒數</span>
             <input type="number" id="sc-restart-sec" min="5" max="600" value="60" />
           </label>
           <label class="field">
-            <span>重啟前廣播訊息</span>
-            <input type="text" id="sc-restart-msg" value="排程自動重啟，請盡快下線保存進度" />
+            <span data-i18n="sched.restartMsg">重啟前廣播訊息</span>
+            <input type="text" id="sc-restart-msg" value="Scheduled restart imminent. Please save your progress." />
           </label>
 
-          <div class="section-divider span-2">定時全服公告</div>
+          <div class="section-divider span-2" data-i18n="sched.div.broadcast">定時全服公告</div>
           <div class="span-2">
             <div id="sc-broadcast-list" class="broadcast-list"></div>
-            <button type="button" id="btn-add-broadcast" class="btn btn-secondary" style="margin-top: 8px;">＋ 新增一條定時公告</button>
+            <button type="button" id="btn-add-broadcast" class="btn btn-secondary" style="margin-top: 8px;" data-i18n="sched.addBroadcast">＋ 新增一條定時公告</button>
           </div>
         </form>
       </section>
@@ -328,23 +328,23 @@
         <div class="panel-card files-shell">
           <div class="panel-head">
             <div>
-              <h2>伺服器設定與模組／日誌中心</h2>
-              <p class="muted">直接調整 server.properties、管理 mods 啟用狀態，或篩選歷史日誌與崩潰錯誤摘要。</p>
+              <h2 data-i18n="files.title">伺服器設定與模組／日誌中心</h2>
+              <p class="muted" data-i18n="files.sub">直接調整 server.properties、管理 mods 啟用狀態，或篩選歷史日誌與崩潰錯誤摘要。</p>
             </div>
             <div class="subtabs" id="files-subtabs">
-              <button type="button" class="subtab active" data-subtab="props">server.properties</button>
-              <button type="button" class="subtab" data-subtab="mods">模組管理 (mods)</button>
-              <button type="button" class="subtab" data-subtab="logs">日誌與崩潰檢視</button>
+              <button type="button" class="subtab active" data-subtab="props" data-i18n="files.tab.props">server.properties</button>
+              <button type="button" class="subtab" data-subtab="mods" data-i18n="files.tab.mods">模組管理 (mods)</button>
+              <button type="button" class="subtab" data-subtab="logs" data-i18n="files.tab.logs">日誌與崩潰檢視</button>
             </div>
           </div>
 
           <!-- Subtab 1: server.properties -->
           <div class="subtab-panel active" id="files-sub-props">
             <div class="files-toolbar">
-              <span class="muted" id="props-file-status">讀取中...</span>
+              <span class="muted" id="props-file-status" data-i18n="files.loading">讀取中...</span>
               <div class="btn-group">
-                <button type="button" id="btn-props-reload" class="btn btn-secondary">重新讀取</button>
-                <button type="button" id="btn-props-save" class="btn btn-primary">儲存 properties</button>
+                <button type="button" id="btn-props-reload" class="btn btn-secondary" data-i18n="files.reload">重新讀取</button>
+                <button type="button" id="btn-props-save" class="btn btn-primary" data-i18n="files.saveProps">儲存 properties</button>
               </div>
             </div>
             <div id="props-grid" class="props-grid"></div>
@@ -353,16 +353,16 @@
           <!-- Subtab 2: mods manager -->
           <div class="subtab-panel" id="files-sub-mods">
             <div class="mods-dropzone" id="mods-dropzone">
-              <div>📦 將 <code>.jar</code> 模組拖曳到此處即可安裝到 <code>mods/</code></div>
+              <div>📦 <span data-i18n="files.dropHint">將 .jar 模組拖曳到此處即可安裝到 mods/</span></div>
               <div class="btn-group">
-                <button type="button" id="btn-mods-pick" class="btn btn-info">挑選 .jar 安裝</button>
-                <button type="button" id="btn-mods-open" class="btn btn-secondary">開啟 mods 資料夾</button>
-                <button type="button" id="btn-mods-refresh" class="btn btn-secondary">重新整理</button>
+                <button type="button" id="btn-mods-pick" class="btn btn-info" data-i18n="files.pickMods">挑選 .jar 安裝</button>
+                <button type="button" id="btn-mods-open" class="btn btn-secondary" data-i18n="files.openMods">開啟 mods 資料夾</button>
+                <button type="button" id="btn-mods-refresh" class="btn btn-secondary" data-i18n="files.refresh">重新整理</button>
               </div>
             </div>
             <div class="files-toolbar">
-              <input type="text" id="mods-search" class="input-sm" placeholder="搜尋模組名稱..." style="max-width: 280px;" />
-              <span class="muted" id="mods-count">0 個模組</span>
+              <input type="text" id="mods-search" class="input-sm" data-i18n-placeholder="files.searchMods" placeholder="搜尋模組名稱..." style="max-width: 280px;" />
+              <span class="muted" id="mods-count">—</span>
             </div>
             <div id="mods-list" class="mods-list"></div>
           </div>
@@ -371,14 +371,14 @@
           <div class="subtab-panel" id="files-sub-logs">
             <div class="logs-toolbar">
               <select id="logs-file-select" class="logs-select"></select>
-              <input type="text" id="logs-search" class="input-sm" placeholder="搜尋關鍵字..." />
+              <input type="text" id="logs-search" class="input-sm" data-i18n-placeholder="files.searchLogs" placeholder="搜尋關鍵字..." />
               <label class="checkbox-inline">
-                <input type="checkbox" id="logs-errors-only" /> 只看 ERROR / Exception
+                <input type="checkbox" id="logs-errors-only" /> <span data-i18n="files.errorsOnly">只看 ERROR / Exception</span>
               </label>
-              <button type="button" id="btn-logs-refresh" class="btn btn-secondary">重讀</button>
-              <button type="button" id="btn-logs-copy-errors" class="btn btn-info">複製錯誤摘要</button>
+              <button type="button" id="btn-logs-refresh" class="btn btn-secondary" data-i18n="files.reread">重讀</button>
+              <button type="button" id="btn-logs-copy-errors" class="btn btn-info" data-i18n="files.copyErrors">複製錯誤摘要</button>
             </div>
-            <div class="muted" id="logs-meta">請選擇日誌檔案</div>
+            <div class="muted" id="logs-meta" data-i18n="files.logsSelectHint">請選擇日誌檔案</div>
             <pre id="logs-viewer" class="logs-viewer"></pre>
           </div>
         </div>
@@ -389,60 +389,60 @@
         <div class="panel-card telemetry-card">
           <div class="panel-head">
             <div>
-              <h2>即時監控圖表與玩家統計</h2>
-              <p class="muted">背景自動取樣每分鐘效能與玩家上線時長（近 24 小時保留）。</p>
+              <h2 data-i18n="tel.title">即時監控圖表與玩家統計</h2>
+              <p class="muted" data-i18n="tel.sub">背景自動取樣每分鐘效能與玩家上線時長（近 24 小時保留）。</p>
             </div>
             <div class="btn-group">
               <div class="subtabs" id="telemetry-range-tabs">
-                <button type="button" class="subtab active" data-range="1">近 1 小時</button>
-                <button type="button" class="subtab" data-range="24">近 24 小時</button>
+                <button type="button" class="subtab active" data-range="1" data-i18n="tel.range1h">近 1 小時</button>
+                <button type="button" class="subtab" data-range="24" data-i18n="tel.range24h">近 24 小時</button>
               </div>
-              <button type="button" id="btn-telemetry-refresh" class="btn btn-secondary">重新整理</button>
+              <button type="button" id="btn-telemetry-refresh" class="btn btn-secondary" data-i18n="tel.refresh">重新整理</button>
             </div>
           </div>
 
           <div class="charts-grid">
             <div class="chart-card">
               <div class="chart-head">
-                <span class="chart-title">CPU 使用率 (%)</span>
+                <span class="chart-title" data-i18n="tel.cpu">CPU 使用率 (%)</span>
                 <span class="chart-latest" id="chart-val-cpu">—</span>
               </div>
               <div class="chart-svg-wrap" id="chart-cpu"></div>
             </div>
             <div class="chart-card">
               <div class="chart-head">
-                <span class="chart-title">記憶體用量 (MB)</span>
+                <span class="chart-title" data-i18n="tel.ram">記憶體用量 (MB)</span>
                 <span class="chart-latest" id="chart-val-ram">—</span>
               </div>
               <div class="chart-svg-wrap" id="chart-ram"></div>
             </div>
             <div class="chart-card">
               <div class="chart-head">
-                <span class="chart-title">伺服器延遲 (ms)</span>
+                <span class="chart-title" data-i18n="tel.latency">伺服器延遲 (ms)</span>
                 <span class="chart-latest" id="chart-val-latency">—</span>
               </div>
               <div class="chart-svg-wrap" id="chart-latency"></div>
             </div>
             <div class="chart-card">
               <div class="chart-head">
-                <span class="chart-title">在線玩家人數</span>
+                <span class="chart-title" data-i18n="tel.players">在線玩家人數</span>
                 <span class="chart-latest" id="chart-val-players">—</span>
               </div>
               <div class="chart-svg-wrap" id="chart-players"></div>
             </div>
           </div>
 
-          <div class="section-divider" style="margin-top: 6px;">玩家遊玩時間統計</div>
+          <div class="section-divider" style="margin-top: 6px;" data-i18n="tel.statsDivider">玩家遊玩時間統計</div>
           <div class="table-wrap">
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>玩家名稱</th>
-                  <th>狀態</th>
-                  <th>累計時長</th>
-                  <th>登入次數</th>
-                  <th>最常出沒時段</th>
-                  <th>最後上線</th>
+                  <th data-i18n="tel.col.player">玩家名稱</th>
+                  <th data-i18n="tel.col.status">狀態</th>
+                  <th data-i18n="tel.col.playtime">累計時長</th>
+                  <th data-i18n="tel.col.sessions">登入次數</th>
+                  <th data-i18n="tel.col.peak">最常出沒時段</th>
+                  <th data-i18n="tel.col.lastSeen">最後上線</th>
                 </tr>
               </thead>
               <tbody id="stats-table-body"></tbody>
@@ -456,13 +456,13 @@
         <div class="panel-card lan-panel">
           <div class="panel-head">
             <div>
-              <h2>機台看板（跨電腦原生主控）</h2>
-              <p class="muted" id="lan-local-info">正在讀取本機網卡與探索狀態...</p>
+              <h2 data-i18n="lan.title">機台看板（跨電腦原生主控）</h2>
+              <p class="muted" id="lan-local-info" data-i18n="lan.localInfoLoading">正在讀取本機網卡與探索狀態...</p>
             </div>
             <div class="lan-status-pills">
-              <span class="tag-pill" id="lan-beacon-badge">節點廣播：—</span>
-              <span class="tag-pill" id="lan-mclan-badge">MC 區網監聽：—</span>
-              <button type="button" id="btn-nodes-shutdown-all" class="btn btn-danger-outline">全部機台安全關服</button>
+              <span class="tag-pill" id="lan-beacon-badge" data-i18n="lan.beaconLoading">節點廣播：—</span>
+              <span class="tag-pill" id="lan-mclan-badge" data-i18n="lan.mclanLoading">MC 區網監聽：—</span>
+              <button type="button" id="btn-nodes-shutdown-all" class="btn btn-danger-outline" data-i18n="lan.shutdownAll">全部機台安全關服</button>
             </div>
           </div>
 
@@ -472,6 +472,7 @@
                 type="text"
                 id="pair-node-host"
                 class="input-sm"
+                data-i18n-placeholder="lan.pairHostPlaceholder"
                 placeholder="對方機台 IP（例：192.168.0.147）"
                 style="width: 210px;"
               />
@@ -488,10 +489,11 @@
                 type="text"
                 id="pair-node-key"
                 class="input-sm"
-                placeholder="配對金鑰（例：ABCD-1234）"
+                data-i18n-placeholder="lan.pairKeyPlaceholder"
+                placeholder="配對金鑰（16 碼）"
                 style="width: 190px;"
               />
-              <button type="button" id="btn-pair-node" class="btn btn-primary">配對連線</button>
+              <button type="button" id="btn-pair-node" class="btn btn-primary" data-i18n="lan.pairBtn">配對連線</button>
             </div>
             <div class="lan-tool-group">
               <input
@@ -499,39 +501,40 @@
                 id="lan-scan-ports"
                 class="input-sm"
                 value="25565"
+                data-i18n-placeholder="lan.scanPortsPlaceholder"
                 placeholder="掃描埠號（例：25565,25566）"
                 style="width: 150px;"
               />
-              <button type="button" id="btn-lan-scan" class="btn btn-secondary">掃描同網段伺服器</button>
+              <button type="button" id="btn-lan-scan" class="btn btn-secondary" data-i18n="lan.scanBtn">掃描同網段伺服器</button>
             </div>
           </div>
 
           <div class="lan-meta-row">
-            <span class="muted" id="lan-last-scan">尚未執行網段主動掃描</span>
+            <span class="muted" id="lan-last-scan" data-i18n="lan.lastScanNone">尚未執行網段主動掃描</span>
           </div>
 
-          <div class="section-divider">已配對電腦機台（點「進入主控台」直接原生操控）</div>
+          <div class="section-divider" data-i18n="lan.pairedSection">已配對電腦機台（點「進入主控台」直接原生操控）</div>
           <div id="paired-nodes-grid" class="lan-peers-grid">
-            <div class="muted">尚未配對任何遠端電腦機台。</div>
+            <div class="muted" data-i18n="lan.noPaired">尚未配對任何遠端電腦機台。</div>
           </div>
 
-          <div class="section-divider" style="margin-top: 8px;">區網自動發現（待配對節點）</div>
+          <div class="section-divider" style="margin-top: 8px;" data-i18n="lan.peersSection">區網自動發現（待配對節點）</div>
           <div id="lan-peers-grid" class="lan-peers-grid">
-            <div class="muted">目前區網內未發現其他運行 GSM 的電腦。</div>
+            <div class="muted" data-i18n="lan.noPeers">目前區網內未發現其他運行 GSM 的電腦。</div>
           </div>
 
-          <div class="section-divider" style="margin-top: 8px;">偵測到的同網段遊戲伺服器（僅狀態監控）</div>
+          <div class="section-divider" style="margin-top: 8px;" data-i18n="lan.serversSection">偵測到的同網段遊戲伺服器（僅狀態監控）</div>
           <div class="table-wrap">
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>來源</th>
-                  <th>名稱 / MOTD</th>
-                  <th>連線位址</th>
-                  <th>版本</th>
-                  <th>在線人數</th>
-                  <th>跨電腦延遲</th>
-                  <th>操作</th>
+                  <th data-i18n="lan.col.source">來源</th>
+                  <th data-i18n="lan.col.name">名稱 / MOTD</th>
+                  <th data-i18n="lan.col.addr">連線位址</th>
+                  <th data-i18n="lan.col.version">版本</th>
+                  <th data-i18n="lan.col.players">在線人數</th>
+                  <th data-i18n="lan.col.latency">跨電腦延遲</th>
+                  <th data-i18n="lan.col.action">操作</th>
                 </tr>
               </thead>
               <tbody id="lan-servers-tbody"></tbody>
@@ -545,60 +548,60 @@
         <form id="profile-form" class="panel-card form-grid" novalidate>
           <div class="panel-head span-2">
             <div>
-              <h2>伺服器設定檔</h2>
-              <p class="muted">修改後請點選儲存；若變更啟動參數，需重啟伺服器才會生效。</p>
+              <h2 data-i18n="pf.title">伺服器設定檔</h2>
+              <p class="muted" data-i18n="pf.sub">修改後請點選儲存；若變更啟動參數，需重啟伺服器才會生效。</p>
             </div>
             <div class="btn-group">
-              <button type="button" id="btn-delete-profile" class="btn btn-danger-outline">刪除此設定</button>
-              <button type="submit" class="btn btn-primary">儲存設定檔</button>
+              <button type="button" id="btn-delete-profile" class="btn btn-danger-outline" data-i18n="pf.delete">刪除此設定</button>
+              <button type="submit" class="btn btn-primary" data-i18n="pf.save">儲存設定檔</button>
             </div>
           </div>
 
           <label class="field">
-            <span>設定檔 ID (不可含空白)</span>
+            <span data-i18n="pf.id">設定檔 ID (不可含空白)</span>
             <input type="text" id="pf-id" required pattern="[a-zA-Z0-9_\-]+" />
           </label>
           <label class="field">
-            <span>顯示名稱</span>
+            <span data-i18n="pf.name">顯示名稱</span>
             <input type="text" id="pf-name" required />
           </label>
           <label class="field">
-            <span>遊戲適配器 (Adapter)</span>
+            <span data-i18n="pf.adapter">遊戲適配器 (Adapter)</span>
             <select id="pf-adapter">
               <option value="minecraft">Minecraft (Java / Fabric / Forge / Cobblemon)</option>
-              <option value="palworld">Palworld (幻獸帕魯)</option>
-              <option value="terraria">Terraria (泰拉瑞亞)</option>
-              <option value="valheim">Valheim (瓦爾海姆)</option>
-              <option value="satisfactory">Satisfactory (幸福工廠)</option>
-              <option value="7dtd">7 Days to Die (七日殺)</option>
-              <option value="factorio">Factorio (異星工廠)</option>
-              <option value="generic">Generic (通用自訂遊戲)</option>
+              <option value="palworld">Palworld</option>
+              <option value="terraria">Terraria</option>
+              <option value="valheim">Valheim</option>
+              <option value="satisfactory">Satisfactory</option>
+              <option value="7dtd">7 Days to Die</option>
+              <option value="factorio">Factorio</option>
+              <option value="generic">Generic</option>
             </select>
           </label>
           <div class="field row-checks">
-            <label class="checkbox-inline"><input type="checkbox" id="pf-enabled" /> 啟用監控</label>
-            <label class="checkbox-inline"><input type="checkbox" id="pf-public" /> 公開顯示於 Discord 狀態查詢</label>
+            <label class="checkbox-inline"><input type="checkbox" id="pf-enabled" /> <span data-i18n="pf.enabled">啟用監控</span></label>
+            <label class="checkbox-inline"><input type="checkbox" id="pf-public" /> <span data-i18n="pf.public">公開顯示於 Discord 狀態查詢</span></label>
           </div>
 
           <label class="field span-2">
-            <span>伺服器工作目錄 (workingDir)</span>
-            <input type="text" id="pf-workdir" placeholder="例如 D:\pokemone\sever" required />
+            <span data-i18n="pf.workdir">伺服器工作目錄 (workingDir)</span>
+            <input type="text" id="pf-workdir" data-i18n-placeholder="pf.workdirPh" placeholder="例如 D:\pokemone\sever" required />
           </label>
           <label class="field span-2">
-            <span>執行檔路徑 (executable)</span>
-            <input type="text" id="pf-exe" placeholder="例如 D:\pokemone\sever\jre\bin\java.exe" required />
+            <span data-i18n="pf.exe">執行檔路徑 (executable)</span>
+            <input type="text" id="pf-exe" data-i18n-placeholder="pf.exePh" placeholder="例如 D:\pokemone\sever\jre\bin\java.exe" required />
           </label>
           <label class="field span-2">
-            <span>啟動參數 (每行一個或空白分隔，例如 -Xms4G -Xmx10G -jar server.jar nogui)</span>
+            <span data-i18n="pf.args">啟動參數 (每行一個或空白分隔，例如 -Xms4G -Xmx10G -jar server.jar nogui)</span>
             <textarea id="pf-args" rows="3"></textarea>
           </label>
 
           <label class="field">
-            <span>連線位址 (Host)</span>
+            <span data-i18n="pf.host">連線位址 (Host)</span>
             <input type="text" id="pf-host" value="127.0.0.1" />
           </label>
           <label class="field">
-            <span>偵測連接埠 (Port) & 協定</span>
+            <span data-i18n="pf.portProto">偵測連接埠 (Port) & 協定</span>
             <div class="inline-pair">
               <input type="number" id="pf-port" value="25565" min="1" max="65535" />
               <select id="pf-protocol">
@@ -609,108 +612,108 @@
           </label>
 
           <label class="field">
-            <span>預設關服倒數秒數</span>
+            <span data-i18n="pf.countdown">預設關服倒數秒數</span>
             <input type="number" id="pf-countdown" value="30" min="0" max="600" />
           </label>
           <label class="field">
-            <span>預設關服廣播訊息</span>
+            <span data-i18n="pf.shutdownMsg">預設關服廣播訊息</span>
             <input type="text" id="pf-shutdown-msg" />
           </label>
 
-          <div class="section-divider span-2">備份設定</div>
+          <div class="section-divider span-2" data-i18n="pf.div.backup">備份設定</div>
           <label class="field">
-            <span>備份來源目錄 (逗號分隔，相對於工作目錄)</span>
+            <span data-i18n="pf.backupSources">備份來源目錄 (逗號分隔，相對於工作目錄)</span>
             <input type="text" id="pf-backup-sources" placeholder="world" />
           </label>
           <label class="field">
-            <span>備份輸出資料夾</span>
-            <input type="text" id="pf-backup-dir" placeholder="D:\pokemone\backups\cobblemon-602" />
+            <span data-i18n="pf.backupDir">備份輸出資料夾</span>
+            <input type="text" id="pf-backup-dir" data-i18n-placeholder="pf.backupDirPh" placeholder="gsm-data/backups/<id>" />
           </label>
           <label class="field">
-            <span>最多保留備份份數</span>
+            <span data-i18n="pf.backupKeep">最多保留備份份數</span>
             <input type="number" id="pf-backup-keep" value="10" min="1" max="100" />
           </label>
           <div class="field row-checks">
-            <label class="checkbox-inline"><input type="checkbox" id="pf-backup-enabled" /> 啟用備份</label>
-            <label class="checkbox-inline"><input type="checkbox" id="pf-backup-prestop" /> 關服前自動備份</label>
+            <label class="checkbox-inline"><input type="checkbox" id="pf-backup-enabled" /> <span data-i18n="pf.backupEnabled">啟用備份</span></label>
+            <label class="checkbox-inline"><input type="checkbox" id="pf-backup-prestop" /> <span data-i18n="pf.backupPrestop">關服前自動備份</span></label>
           </div>
 
-          <div class="section-divider span-2">Discord 頻道同步設定</div>
+          <div class="section-divider span-2" data-i18n="pf.div.discord">Discord 頻道同步設定</div>
           <label class="field">
-            <span>狀態同步頻道 ID (statusChannelId)</span>
+            <span data-i18n="pf.dcStatusCh">狀態同步頻道 ID (statusChannelId)</span>
             <div class="inline-sync-row">
-              <input type="text" id="pf-dc-status-ch" placeholder="輸入純數字頻道 ID，留空則不同步" />
-              <button type="button" id="btn-test-dc-sync" class="btn btn-info">儲存並測試同步</button>
+              <input type="text" id="pf-dc-status-ch" data-i18n-placeholder="pf.dcStatusChPh" placeholder="輸入純數字頻道 ID，留空則不同步" />
+              <button type="button" id="btn-test-dc-sync" class="btn btn-info" data-i18n="pf.dcTestSync">儲存並測試同步</button>
             </div>
           </label>
           <label class="field">
-            <span>開關服公告頻道 ID (announceChannelId)</span>
-            <input type="text" id="pf-dc-announce-ch" placeholder="留空則不發公告" />
+            <span data-i18n="pf.dcAnnounceCh">開關服公告頻道 ID (announceChannelId)</span>
+            <input type="text" id="pf-dc-announce-ch" data-i18n-placeholder="pf.dcAnnounceChPh" placeholder="留空則不發公告" />
           </label>
           <label class="field">
-            <span>運行中頻道名稱</span>
+            <span data-i18n="pf.dcNameOnline">運行中頻道名稱</span>
             <input type="text" id="pf-dc-name-online" />
           </label>
           <label class="field">
-            <span>啟動中頻道名稱</span>
+            <span data-i18n="pf.dcNameStarting">啟動中頻道名稱</span>
             <input type="text" id="pf-dc-name-starting" />
           </label>
           <label class="field">
-            <span>關閉中頻道名稱</span>
+            <span data-i18n="pf.dcNameClosing">關閉中頻道名稱</span>
             <input type="text" id="pf-dc-name-closing" />
           </label>
           <label class="field">
-            <span>離線頻道名稱</span>
+            <span data-i18n="pf.dcNameOffline">離線頻道名稱</span>
             <input type="text" id="pf-dc-name-offline" />
           </label>
 
-          <div class="section-divider span-2">SteamCMD 自動更新（Steam 遊戲專用）</div>
+          <div class="section-divider span-2" data-i18n="pf.div.steam">SteamCMD 自動更新（Steam 遊戲專用）</div>
           <div class="field row-checks">
-            <label class="checkbox-inline"><input type="checkbox" id="pf-steam-enabled" /> 啟用 SteamCMD 更新設定</label>
-            <label class="checkbox-inline"><input type="checkbox" id="pf-steam-prebackup" checked /> 更新前自動備份世界</label>
+            <label class="checkbox-inline"><input type="checkbox" id="pf-steam-enabled" /> <span data-i18n="pf.steamEnabled">啟用 SteamCMD 更新設定</span></label>
+            <label class="checkbox-inline"><input type="checkbox" id="pf-steam-prebackup" checked /> <span data-i18n="pf.steamPrebackup">更新前自動備份世界</span></label>
           </div>
           <label class="field">
-            <span>Steam AppID</span>
-            <input type="text" id="pf-steam-appid" placeholder="例如 2394010 (Palworld) / 896660 (Valheim)" />
+            <span data-i18n="pf.steamAppId">Steam AppID</span>
+            <input type="text" id="pf-steam-appid" data-i18n-placeholder="pf.steamAppIdPh" placeholder="例如 2394010 (Palworld) / 896660 (Valheim)" />
           </label>
           <label class="field">
-            <span>測試分支 (Branch，可留空)</span>
-            <input type="text" id="pf-steam-branch" placeholder="例如 public / beta" />
+            <span data-i18n="pf.steamBranch">測試分支 (Branch，可留空)</span>
+            <input type="text" id="pf-steam-branch" data-i18n-placeholder="pf.steamBranchPh" placeholder="例如 public / beta" />
           </label>
           <label class="field">
-            <span>SteamCMD 路徑（留空自動偵測）</span>
-            <input type="text" id="pf-steam-cmdpath" placeholder="例如 C:\steamcmd\steamcmd.exe" />
+            <span data-i18n="pf.steamPath">SteamCMD 路徑（留空自動偵測）</span>
+            <input type="text" id="pf-steam-cmdpath" data-i18n-placeholder="pf.steamPathPh" placeholder="例如 C:\steamcmd\steamcmd.exe" />
           </label>
           <div class="field span-2">
             <div class="inline-sync-row">
-              <span class="muted" id="steam-status-hint" style="flex: 1;">可偵測本機 SteamCMD 或立即執行更新（更新前會安全關服）。</span>
-              <button type="button" id="btn-steam-detect" class="btn btn-secondary">偵測 SteamCMD</button>
-              <button type="button" id="btn-steam-update" class="btn btn-warning">立即檢查並更新</button>
+              <span class="muted" id="steam-status-hint" style="flex: 1;" data-i18n="pf.steamHintDefault">可偵測本機 SteamCMD 或立即執行更新（更新前會安全關服）。</span>
+              <button type="button" id="btn-steam-detect" class="btn btn-secondary" data-i18n="pf.steamDetect">偵測 SteamCMD</button>
+              <button type="button" id="btn-steam-update" class="btn btn-warning" data-i18n="pf.steamUpdate">立即檢查並更新</button>
             </div>
           </div>
 
-          <div class="section-divider span-2">智慧自動顧服 & 防呆 (Smart Ops)</div>
+          <div class="section-divider span-2" data-i18n="pf.div.ops">智慧自動顧服 & 防呆 (Smart Ops)</div>
           <div class="field row-checks span-2">
-            <label class="checkbox-inline"><input type="checkbox" id="pf-ops-autorestart" /> 異常崩潰時自動重啟</label>
-            <label class="checkbox-inline"><input type="checkbox" id="pf-ops-dcwake" /> 允許一般成員在 Discord 用 `/start` 喚醒開服</label>
+            <label class="checkbox-inline"><input type="checkbox" id="pf-ops-autorestart" /> <span data-i18n="pf.opsAutoRestart">異常崩潰時自動重啟</span></label>
+            <label class="checkbox-inline"><input type="checkbox" id="pf-ops-dcwake" /> <span data-i18n="pf.opsDcWake">允許一般成員在 Discord 用 `/start` 喚醒開服</span></label>
           </div>
           <label class="field">
-            <span>崩潰自動重啟上限 (次) / 時間窗 (分鐘)</span>
+            <span data-i18n="pf.opsCrashLimits">崩潰自動重啟上限 (次) / 時間窗 (分鐘)</span>
             <div class="inline-pair">
               <input type="number" id="pf-ops-maxrestarts" value="3" min="1" max="20" />
               <input type="number" id="pf-ops-windowmin" value="10" min="1" max="120" />
             </div>
           </label>
           <label class="field">
-            <span>無人自動休眠關服（分鐘，0 代表停用）</span>
+            <span data-i18n="pf.opsIdleMin">無人自動休眠關服（分鐘，0 代表停用）</span>
             <input type="number" id="pf-ops-idlemin" value="0" min="0" max="1440" />
           </label>
           <label class="field">
-            <span>記憶體告警門檻 (MB，0 停用)</span>
+            <span data-i18n="pf.opsMemMb">記憶體告警門檻 (MB，0 停用)</span>
             <input type="number" id="pf-ops-memmb" value="0" min="0" step="256" />
           </label>
           <label class="field">
-            <span>延遲告警門檻 (ms) / 磁碟最低剩餘 (GB)</span>
+            <span data-i18n="pf.opsLatDisk">延遲告警門檻 (ms) / 磁碟最低剩餘 (GB)</span>
             <div class="inline-pair">
               <input type="number" id="pf-ops-latms" value="0" min="0" step="50" />
               <input type="number" id="pf-ops-diskgb" value="0" min="0" step="1" />
@@ -718,8 +721,8 @@
           </label>
 
           <div class="sticky-save-bar span-2">
-            <span id="pf-dirty-hint" class="muted">設定修改後請記得儲存</span>
-            <button type="submit" class="btn btn-primary">儲存設定檔</button>
+            <span id="pf-dirty-hint" class="muted" data-i18n="pf.dirtyHintDefault">設定修改後請記得儲存</span>
+            <button type="submit" class="btn btn-primary" data-i18n="pf.save">儲存設定檔</button>
           </div>
         </form>
       </section>
@@ -729,49 +732,49 @@
         <form id="global-form" class="panel-card form-grid">
           <div class="panel-head span-2">
             <div>
-              <h2>全域整合與安全設定</h2>
-              <p class="muted">機密資料會儲存在本機 <code>.env</code>（請勿上傳至 GitHub），儲存後會立即套用至跨電腦節點服務與 Discord 機器人。</p>
+              <h2 data-i18n="gl.title">全域整合與安全設定</h2>
+              <p class="muted" data-i18n="gl.sub">機密資料會透過 Windows DPAPI 加密存在本機 .env，儲存後即時套用至節點服務與 Discord 機器人。</p>
             </div>
-            <button type="submit" class="btn btn-primary">儲存並套用設定</button>
+            <button type="submit" class="btn btn-primary" data-i18n="gl.save">儲存並套用設定</button>
           </div>
 
-          <div class="section-divider span-2">Windows 系統整合與資料路徑</div>
+          <div class="section-divider span-2" data-i18n="gl.div.windows">Windows 系統整合與資料路徑</div>
           <div class="field span-2">
             <label class="checkbox-inline">
               <input type="checkbox" id="gl-autostart" />
-              登入 Windows 時自動啟動桌面管理中心（常駐系統匣）
+              <span data-i18n="gl.autostart">登入 Windows 時自動啟動桌面管理中心（常駐系統匣）</span>
             </label>
           </div>
           <label class="field span-2">
-            <span>設定檔與 `.env` 資料目錄</span>
+            <span data-i18n="gl.rootDir">設定檔與 .env 資料目錄</span>
             <div class="inline-sync-row">
               <input type="text" id="gl-root-dir" readonly />
-              <button type="button" id="btn-open-root-dir" class="btn btn-secondary">開啟資料目錄</button>
+              <button type="button" id="btn-open-root-dir" class="btn btn-secondary" data-i18n="gl.openRootDir">開啟資料目錄</button>
             </div>
           </label>
 
-          <div class="section-divider span-2">本機跨電腦節點服務（無瀏覽器純原生協定）</div>
+          <div class="section-divider span-2" data-i18n="gl.div.agent">本機跨電腦節點服務（無瀏覽器純原生協定）</div>
           <div class="field row-checks">
             <label class="checkbox-inline">
-              <input type="checkbox" id="gl-agent-enabled" checked /> 允許其他主控電腦連線控管本機伺服器
+              <input type="checkbox" id="gl-agent-enabled" checked /> <span data-i18n="gl.agentEnabled">允許其他主控電腦連線控管本機伺服器</span>
             </label>
           </div>
           <label class="field">
-            <span>節點控制連接埠 (AGENT_PORT)</span>
+            <span data-i18n="gl.agentPort">節點控制連接埠 (AGENT_PORT)</span>
             <input type="number" id="gl-agent-port" value="3456" min="1" max="65535" />
           </label>
           <label class="field span-2">
-            <span>本機配對金鑰 (AGENT_PAIRING_KEY)</span>
+            <span data-i18n="gl.agentKey">本機配對金鑰 (AGENT_PAIRING_KEY)</span>
             <div class="inline-sync-row">
               <input type="text" id="gl-agent-key" readonly style="font-family: Consolas, monospace; letter-spacing: 1px;" />
-              <button type="button" id="btn-regen-agent-key" class="btn btn-secondary">重設金鑰</button>
+              <button type="button" id="btn-regen-agent-key" class="btn btn-secondary" data-i18n="gl.regenKey">重設金鑰</button>
             </div>
           </label>
 
-          <div class="section-divider span-2">Discord 機器人</div>
+          <div class="section-divider span-2" data-i18n="gl.div.discord">Discord 機器人</div>
           <div class="field row-checks">
             <label class="checkbox-inline">
-              <input type="checkbox" id="gl-dc-enabled" /> 啟用 Discord 機器人
+              <input type="checkbox" id="gl-dc-enabled" /> <span data-i18n="gl.dcEnabled">啟用 Discord 機器人</span>
             </label>
           </div>
           <label class="field">
@@ -784,42 +787,42 @@
           </label>
           <label class="field">
             <span>Discord Bot Token</span>
-            <input type="password" id="gl-dc-token" placeholder="填入 Bot Token（不會上傳 Git）" />
+            <input type="password" id="gl-dc-token" data-i18n-placeholder="gl.dcTokenPh" placeholder="填入 Bot Token（不會上傳 Git）" />
           </label>
           <label class="field">
-            <span>允許遠端指令的管理員 User IDs (逗號分隔)</span>
-            <input type="text" id="gl-dc-admins" placeholder="例如 123456789012345678" />
+            <span data-i18n="gl.dcAdmins">允許遠端指令的管理員 User IDs (逗號分隔)</span>
+            <input type="text" id="gl-dc-admins" data-i18n-placeholder="gl.dcAdminsPh" placeholder="例如 123456789012345678" />
           </label>
           <label class="field">
-            <span>允許遠端指令的管理員 Role IDs (逗號分隔)</span>
-            <input type="text" id="gl-dc-roles" placeholder="可留空" />
+            <span data-i18n="gl.dcRoles">允許遠端指令的管理員 Role IDs (逗號分隔)</span>
+            <input type="text" id="gl-dc-roles" data-i18n-placeholder="gl.dcRolesPh" placeholder="可留空" />
           </label>
 
-          <div class="section-divider span-2">進階控制密碼（選填）</div>
+          <div class="section-divider span-2" data-i18n="gl.div.secrets">進階控制密碼（選填）</div>
           <label class="field">
-            <span>Minecraft RCON 密碼 (SECRET_MC_RCON_PASSWORD)</span>
+            <span data-i18n="gl.rconPwd">Minecraft RCON 密碼 (SECRET_MC_RCON_PASSWORD)</span>
             <input type="password" id="gl-secret-rcon" />
           </label>
           <label class="field">
-            <span>Palworld REST API 密碼 (SECRET_PALWORLD_REST_PASSWORD)</span>
+            <span data-i18n="gl.palPwd">Palworld REST API 密碼 (SECRET_PALWORLD_REST_PASSWORD)</span>
             <input type="password" id="gl-secret-pal" />
           </label>
 
-          <div class="section-divider span-2">應用程式自動更新 (GitHub Releases)</div>
+          <div class="section-divider span-2" data-i18n="gl.div.updater">應用程式自動更新 (GitHub Releases)</div>
           <div class="field row-checks">
             <label class="checkbox-inline">
-              <input type="checkbox" id="gl-update-auto" checked /> 啟動與背景自動檢查更新
+              <input type="checkbox" id="gl-update-auto" checked /> <span data-i18n="gl.updateAuto">啟動與背景自動檢查更新</span>
             </label>
           </div>
           <label class="field">
-            <span>GitHub 更新倉庫 (UPDATE_REPO)</span>
+            <span data-i18n="gl.updateRepo">GitHub 更新倉庫 (UPDATE_REPO)</span>
             <input type="text" id="gl-update-repo" placeholder="QWQOUOT485/game-server-manager" />
           </label>
           <label class="field span-2">
-            <span>GitHub 更新 Token (GITHUB_UPDATE_TOKEN，私人倉庫必填，公開倉庫可留空)</span>
+            <span data-i18n="gl.updateToken">GitHub 更新 Token (GITHUB_UPDATE_TOKEN，私人倉庫必填，公開倉庫可留空)</span>
             <div class="inline-sync-row">
-              <input type="password" id="gl-update-token" placeholder="ghp_...（只存於本機 .env，不會上傳）" />
-              <button type="button" id="btn-gl-check-update" class="btn btn-info">立即檢查更新</button>
+              <input type="password" id="gl-update-token" data-i18n-placeholder="gl.updateTokenPh" placeholder="ghp_...（只存於本機 .env，不會上傳）" />
+              <button type="button" id="btn-gl-check-update" class="btn btn-info" data-i18n="gl.checkUpdate">立即檢查更新</button>
             </div>
           </label>
         </form>
@@ -828,12 +831,12 @@
         <div class="panel-card dc-appearance-card">
           <div class="panel-head">
             <div>
-              <h2>Discord 機器人外觀管理</h2>
-              <p class="muted">直接在此更換機器人名稱、簡介（關於我）、頭像、個人資料橫幅，與狀態卡片主題色。</p>
+              <h2 data-i18n="dc.title">Discord 機器人外觀管理</h2>
+              <p class="muted" data-i18n="dc.sub">直接在此更換機器人名稱、簡介（關於我）、頭像、個人資料橫幅，與狀態卡片主題色。</p>
             </div>
             <div class="btn-group">
-              <button type="button" id="btn-dc-load-profile" class="btn btn-secondary">重新讀取目前外觀</button>
-              <button type="button" id="btn-dc-apply-profile" class="btn btn-primary">套用外觀到 Discord</button>
+              <button type="button" id="btn-dc-load-profile" class="btn btn-secondary" data-i18n="dc.load">重新讀取目前外觀</button>
+              <button type="button" id="btn-dc-apply-profile" class="btn btn-primary" data-i18n="dc.apply">套用外觀到 Discord</button>
             </div>
           </div>
 
@@ -845,108 +848,108 @@
                   <img id="dc-preview-avatar" class="dc-preview-avatar hidden" alt="Bot Avatar" />
                   <div id="dc-preview-avatar-fallback" class="dc-preview-avatar dc-avatar-placeholder">🐾</div>
                 </div>
-                <div class="dc-preview-name" id="dc-preview-name">尚未讀取機器人資料</div>
-                <div class="dc-preview-hint" id="dc-preview-status">請先確認上方已填入並儲存 Discord Bot Token</div>
-                <div class="dc-preview-bio-label">關於我 (About Me)</div>
+                <div class="dc-preview-name" id="dc-preview-name" data-i18n="dc.notLoaded">尚未讀取機器人資料</div>
+                <div class="dc-preview-hint" id="dc-preview-status" data-i18n="dc.tokenHint">請先確認上方已填入並儲存 Discord Bot Token</div>
+                <div class="dc-preview-bio-label" data-i18n="dc.aboutMe">關於我 (About Me)</div>
                 <pre class="dc-preview-bio" id="dc-preview-bio">—</pre>
               </div>
             </div>
 
             <div class="dc-controls-col">
               <label class="field">
-                <span>機器人顯示名稱 (Username)</span>
-                <input type="text" id="dc-app-username" maxlength="32" placeholder="2～32 字元" />
+                <span data-i18n="dc.username">機器人顯示名稱 (Username)</span>
+                <input type="text" id="dc-app-username" maxlength="32" data-i18n-placeholder="dc.usernamePh" placeholder="2～32 字元" />
               </label>
 
               <div class="field">
                 <div class="dc-field-head">
-                  <span>機器人簡介（關於我 / 上限 400 字）</span>
+                  <span data-i18n="dc.bioLabel">機器人簡介（關於我 / 上限 400 字）</span>
                   <span class="muted" id="dc-app-bio-count">0 / 400</span>
                 </div>
-                <textarea id="dc-app-bio" rows="5" maxlength="400" placeholder="輸入機器人簡介，支援 Markdown 粗體、反引號與 Emoji"></textarea>
+                <textarea id="dc-app-bio" rows="5" maxlength="400" data-i18n-placeholder="dc.bioPh" placeholder="輸入機器人簡介，支援 Markdown 粗體、反引號與 Emoji"></textarea>
               </div>
 
               <div class="dc-media-row">
                 <div class="dc-media-box">
-                  <span class="dc-media-title">頭像 / App 圖示</span>
+                  <span class="dc-media-title" data-i18n="dc.avatarTitle">頭像 / App 圖示</span>
                   <div class="btn-group">
-                    <button type="button" id="btn-dc-pick-avatar" class="btn btn-secondary">選擇頭像圖片</button>
+                    <button type="button" id="btn-dc-pick-avatar" class="btn btn-secondary" data-i18n="dc.pickAvatar">選擇頭像圖片</button>
                   </div>
-                  <div class="muted dc-media-meta" id="dc-avatar-file-label">沿用目前頭像</div>
+                  <div class="muted dc-media-meta" id="dc-avatar-file-label" data-i18n="dc.avatarKeep">沿用目前頭像</div>
                   <label class="checkbox-inline" style="margin-top: 4px;">
                     <input type="checkbox" id="dc-app-sync-icon" checked />
-                    同步更新 App 圖示 (Icon)
+                    <span data-i18n="dc.syncIcon">同步更新 App 圖示 (Icon)</span>
                   </label>
                 </div>
 
                 <div class="dc-media-box">
-                  <span class="dc-media-title">個人資料橫幅 (Banner)</span>
+                  <span class="dc-media-title" data-i18n="dc.bannerTitle">個人資料橫幅 (Banner)</span>
                   <div class="btn-group">
-                    <button type="button" id="btn-dc-pick-banner" class="btn btn-secondary">選擇橫幅圖片</button>
-                    <button type="button" id="btn-dc-clear-banner" class="btn btn-danger">清除橫幅</button>
+                    <button type="button" id="btn-dc-pick-banner" class="btn btn-secondary" data-i18n="dc.pickBanner">選擇橫幅圖片</button>
+                    <button type="button" id="btn-dc-clear-banner" class="btn btn-danger" data-i18n="dc.clearBanner">清除橫幅</button>
                   </div>
-                  <div class="muted dc-media-meta" id="dc-banner-file-label">沿用目前橫幅</div>
+                  <div class="muted dc-media-meta" id="dc-banner-file-label" data-i18n="dc.bannerKeep">沿用目前橫幅</div>
                 </div>
               </div>
             </div>
           </div>
 
-          <div class="section-divider">Discord 狀態卡片（Embed）主題配色</div>
+          <div class="section-divider" data-i18n="dc.div.colors">Discord 狀態卡片（Embed）主題配色</div>
           <div class="dc-theme-toolbar">
             <div class="dc-preset-row">
-              <span class="muted">快速預設：</span>
-              <button type="button" class="btn-ghost-sm dc-preset-btn" data-preset="neon">霓虹亮眼（預設）</button>
-              <button type="button" class="btn-ghost-sm dc-preset-btn" data-preset="glass">柔和琉璃</button>
-              <button type="button" class="btn-ghost-sm dc-preset-btn" data-preset="cyber">賽博紫青</button>
+              <span class="muted" data-i18n="dc.quickPreset">快速預設：</span>
+              <button type="button" class="btn-ghost-sm dc-preset-btn" data-preset="neon" data-i18n="dc.preset.neon">霓虹亮眼（預設）</button>
+              <button type="button" class="btn-ghost-sm dc-preset-btn" data-preset="glass" data-i18n="dc.preset.glass">柔和琉璃</button>
+              <button type="button" class="btn-ghost-sm dc-preset-btn" data-preset="cyber" data-i18n="dc.preset.cyber">賽博紫青</button>
             </div>
-            <button type="button" id="btn-dc-save-colors" class="btn btn-info">套用卡片配色</button>
+            <button type="button" id="btn-dc-save-colors" class="btn btn-info" data-i18n="dc.saveColors">套用卡片配色</button>
           </div>
 
           <div class="dc-color-grid">
             <label class="dc-color-item">
-              <span class="dc-color-name">🟢 運行中 (online)</span>
+              <span class="dc-color-name" data-i18n="dc.col.online">🟢 運行中 (online)</span>
               <div class="dc-color-input-wrap">
                 <input type="color" id="dc-col-online" value="#00f5a0" />
                 <code class="dc-color-hex" id="dc-hex-online">#00f5a0</code>
               </div>
             </label>
             <label class="dc-color-item">
-              <span class="dc-color-name">🟠 啟動載入中 (starting)</span>
+              <span class="dc-color-name" data-i18n="dc.col.starting">🟠 啟動載入中 (starting)</span>
               <div class="dc-color-input-wrap">
                 <input type="color" id="dc-col-starting" value="#ff7b00" />
                 <code class="dc-color-hex" id="dc-hex-starting">#ff7b00</code>
               </div>
             </label>
             <label class="dc-color-item">
-              <span class="dc-color-name">🟡 倒數關服中 (closing)</span>
+              <span class="dc-color-name" data-i18n="dc.col.closing">🟡 倒數關服中 (closing)</span>
               <div class="dc-color-input-wrap">
                 <input type="color" id="dc-col-closing" value="#ffd60a" />
                 <code class="dc-color-hex" id="dc-hex-closing">#ffd60a</code>
               </div>
             </label>
             <label class="dc-color-item">
-              <span class="dc-color-name">🔴 離線 / 關服 (offline)</span>
+              <span class="dc-color-name" data-i18n="dc.col.offline">🔴 離線 / 關服 (offline)</span>
               <div class="dc-color-input-wrap">
                 <input type="color" id="dc-col-offline" value="#ff2e63" />
                 <code class="dc-color-hex" id="dc-hex-offline">#ff2e63</code>
               </div>
             </label>
             <label class="dc-color-item">
-              <span class="dc-color-name">👥 玩家名單 (/players)</span>
+              <span class="dc-color-name" data-i18n="dc.col.players">👥 玩家名單 (/players)</span>
               <div class="dc-color-input-wrap">
                 <input type="color" id="dc-col-players" value="#00d9ff" />
                 <code class="dc-color-hex" id="dc-hex-players">#00d9ff</code>
               </div>
             </label>
             <label class="dc-color-item">
-              <span class="dc-color-name">⚠️ 異常崩潰告警</span>
+              <span class="dc-color-name" data-i18n="dc.col.crashed">⚠️ 異常崩潰告警</span>
               <div class="dc-color-input-wrap">
                 <input type="color" id="dc-col-crashed" value="#d90429" />
                 <code class="dc-color-hex" id="dc-hex-crashed">#d90429</code>
               </div>
             </label>
             <label class="dc-color-item">
-              <span class="dc-color-name">🌫️ 無公開伺服器空白頁</span>
+              <span class="dc-color-name" data-i18n="dc.col.empty">🌫️ 無公開伺服器空白頁</span>
               <div class="dc-color-input-wrap">
                 <input type="color" id="dc-col-empty" value="#8b5cf6" />
                 <code class="dc-color-hex" id="dc-hex-empty">#8b5cf6</code>
@@ -955,13 +958,13 @@
           </div>
 
           <div class="dc-embed-strip" id="dc-embed-strip">
-            <span class="dc-strip-chip" data-key="online">運行中</span>
-            <span class="dc-strip-chip" data-key="starting">啟動中</span>
-            <span class="dc-strip-chip" data-key="closing">倒數中</span>
-            <span class="dc-strip-chip" data-key="offline">離線</span>
-            <span class="dc-strip-chip" data-key="players">玩家名單</span>
-            <span class="dc-strip-chip" data-key="crashed">異常告警</span>
-            <span class="dc-strip-chip" data-key="empty">空白提示</span>
+            <span class="dc-strip-chip" data-key="online" data-i18n="dc.chip.online">運行中</span>
+            <span class="dc-strip-chip" data-key="starting" data-i18n="dc.chip.starting">啟動中</span>
+            <span class="dc-strip-chip" data-key="closing" data-i18n="dc.chip.closing">倒數中</span>
+            <span class="dc-strip-chip" data-key="offline" data-i18n="dc.chip.offline">離線</span>
+            <span class="dc-strip-chip" data-key="players" data-i18n="dc.chip.players">玩家名單</span>
+            <span class="dc-strip-chip" data-key="crashed" data-i18n="dc.chip.crashed">異常告警</span>
+            <span class="dc-strip-chip" data-key="empty" data-i18n="dc.chip.empty">空白提示</span>
           </div>
         </div>
       </section>
@@ -972,19 +975,19 @@
   <div id="modal-shutdown" class="modal hidden">
     <div class="modal-backdrop"></div>
     <div class="modal-card">
-      <h3 id="modal-shutdown-title">安全倒數關服</h3>
-      <p class="muted">系統會先向伺服器玩家廣播提醒，接著強制存檔再安全停止，不會直接殺程序。</p>
+      <h3 id="modal-shutdown-title" data-i18n="sd.titleStop">安全倒數關服</h3>
+      <p class="muted" data-i18n="sd.desc">系統會先向伺服器玩家廣播提醒，接著強制存檔再安全停止，不會直接殺程序。</p>
       <label class="field">
-        <span>倒數秒數</span>
+        <span data-i18n="sd.seconds">倒數秒數</span>
         <input type="number" id="sd-seconds" value="30" min="0" max="600" />
       </label>
       <label class="field">
-        <span>廣播公告訊息</span>
-        <input type="text" id="sd-message" value="伺服器即將關閉，請盡快下線保存進度" />
+        <span data-i18n="sd.message">廣播公告訊息</span>
+        <input type="text" id="sd-message" value="Server is shutting down soon. Please save your progress." />
       </label>
       <div class="modal-actions">
-        <button type="button" id="sd-cancel" class="btn btn-secondary">取消</button>
-        <button type="button" id="sd-confirm" class="btn btn-danger">確認執行</button>
+        <button type="button" id="sd-cancel" class="btn btn-secondary" data-i18n="btn.cancel">取消</button>
+        <button type="button" id="sd-confirm" class="btn btn-danger" data-i18n="btn.confirm">確認執行</button>
       </div>
     </div>
   </div>
@@ -993,15 +996,15 @@
   <div id="modal-quickcmd-params" class="modal hidden">
     <div class="modal-backdrop"></div>
     <form id="qc-params-form" class="modal-card">
-      <h3 id="qc-params-title">執行快捷指令</h3>
+      <h3 id="qc-params-title" data-i18n="qc.paramsTitle">執行快捷指令</h3>
       <div id="qc-params-fields" class="qc-params-fields"></div>
       <div class="field">
-        <span>指令預覽</span>
+        <span data-i18n="qc.preview">指令預覽</span>
         <pre id="qc-preview" class="qc-preview"></pre>
       </div>
       <div class="modal-actions">
-        <button type="button" id="qc-params-cancel" class="btn btn-secondary">取消</button>
-        <button type="submit" class="btn btn-primary">送出執行</button>
+        <button type="button" id="qc-params-cancel" class="btn btn-secondary" data-i18n="btn.cancel">取消</button>
+        <button type="submit" class="btn btn-primary" data-i18n="qc.sendExec">送出執行</button>
       </div>
     </form>
   </div>
@@ -1012,45 +1015,45 @@
     <div class="modal-card modal-card-wide">
       <div class="panel-head" style="margin-bottom: 4px;">
         <div>
-          <h3>管理快捷指令</h3>
-          <p class="muted">支援 <code>{參數}</code> 動態輸入（名稱含「玩家」可快速點選在線玩家），也支援多行巨集指令。</p>
+          <h3 data-i18n="qc.mgrTitle">管理快捷指令</h3>
+          <p class="muted" data-i18n="qc.mgrSub">支援 {param} 動態輸入（名稱含「玩家」可快速點選在線玩家），也支援多行巨集指令。</p>
         </div>
-        <button type="button" id="qc-mgr-load-defaults" class="btn-ghost-sm">載入預設範本</button>
+        <button type="button" id="qc-mgr-load-defaults" class="btn-ghost-sm" data-i18n="qc.loadDefaults">載入預設範本</button>
       </div>
 
       <div class="qc-mgr-layout">
         <div id="qc-mgr-list" class="qc-mgr-list"></div>
 
         <form id="qc-mgr-form" class="qc-mgr-editor">
-          <div class="qc-editor-title" id="qc-editor-title">新增快捷指令</div>
+          <div class="qc-editor-title" id="qc-editor-title" data-i18n="qc.editorAdd">新增快捷指令</div>
           <label class="field">
-            <span>按鈕名稱</span>
-            <input type="text" id="qc-ed-label" placeholder="例如：全服廣播、切換白天" required />
+            <span data-i18n="qc.edLabel">按鈕名稱</span>
+            <input type="text" id="qc-ed-label" data-i18n-placeholder="qc.edLabelPh" placeholder="例如：全服廣播、切換白天" required />
           </label>
           <label class="field">
-            <span>分類標籤</span>
-            <input type="text" id="qc-ed-category" placeholder="例如：常用、世界、玩家" />
+            <span data-i18n="qc.edCategory">分類標籤</span>
+            <input type="text" id="qc-ed-category" data-i18n-placeholder="qc.edCategoryPh" placeholder="例如：常用、世界、玩家" />
           </label>
           <label class="field">
-            <span>指令內容（支援 {參數} 與換行多條指令）</span>
-            <textarea id="qc-ed-command" rows="3" placeholder="例如：tp {玩家} {目標玩家}" required></textarea>
+            <span data-i18n="qc.edCommand">指令內容（支援 {參數} 與換行多條指令）</span>
+            <textarea id="qc-ed-command" rows="3" data-i18n-placeholder="qc.edCommandPh" placeholder="例如：tp {玩家} {目標玩家}" required></textarea>
           </label>
           <label class="checkbox-inline">
-            <input type="checkbox" id="qc-ed-confirm" /> 執行前跳出二次確認（高風險指令建議勾選）
+            <input type="checkbox" id="qc-ed-confirm" /> <span data-i18n="qc.edConfirm">執行前跳出二次確認（高風險指令建議勾選）</span>
           </label>
           <label class="checkbox-inline">
-            <input type="checkbox" id="qc-ed-fillonly" /> 點擊時僅帶入指令輸入框，不直接送出
+            <input type="checkbox" id="qc-ed-fillonly" /> <span data-i18n="qc.edFillOnly">點擊時僅帶入指令輸入框，不直接送出</span>
           </label>
           <div class="btn-group" style="margin-top: 4px;">
-            <button type="submit" class="btn btn-info" id="qc-ed-submit">加入清單</button>
-            <button type="button" class="btn btn-secondary hidden" id="qc-ed-cancel-edit">取消編輯</button>
+            <button type="submit" class="btn btn-info" id="qc-ed-submit" data-i18n="qc.edAddBtn">加入清單</button>
+            <button type="button" class="btn btn-secondary hidden" id="qc-ed-cancel-edit" data-i18n="qc.edCancelEdit">取消編輯</button>
           </div>
         </form>
       </div>
 
       <div class="modal-actions">
-        <button type="button" id="qc-mgr-close" class="btn btn-secondary">關閉</button>
-        <button type="button" id="qc-mgr-save" class="btn btn-primary">儲存變更</button>
+        <button type="button" id="qc-mgr-close" class="btn btn-secondary" data-i18n="btn.close">關閉</button>
+        <button type="button" id="qc-mgr-save" class="btn btn-primary" data-i18n="btn.saveChanges">儲存變更</button>
       </div>
     </div>
   </div>
@@ -1061,36 +1064,36 @@
     <div class="modal-card modal-update-card">
       <div class="panel-head">
         <div>
-          <h3 id="upd-modal-title">發現新版本可更新</h3>
-          <p class="muted" id="upd-modal-sub">GitHub Releases 自動更新</p>
+          <h3 id="upd-modal-title" data-i18n="upd.modalTitle">發現新版本可更新</h3>
+          <p class="muted" id="upd-modal-sub" data-i18n="upd.modalSubDefault">GitHub Releases 自動更新</p>
         </div>
         <span class="tag-pill" id="upd-mode-tag">portable</span>
       </div>
 
       <div class="upd-version-bar">
         <div class="upd-ver-box">
-          <span class="muted">目前版本</span>
+          <span class="muted" data-i18n="upd.currentVer">目前版本</span>
           <strong id="upd-current-ver">v0.2.0</strong>
         </div>
         <div class="upd-arrow">→</div>
         <div class="upd-ver-box upd-ver-latest">
-          <span class="muted">最新版本</span>
+          <span class="muted" data-i18n="upd.latestVer">最新版本</span>
           <strong id="upd-latest-ver">v0.2.0</strong>
         </div>
       </div>
 
       <div class="field">
-        <span>更新內容說明</span>
-        <pre id="upd-notes" class="upd-notes">（無更新說明）</pre>
+        <span data-i18n="upd.notesLabel">更新內容說明</span>
+        <pre id="upd-notes" class="upd-notes" data-i18n="upd.notesEmpty">（無更新說明）</pre>
       </div>
 
-      <div id="upd-running-warn" class="upd-warn hidden">
+      <div id="upd-running-warn" class="upd-warn hidden" data-i18n="upd.runningWarn">
         ⚠️ 偵測到仍有託管伺服器運行中！點選「立即下載並更新」會在套用前自動進行安全存檔與倒數關服。
       </div>
 
       <div id="upd-progress-box" class="upd-progress-box hidden">
         <div class="files-toolbar">
-          <span id="upd-progress-msg" class="muted">準備下載...</span>
+          <span id="upd-progress-msg" class="muted" data-i18n="upd.preparing">準備下載...</span>
           <span id="upd-progress-pct">0%</span>
         </div>
         <div class="upd-progress-track">
@@ -1099,10 +1102,10 @@
       </div>
 
       <div class="modal-actions">
-        <button type="button" id="btn-upd-skip" class="btn btn-secondary">跳過此版本</button>
-        <button type="button" id="btn-upd-open-gh" class="btn btn-secondary">前往 GitHub</button>
-        <button type="button" id="btn-upd-later" class="btn btn-secondary">稍後提醒</button>
-        <button type="button" id="btn-upd-install" class="btn btn-primary">立即下載並更新</button>
+        <button type="button" id="btn-upd-skip" class="btn btn-secondary" data-i18n="upd.skip">跳過此版本</button>
+        <button type="button" id="btn-upd-open-gh" class="btn btn-secondary" data-i18n="upd.openGh">前往 GitHub</button>
+        <button type="button" id="btn-upd-later" class="btn btn-secondary" data-i18n="upd.later">稍後提醒</button>
+        <button type="button" id="btn-upd-install" class="btn btn-primary" data-i18n="upd.install">立即下載並更新</button>
       </div>
     </div>
   </div>
@@ -1114,16 +1117,16 @@
   <div id="modal-server-action" class="modal hidden">
     <div class="modal-backdrop"></div>
     <div class="modal-card">
-      <h3 id="sa-title">確認操作</h3>
+      <h3 id="sa-title" data-i18n="sa.titleDefault">確認操作</h3>
       <p id="sa-desc" class="muted" style="margin: 0;"></p>
       <div id="sa-path-box" class="sa-path-box hidden"></div>
       <label id="sa-danger-check-wrap" class="sa-danger-check hidden">
         <input type="checkbox" id="sa-danger-check" />
-        <span>我已確認路徑無誤，了解資料夾內所有檔案與世界存檔將被永久刪除且無法復原</span>
+        <span data-i18n="sa.dangerCheck">我已確認路徑無誤，了解資料夾內所有檔案與世界存檔將被永久刪除且無法復原</span>
       </label>
       <div class="modal-actions">
-        <button type="button" id="sa-cancel" class="btn btn-secondary">取消</button>
-        <button type="button" id="sa-confirm" class="btn btn-danger">確認執行</button>
+        <button type="button" id="sa-cancel" class="btn btn-secondary" data-i18n="btn.cancel">取消</button>
+        <button type="button" id="sa-confirm" class="btn btn-danger" data-i18n="btn.confirm">確認執行</button>
       </div>
     </div>
   </div>

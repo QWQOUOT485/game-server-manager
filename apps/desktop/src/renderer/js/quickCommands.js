@@ -2,7 +2,8 @@
   const G = window.GSM_APP;
 
   const PLACEHOLDER_REGEX = /\{([^{}\r\n]+)\}/g;
-  let activeCategory = '全部';
+  const ALL_CAT_SENTINEL = '__ALL__';
+  let activeCategory = ALL_CAT_SENTINEL;
   let pendingParamCmd = null;
   let draftCommands = [];
   let editingIndex = -1;
@@ -48,24 +49,25 @@
 
     if (!profile) {
       catsEl.innerHTML = '';
-      listEl.innerHTML = '<span class="muted">請先選擇伺服器</span>';
+      listEl.innerHTML = `<span class="muted">${G.escapeHtml(G.t('common.selectServer'))}</span>`;
       return;
     }
 
     const commands = getProfileCommands();
-    const categories = ['全部'];
+    const uncat = G.t('qc.uncategorized');
+    const categories = [ALL_CAT_SENTINEL];
     for (const c of commands) {
-      const cat = (c.category || '未分類').trim();
+      const cat = (c.category || uncat).trim();
       if (!categories.includes(cat)) categories.push(cat);
     }
-    if (!categories.includes(activeCategory)) activeCategory = '全部';
+    if (!categories.includes(activeCategory)) activeCategory = ALL_CAT_SENTINEL;
 
     catsEl.innerHTML = '';
     for (const cat of categories) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `quick-cat-btn ${cat === activeCategory ? 'active' : ''}`;
-      btn.textContent = cat;
+      btn.textContent = cat === ALL_CAT_SENTINEL ? G.t('qc.all') : cat;
       btn.onclick = () => {
         activeCategory = cat;
         renderQuickCommands();
@@ -75,12 +77,12 @@
 
     listEl.innerHTML = '';
     const filtered =
-      activeCategory === '全部'
+      activeCategory === ALL_CAT_SENTINEL
         ? commands
-        : commands.filter((c) => (c.category || '未分類').trim() === activeCategory);
+        : commands.filter((c) => (c.category || uncat).trim() === activeCategory);
 
     if (filtered.length === 0) {
-      listEl.innerHTML = '<span class="muted">此分類尚無快捷指令，可點右側「⚙ 管理快捷指令」新增</span>';
+      listEl.innerHTML = `<span class="muted">${G.escapeHtml(G.t('qc.empty'))}</span>`;
       return;
     }
 
@@ -106,10 +108,10 @@
     try {
       const count = await window.gsm.runQuickCommand(id, lines);
       if (count > 1) {
-        G.showToast(`已依序送出 ${count} 條指令`, 'success');
+        G.showToast(G.t('qc.sentMany', { count }), 'success');
       }
     } catch (err) {
-      G.showToast(err.message, 'error');
+      G.showToast(G.translateError(err), 'error');
     }
   }
 
@@ -130,14 +132,14 @@
 
     const lines = renderLines(cmd.command, {});
     const confirmMsg = cmd.confirm
-      ? `確定要執行「${cmd.label}」嗎？\n\n指令內容：\n${lines.join('\n')}`
+      ? G.t('qc.confirmExec', { label: cmd.label, lines: lines.join('\n') })
       : '';
     await executeLines(lines, confirmMsg);
   }
 
   function openParamModal(cmd, placeholders) {
     pendingParamCmd = cmd;
-    document.getElementById('qc-params-title').textContent = `執行：${cmd.label}`;
+    document.getElementById('qc-params-title').textContent = G.t('qc.paramsTitleNamed', { label: cmd.label });
     const fieldsEl = document.getElementById('qc-params-fields');
     fieldsEl.innerHTML = '';
 
@@ -147,7 +149,7 @@
 
     const updatePreview = () => {
       const lines = renderLines(cmd.command, values);
-      document.getElementById('qc-preview').textContent = lines.join('\n') || '（空指令）';
+      document.getElementById('qc-preview').textContent = lines.join('\n') || G.t('qc.previewEmpty');
     };
 
     placeholders.forEach((paramName, idx) => {
@@ -159,7 +161,7 @@
       const input = document.createElement('input');
       input.type = 'text';
       input.required = true;
-      input.placeholder = `請輸入 ${paramName}...`;
+      input.placeholder = G.t('qc.paramPlaceholder', { name: paramName });
       input.addEventListener('input', () => {
         values[paramName] = input.value;
         updatePreview();
@@ -167,7 +169,7 @@
 
       wrap.append(labelSpan, input);
 
-      if (/玩家|player|目標/i.test(paramName) && onlinePlayers.length > 0) {
+      if (/(?:\u73a9\u5bb6|player|\u76ee\u6a19)/i.test(paramName) && onlinePlayers.length > 0) {
         const picks = document.createElement('div');
         picks.className = 'qc-player-picks';
         for (const pl of onlinePlayers) {
@@ -198,7 +200,7 @@
     listEl.innerHTML = '';
 
     if (draftCommands.length === 0) {
-      listEl.innerHTML = '<div class="muted">目前沒有快捷指令，可從右側新增或點「載入預設範本」。</div>';
+      listEl.innerHTML = `<div class="muted">${G.escapeHtml(G.t('qc.mgrEmpty'))}</div>`;
       return;
     }
 
@@ -210,7 +212,7 @@
       info.className = 'qc-mgr-item-info';
       const title = document.createElement('div');
       title.className = 'qc-mgr-item-title';
-      title.textContent = `[${item.category || '未分類'}] ${item.label}${item.confirm ? ' ⚠️' : ''}`;
+      title.textContent = `[${item.category || G.t('qc.uncategorized')}] ${item.label}${item.confirm ? ' ⚠️' : ''}`;
       const cmdPreview = document.createElement('div');
       cmdPreview.className = 'qc-mgr-item-cmd';
       cmdPreview.textContent = item.command.replace(/\r?\n/g, ' ; ');
@@ -246,13 +248,13 @@
       const btnEdit = document.createElement('button');
       btnEdit.type = 'button';
       btnEdit.className = 'btn-ghost-sm';
-      btnEdit.textContent = '編輯';
+      btnEdit.textContent = G.t('common.edit');
       btnEdit.onclick = () => startEditItem(idx);
 
       const btnDel = document.createElement('button');
       btnDel.type = 'button';
       btnDel.className = 'btn-ghost-sm';
-      btnDel.textContent = '刪除';
+      btnDel.textContent = G.t('common.delete');
       btnDel.onclick = () => {
         draftCommands.splice(idx, 1);
         if (editingIndex === idx) resetEditorForm();
@@ -270,25 +272,25 @@
     const item = draftCommands[idx];
     if (!item) return;
     editingIndex = idx;
-    document.getElementById('qc-editor-title').textContent = `編輯指令：${item.label}`;
+    document.getElementById('qc-editor-title').textContent = G.t('qc.editorEdit', { label: item.label });
     document.getElementById('qc-ed-label').value = item.label;
     document.getElementById('qc-ed-category').value = item.category || '';
     document.getElementById('qc-ed-command').value = item.command;
     document.getElementById('qc-ed-confirm').checked = item.confirm === true;
     document.getElementById('qc-ed-fillonly').checked = item.fillOnly === true;
-    document.getElementById('qc-ed-submit').textContent = '套用修改';
+    document.getElementById('qc-ed-submit').textContent = G.t('qc.edUpdateBtn');
     document.getElementById('qc-ed-cancel-edit').classList.remove('hidden');
   }
 
   function resetEditorForm() {
     editingIndex = -1;
-    document.getElementById('qc-editor-title').textContent = '新增快捷指令';
+    document.getElementById('qc-editor-title').textContent = G.t('qc.editorAdd');
     document.getElementById('qc-ed-label').value = '';
-    document.getElementById('qc-ed-category').value = '常用';
+    document.getElementById('qc-ed-category').value = G.t('qc.defaultCat');
     document.getElementById('qc-ed-command').value = '';
     document.getElementById('qc-ed-confirm').checked = false;
     document.getElementById('qc-ed-fillonly').checked = false;
-    document.getElementById('qc-ed-submit').textContent = '加入清單';
+    document.getElementById('qc-ed-submit').textContent = G.t('qc.edAddBtn');
     document.getElementById('qc-ed-cancel-edit').classList.add('hidden');
   }
 
@@ -324,7 +326,7 @@
       pendingParamCmd = null;
 
       const confirmMsg = cmdCopy.confirm
-        ? `確定要執行「${cmdCopy.label}」嗎？\n\n指令內容：\n${lines.join('\n')}`
+        ? G.t('qc.confirmExec', { label: cmdCopy.label, lines: lines.join('\n') })
         : '';
       await executeLines(lines, confirmMsg);
     });
@@ -334,13 +336,13 @@
     document.getElementById('qc-mgr-form').addEventListener('submit', (e) => {
       e.preventDefault();
       const label = document.getElementById('qc-ed-label').value.trim();
-      const category = document.getElementById('qc-ed-category').value.trim() || '常用';
+      const category = document.getElementById('qc-ed-category').value.trim() || G.t('qc.defaultCat');
       const command = document.getElementById('qc-ed-command').value.trim();
       const confirmFlag = document.getElementById('qc-ed-confirm').checked;
       const fillOnly = document.getElementById('qc-ed-fillonly').checked;
 
       if (!label || !command) {
-        G.showToast('請填寫按鈕名稱與指令內容', 'error');
+        G.showToast(G.t('qc.needFields'), 'error');
         return;
       }
 
@@ -366,7 +368,7 @@
     document.getElementById('qc-mgr-load-defaults').addEventListener('click', async () => {
       const profile = G.getActiveProfile();
       if (!profile) return;
-      if (!confirm('確定要載入此遊戲類型的預設快捷指令範本嗎？（按下儲存變更後才會套用）')) {
+      if (!confirm(G.t('qc.confirmLoadDefaults'))) {
         return;
       }
       try {
@@ -374,7 +376,7 @@
         resetEditorForm();
         renderManagerList();
       } catch (err) {
-        G.showToast(`載入預設範本失敗：${err.message}`, 'error');
+        G.showToast(G.t('qc.loadDefaultsFail', { err: G.translateError(err) }), 'error');
       }
     });
 
@@ -395,9 +397,9 @@
         G.syncUpsertedProfile(saved);
         document.getElementById('modal-quickcmd-mgr').classList.add('hidden');
         renderQuickCommands();
-        G.showToast('快捷指令清單已儲存', 'success');
+        G.showToast(G.t('qc.saved'), 'success');
       } catch (err) {
-        G.showToast(`儲存失敗：${err.message}`, 'error');
+        G.showToast(G.t('common.saveFailed', { err: G.translateError(err) }), 'error');
       }
     });
   }

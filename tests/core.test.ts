@@ -5,10 +5,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   BackupManager,
   buildSafeChildEnv,
+  clearAppRuntimeLogs,
   ensureNodeIdentity,
   extractCommandPlaceholders,
   generatePairingKey,
+  initAppRuntimeLogger,
   isPathInside,
+  listAppRuntimeLogs,
   loadEnvFile,
   loadGlobalConfig,
   loadProfiles,
@@ -561,6 +564,48 @@ describe('ServerManager 4-state lifecycle', () => {
       await expect(sm.createBackup('bak-state', 'manual')).rejects.toThrow('啟動中');
     } finally {
       await sm.stopServer('bak-state', { countdownSec: 0, message: 'cleanup' });
+    }
+
+    // AppRuntimeLogger creates rotating session logs, redacts secrets, lists, and clears safely
+    const appLogDir = path.join(dir, 'app-logs');
+    const crashDir = path.join(dir, 'crash-logs');
+    fs.mkdirSync(appLogDir, { recursive: true });
+    fs.mkdirSync(crashDir, { recursive: true });
+    for (let i = 1; i <= 5; i += 1) {
+      const oldPath = path.join(appLogDir, `gsm-master_2026-12-0${i}_00-00-00.log`);
+      fs.writeFileSync(oldPath, `old-${i}\n`, 'utf-8');
+      const oldTime = new Date(Date.now() - (10 - i) * 60_000);
+      fs.utimesSync(oldPath, oldTime, oldTime);
+    }
+    const logger = initAppRuntimeLogger({
+      logDir: appLogDir,
+      prefix: 'gsm-master',
+      appVersion: '0.6.4',
+      maxFiles: 5,
+      interceptConsole: false,
+    });
+    try {
+      logger.write('INFO', 'Authorization: Bearer SECRET-TOKEN-XYZ DISCORD_TOKEN=abc123 enc:dpapi:AABBCC==');
+      const content = fs.readFileSync(logger.getCurrentLogPath(), 'utf-8');
+      expect(content).not.toContain('SECRET-TOKEN-XYZ');
+      expect(content).not.toContain('abc123');
+      expect(content).not.toContain('AABBCC==');
+      expect(content).toContain('[REDACTED]');
+      expect(content).toContain('[REDACTED_DPAPI]');
+
+      const listed = listAppRuntimeLogs(appLogDir, crashDir);
+      expect(listed).toHaveLength(5);
+
+      fs.writeFileSync(path.join(crashDir, 'crash-1.log'), 'crash', 'utf-8');
+      const cleared = clearAppRuntimeLogs(appLogDir, {
+        activeLogPath: logger.getCurrentLogPath(),
+        crashLogsDir: crashDir,
+      });
+      expect(cleared.truncatedCurrent).toBe(true);
+      expect(cleared.deletedCount).toBe(5); // 4 old app logs + 1 crash log
+      expect(fs.readFileSync(logger.getCurrentLogPath(), 'utf-8')).toContain('Log cleared at');
+    } finally {
+      logger.dispose();
     }
   });
 });

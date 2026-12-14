@@ -4,8 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { createDefaultAdapters } from '@gsm/adapters';
 import { AgentServer } from '@gsm/agent-protocol';
 import {
+  DEFAULT_APP_LOG_KEEP,
   ensureAgentPairingKey,
   ensureNodeIdentity,
+  initAppRuntimeLogger,
   isEncryptedSecretValue,
   loadGlobalConfig,
   registerCrashGuard,
@@ -70,6 +72,13 @@ if (!config.agentPairingKey && !encryptedKeys.includes('AGENT_PAIRING_KEY')) {
   config.agentPairingKey = ensureAgentPairingKey(rootDir, false);
 }
 registerCrashGuard({ logDir: config.crashLogsDir, exitOnFatal: true });
+const appLogsDir = path.join(rootDir, 'logs', 'app');
+const appLogger = initAppRuntimeLogger({
+  logDir: appLogsDir,
+  prefix: 'gsm-headless',
+  appVersion,
+  maxFiles: DEFAULT_APP_LOG_KEEP,
+});
 
 const manager = new ServerManager(config);
 for (const adapter of createDefaultAdapters()) {
@@ -95,6 +104,8 @@ if (config.enableAgentServer) {
     appVersion,
     rootDir,
     crashLogsDir: config.crashLogsDir,
+    appLogsDir,
+    activeAppLogPath: appLogger.getCurrentLogPath(),
     fingerprint: nodeIdentity.fingerprint,
     securityLock: config.agentSecurityLock,
     onProfilesChanged: () => scheduler.reloadProfiles(),

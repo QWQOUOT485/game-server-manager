@@ -4,6 +4,7 @@ export * from './events/EventBus.js';
 export * from './config/ConfigLoader.js';
 export * from './config/quickCommands.js';
 export * from './engine/CrashGuard.js';
+export * from './engine/AppRuntimeLogger.js';
 export * from './engine/ProcessRunner.js';
 export * from './engine/MetricsProbe.js';
 export * from './engine/BackupManager.js';

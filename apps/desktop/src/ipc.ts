@@ -9,11 +9,15 @@ import {
 } from '@gsm/agent-protocol';
 import {
   AppUpdater,
+  clearAppRuntimeLogs,
+  DEFAULT_APP_LOG_KEEP,
+  deleteLogFile,
   deleteMod,
   detectSteamCmd,
   ensureAgentPairingKey,
   getDefaultQuickCommands,
   importMods,
+  listAppRuntimeLogs,
   listLogFiles,
   listMods,
   loadGlobalConfig,
@@ -76,6 +80,8 @@ export interface GlobalSettingsPayload {
 
 export interface IpcDeps {
   rootDir: string;
+  appLogsDir: string;
+  getActiveAppLogPath: () => string;
   manager: ServerManager;
   scheduler: Scheduler;
   updater: AppUpdater;
@@ -346,7 +352,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     'gsm:openFolder',
     async (
       _evt,
-      target: { kind: 'root' | 'backups' | 'mods' | 'remoteLogs'; profileId?: string } | string
+      target: { kind: 'root' | 'backups' | 'mods' | 'remoteLogs' | 'appLogs'; profileId?: string } | string
     ) => {
       let resolved = '';
       if (target && typeof target === 'object') {
@@ -367,6 +373,9 @@ export function registerIpcHandlers(deps: IpcDeps): void {
           fs.mkdirSync(resolved, { recursive: true });
         } else if (target.kind === 'remoteLogs') {
           resolved = resolvePulledLogsDir(rootDir, remoteNodes, target.profileId);
+          fs.mkdirSync(resolved, { recursive: true });
+        } else if (target.kind === 'appLogs') {
+          resolved = deps.appLogsDir;
           fs.mkdirSync(resolved, { recursive: true });
         }
       }
@@ -763,13 +772,15 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     }
   );
 
-  ipcMain.handle('gsm:pullLatestLog', async (_evt, profileId: string) => {
+  ipcMain.handle('gsm:pullLatestLog', async (_evt, profileId: string, count = 3) => {
+    const limit = Math.max(1, Math.min(10, Math.floor(Number(count) || 3)));
     const remote = parseRemoteServerId(profileId);
-    let files: Array<{ name: string; filePath: string }> = [];
+    let files: Array<{ name: string; filePath: string; source?: string }> = [];
     if (remote) {
       files = (await remoteNodes.listLogFiles(remote.nodeId, remote.profileId)) as Array<{
         name: string;
         filePath: string;
+        source?: string;
       }>;
     } else {
       const profile = manager.getProfile(profileId);
@@ -781,42 +792,60 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     const dirPath = resolvePulledLogsDir(rootDir, remoteNodes, profileId);
     fs.mkdirSync(dirPath, { recursive: true });
 
-    const preferred =
-      files.find((f) => String(f.name || '').toLowerCase() === 'latest.log') ||
-      files.find((f) => /\.(log|txt)$/i.test(String(f.name || ''))) ||
-      files[0];
+    const serverLogs = files.filter((f) => f.source === 'logs');
+    const candidates = (serverLogs.length > 0 ? serverLogs : files).slice(0, limit);
 
-    if (preferred?.filePath) {
-      let fileName = '';
-      let buffer: Buffer;
-      if (remote) {
-        const res = await remoteNodes.downloadLogFile(
-          remote.nodeId,
-          remote.profileId,
-          preferred.filePath
-        );
-        fileName = res.fileName;
-        buffer = res.buffer;
-      } else {
-        const profile = manager.getProfile(profileId)!;
-        const crashLogsDir = loadGlobalConfig(rootDir).crashLogsDir;
-        const allowedDirs = [
-          path.join(profile.launch.workingDir, 'logs'),
-          path.join(profile.launch.workingDir, 'crash-reports'),
-          crashLogsDir,
-        ].filter(Boolean);
-        const raw = readRawLogFileBytes(preferred.filePath, allowedDirs);
-        fileName = raw.fileName;
-        buffer = raw.buffer;
+    if (candidates.length > 0) {
+      const pulled: Array<{ savedPath: string; fileName: string; sizeBytes: number }> = [];
+      let lastErr: unknown = null;
+      const localProfile = remote ? null : manager.getProfile(profileId);
+      const crashLogsDir = remote ? '' : loadGlobalConfig(rootDir).crashLogsDir;
+      const localAllowedDirs = localProfile
+        ? [
+            path.join(localProfile.launch.workingDir, 'logs'),
+            path.join(localProfile.launch.workingDir, 'crash-reports'),
+            crashLogsDir,
+          ].filter(Boolean)
+        : [];
+
+      for (const item of candidates) {
+        if (!item?.filePath) continue;
+        try {
+          let fileName = '';
+          let buffer: Buffer;
+          if (remote) {
+            const res = await remoteNodes.downloadLogFile(
+              remote.nodeId,
+              remote.profileId,
+              item.filePath
+            );
+            fileName = res.fileName;
+            buffer = res.buffer;
+          } else {
+            const raw = readRawLogFileBytes(item.filePath, localAllowedDirs);
+            fileName = raw.fileName;
+            buffer = raw.buffer;
+          }
+          const outName = buildPulledLogFilename(fileName || item.name);
+          const savedPath = path.join(dirPath, outName);
+          fs.writeFileSync(savedPath, buffer);
+          pulled.push({ savedPath, fileName: outName, sizeBytes: buffer.byteLength });
+        } catch (err) {
+          lastErr = err;
+        }
       }
-      const outName = buildPulledLogFilename(fileName || preferred.name);
-      const savedPath = path.join(dirPath, outName);
-      fs.writeFileSync(savedPath, buffer);
+
+      if (pulled.length === 0) {
+        throw lastErr instanceof Error ? lastErr : new Error('拉回日誌檔案失敗');
+      }
+
       return {
-        savedPath,
+        files: pulled,
+        count: pulled.length,
+        savedPath: pulled[0]!.savedPath,
         dirPath,
-        fileName: outName,
-        sizeBytes: buffer.byteLength,
+        fileName: pulled[0]!.fileName,
+        sizeBytes: pulled.reduce((acc, f) => acc + f.sizeBytes, 0),
         source: 'file' as const,
       };
     }
@@ -833,6 +862,8 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     const savedPath = path.join(dirPath, outName);
     fs.writeFileSync(savedPath, buffer);
     return {
+      files: [{ savedPath, fileName: outName, sizeBytes: buffer.byteLength }],
+      count: 1,
       savedPath,
       dirPath,
       fileName: outName,
@@ -840,6 +871,103 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       source: 'console' as const,
     };
   });
+
+  ipcMain.handle('gsm:deleteLogFile', (_evt, profileId: string, filePath: string) => {
+    const remote = parseRemoteServerId(profileId);
+    if (remote) return remoteNodes.deleteServerLogFile(remote.nodeId, remote.profileId, filePath);
+    const profile = manager.getProfile(profileId);
+    if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
+    const crashLogsDir = loadGlobalConfig(rootDir).crashLogsDir;
+    const allowedDirs = [
+      path.join(profile.launch.workingDir, 'logs'),
+      path.join(profile.launch.workingDir, 'crash-reports'),
+      crashLogsDir,
+    ].filter(Boolean);
+    return deleteLogFile(filePath, allowedDirs);
+  });
+
+  ipcMain.handle('gsm:clearPulledLogs', (_evt, profileId?: string) => {
+    const baseDir = path.resolve(path.join(rootDir, 'remote-logs'));
+    const targetDir = path.resolve(resolvePulledLogsDir(rootDir, remoteNodes, profileId));
+    if (targetDir !== baseDir && !targetDir.startsWith(`${baseDir}${path.sep}`)) {
+      throw new Error('不允許清理未授權的日誌資料夾');
+    }
+    let deletedCount = 0;
+    const walkClean = (dir: string) => {
+      if (!fs.existsSync(dir)) return;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walkClean(full);
+          try {
+            if (fs.readdirSync(full).length === 0) fs.rmdirSync(full);
+          } catch {
+            // ignore
+          }
+        } else if (/\.(log|txt|gz)$/i.test(entry.name)) {
+          try {
+            fs.unlinkSync(full);
+            deletedCount += 1;
+          } catch {
+            // ignore
+          }
+        }
+      }
+    };
+    walkClean(targetDir);
+    return { deletedCount };
+  });
+
+  ipcMain.handle('gsm:getAppLogsInfo', () => {
+    const crashLogsDir = loadGlobalConfig(rootDir).crashLogsDir;
+    const files = listAppRuntimeLogs(deps.appLogsDir, crashLogsDir);
+    const totalBytes = files.reduce((acc, f) => acc + (f.sizeBytes || 0), 0);
+    return {
+      logDir: deps.appLogsDir,
+      maxKeep: DEFAULT_APP_LOG_KEEP,
+      files,
+      count: files.length,
+      totalBytes,
+    };
+  });
+
+  ipcMain.handle('gsm:clearAppLogs', () => {
+    const crashLogsDir = loadGlobalConfig(rootDir).crashLogsDir;
+    return clearAppRuntimeLogs(deps.appLogsDir, {
+      activeLogPath: deps.getActiveAppLogPath(),
+      crashLogsDir,
+    });
+  });
+
+  ipcMain.handle('gsm:pullAgentAppLogs', async (_evt, nodeId: string, count = 5) => {
+    const limit = Math.max(1, Math.min(10, Math.floor(Number(count) || 5)));
+    const listed = await remoteNodes.listAgentAppLogs(nodeId);
+    const candidates = listed.files.slice(0, limit);
+    if (candidates.length === 0) {
+      throw new Error('遠端 Agent 目前沒有可拉回的除錯日誌');
+    }
+    const nodeLabel = remoteNodes.getNodeStatuses().find((n) => n.id === nodeId)?.name || nodeId;
+    const dirPath = path.join(
+      rootDir,
+      'remote-logs',
+      sanitizePathSegment(nodeLabel, nodeId),
+      'agent-debug'
+    );
+    fs.mkdirSync(dirPath, { recursive: true });
+    const pulled: Array<{ savedPath: string; fileName: string; sizeBytes: number }> = [];
+    for (const f of candidates) {
+      const dl = await remoteNodes.downloadAgentAppLog(nodeId, f.filePath);
+      const outName = sanitizePathSegment(path.basename(dl.fileName || f.name), 'agent.log');
+      const savedPath = path.join(dirPath, outName);
+      fs.writeFileSync(savedPath, dl.buffer);
+      pulled.push({ savedPath, fileName: outName, sizeBytes: dl.buffer.byteLength });
+    }
+    return { count: pulled.length, dirPath, files: pulled };
+  });
+
+  ipcMain.handle('gsm:clearAgentAppLogs', (_evt, nodeId: string) =>
+    remoteNodes.clearAgentAppLogs(nodeId)
+  );
 
   // ---- Telemetry & Player Stats ----
   ipcMain.handle('gsm:getMetricsHistory', async (_evt, profileId: string, rangeHours: 1 | 24 = 1) => {

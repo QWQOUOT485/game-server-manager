@@ -526,6 +526,44 @@
         G.showToast(G.translateError(err), 'error');
       }
     });
+
+    const delLogBtn = document.getElementById('btn-logs-delete');
+    delLogBtn?.addEventListener('click', async () => {
+      const id = G.state.activeProfileId;
+      const select = document.getElementById('logs-file-select');
+      const filePath = select?.value || '';
+      if (!id || !filePath) {
+        G.showToast(G.t('files.logSelectFirst'), 'info');
+        return;
+      }
+      const name = select.options[select.selectedIndex]?.textContent || filePath;
+      if (!confirm(G.t('files.confirmDeleteLog', { name }))) return;
+      delLogBtn.disabled = true;
+      try {
+        const res = await window.gsm.deleteLogFile(id, filePath);
+        G.showToast(G.t(res?.truncated ? 'files.logTruncated' : 'files.logDeleted'), 'success');
+        await refreshLogsList();
+      } catch (err) {
+        G.showToast(G.t('files.logDeleteFail', { err: G.translateError(err) }), 'error');
+      } finally {
+        delLogBtn.disabled = false;
+      }
+    });
+
+    const clearPulledBtn = document.getElementById('btn-logs-clear-pulled');
+    clearPulledBtn?.addEventListener('click', async () => {
+      const id = G.state.activeProfileId;
+      if (!confirm(G.t('files.confirmClearPulled'))) return;
+      clearPulledBtn.disabled = true;
+      try {
+        const res = await window.gsm.clearPulledLogs(id || undefined);
+        G.showToast(G.t('files.pulledCleared', { count: res?.deletedCount || 0 }), 'success');
+      } catch (err) {
+        G.showToast(G.t('common.failed', { err: G.translateError(err) }), 'error');
+      } finally {
+        clearPulledBtn.disabled = false;
+      }
+    });
   }
 
   Object.assign(G, { refreshFilesTab, wireFilesEvents });

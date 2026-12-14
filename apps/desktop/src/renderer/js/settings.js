@@ -285,6 +285,29 @@
 
     applyThemeToInputs(settings.discordEmbedTheme);
     void loadDiscordBotAppearance(true);
+    void refreshAppLogsCard();
+  }
+
+  function formatAppLogBytes(bytes) {
+    const b = Number(bytes || 0);
+    if (b < 1024) return `${b} B`;
+    if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+    return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  async function refreshAppLogsCard() {
+    const summaryEl = document.getElementById('applog-summary');
+    if (!summaryEl) return;
+    try {
+      const info = await window.gsm.getAppLogsInfo();
+      summaryEl.textContent = G.t('gl.appLogsSummary', {
+        max: info?.maxKeep || 5,
+        count: info?.count || 0,
+        size: formatAppLogBytes(info?.totalBytes || 0),
+      });
+    } catch {
+      // ignore if preload unavailable
+    }
   }
 
   const THEME_KEYS = ['online', 'starting', 'closing', 'offline', 'players', 'crashed', 'empty'];
@@ -574,6 +597,29 @@
 
     document.getElementById('dc-app-username')?.addEventListener('input', renderBotAppearancePreview);
     document.getElementById('dc-app-bio')?.addEventListener('input', renderBotAppearancePreview);
+
+    document.getElementById('btn-applog-open')?.addEventListener('click', async () => {
+      try {
+        await window.gsm.openFolder({ kind: 'appLogs' });
+      } catch (err) {
+        G.showToast(G.translateError(err), 'error');
+      }
+    });
+
+    const clearAppLogsBtn = document.getElementById('btn-applog-clear');
+    clearAppLogsBtn?.addEventListener('click', async () => {
+      if (!confirm(G.t('gl.confirmClearAppLogs'))) return;
+      clearAppLogsBtn.disabled = true;
+      try {
+        const res = await window.gsm.clearAppLogs();
+        G.showToast(G.t('gl.appLogsCleared', { count: res?.deletedCount || 0 }), 'success');
+        await refreshAppLogsCard();
+      } catch (err) {
+        G.showToast(G.t('common.failed', { err: G.translateError(err) }), 'error');
+      } finally {
+        clearAppLogsBtn.disabled = false;
+      }
+    });
 
     document.getElementById('btn-dc-load-profile')?.addEventListener('click', () => {
       void loadDiscordBotAppearance(false);

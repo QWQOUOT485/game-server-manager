@@ -334,6 +334,7 @@ describe('agent-protocol (AgentServer + RemoteNodeManager)', () => {
       pairingKey: 'HMAC-AAAA-BBBB-CCCC',
       role: 'agent',
       appVersion: '0.5.4',
+      rootDir: agentRoot,
       fingerprint: '1111-2222-3333',
       securityLock: true,
       allowLegacyBearer: false,
@@ -492,6 +493,29 @@ describe('agent-protocol (AgentServer + RemoteNodeManager)', () => {
         expect(dl.fileName).toBe('latest.log');
         expect(dl.buffer.toString('utf-8')).toContain('[ERROR] sample boom');
         await expect(dlMgr.downloadLogFile(added.id, 'locked-srv', outsideLog)).rejects.toThrow();
+
+        // deleteServerLogFile deletes allowed log and blocks outside path
+        await expect(dlMgr.deleteServerLogFile(added.id, 'locked-srv', outsideLog)).rejects.toThrow();
+        const delLogRes = await dlMgr.deleteServerLogFile(added.id, 'locked-srv', sampleLog);
+        expect(delLogRes.deleted).toBe(true);
+        expect(fs.existsSync(sampleLog)).toBe(false);
+
+        // Agent debug app logs: list, download, clear
+        const agentAppLogDir = path.join(agentRoot, 'logs', 'app');
+        fs.mkdirSync(agentAppLogDir, { recursive: true });
+        const appLog1 = path.join(agentAppLogDir, 'gsm-agent_2026-12-14_01-00-00.log');
+        const appLog2 = path.join(agentAppLogDir, 'gsm-agent_2026-12-14_02-00-00.log');
+        fs.writeFileSync(appLog1, 'agent debug 1\n', 'utf-8');
+        fs.writeFileSync(appLog2, 'agent debug 2\n', 'utf-8');
+
+        const listedAppLogs = await dlMgr.listAgentAppLogs(added.id);
+        expect(listedAppLogs.files.length).toBeGreaterThanOrEqual(2);
+
+        const dlAppLog = await dlMgr.downloadAgentAppLog(added.id, appLog2);
+        expect(dlAppLog.buffer.toString('utf-8')).toContain('agent debug 2');
+
+        const clrAppLogs = await dlMgr.clearAgentAppLogs(added.id);
+        expect(clrAppLogs.deletedCount).toBeGreaterThanOrEqual(2);
       } finally {
         dlMgr.stop();
       }

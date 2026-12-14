@@ -124,7 +124,42 @@
         G.showToast(G.t('lan.unpaired', { name: node.name }), 'info');
       });
 
-      actionWrap.append(btnReconnect, btnShutdown, btnRemove);
+      const btnPullLogs = document.createElement('button');
+      btnPullLogs.type = 'button';
+      btnPullLogs.className = 'btn-ghost-sm';
+      btnPullLogs.textContent = G.t('lan.pullAgentLogs');
+      btnPullLogs.disabled = node.state !== 'online';
+      btnPullLogs.addEventListener('click', async () => {
+        btnPullLogs.disabled = true;
+        try {
+          const res = await window.gsm.pullAgentAppLogs(node.id, 5);
+          G.showToast(G.t('lan.agentLogsPulled', { count: res.count, dir: res.dirPath }), 'success');
+        } catch (err) {
+          G.showToast(G.t('common.failed', { err: G.translateError(err) }), 'error');
+        } finally {
+          btnPullLogs.disabled = node.state !== 'online';
+        }
+      });
+
+      const btnClearLogs = document.createElement('button');
+      btnClearLogs.type = 'button';
+      btnClearLogs.className = 'btn-ghost-sm';
+      btnClearLogs.textContent = G.t('lan.clearAgentLogs');
+      btnClearLogs.disabled = node.state !== 'online';
+      btnClearLogs.addEventListener('click', async () => {
+        if (!confirm(G.t('lan.confirmClearAgentLogs', { name: node.name }))) return;
+        btnClearLogs.disabled = true;
+        try {
+          const res = await window.gsm.clearAgentAppLogs(node.id);
+          G.showToast(G.t('lan.agentLogsCleared', { count: res?.deletedCount || 0 }), 'success');
+        } catch (err) {
+          G.showToast(G.t('common.failed', { err: G.translateError(err) }), 'error');
+        } finally {
+          btnClearLogs.disabled = node.state !== 'online';
+        }
+      });
+
+      actionWrap.append(btnReconnect, btnPullLogs, btnClearLogs, btnShutdown, btnRemove);
       head.appendChild(actionWrap);
       card.appendChild(head);
 

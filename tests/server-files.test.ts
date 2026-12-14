@@ -4,6 +4,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  deleteLogFile,
   deleteMod,
   importMods,
   listLogFiles,
@@ -151,5 +152,8 @@ describe('ServerFilesManager', () => {
 
     expect(() => readLogFile(outsideSecret, allowedDirs)).toThrow();
     expect(() => readRawLogFileBytes(outsideSecret, allowedDirs)).toThrow();
+    expect(() => deleteLogFile(outsideSecret, allowedDirs)).toThrow();
+    expect(deleteLogFile(gzLog, allowedDirs)).toEqual({ deleted: true, truncated: false });
+    expect(fs.existsSync(gzLog)).toBe(false);
   });
 });

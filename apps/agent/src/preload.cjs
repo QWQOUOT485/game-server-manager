@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld('gsmAgent', {
   installUpdate: () => ipcRenderer.invoke('agent:installUpdate'),
   openExternalUrl: (url) => ipcRenderer.invoke('agent:openExternalUrl', url),
   openUpdateLog: () => ipcRenderer.invoke('agent:openUpdateLog'),
+  openAppLogsFolder: () => ipcRenderer.invoke('agent:openAppLogsFolder'),
+  clearAppLogs: () => ipcRenderer.invoke('agent:clearAppLogs'),
   onStateUpdated: (cb) => subscribe('agent:stateUpdated', cb),
   onUpdateAvailable: (cb) => subscribe('agent:updateAvailable', cb),
   onUpdateProgress: (cb) => subscribe('agent:updateProgress', cb),

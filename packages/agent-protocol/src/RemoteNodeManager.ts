@@ -6,7 +6,9 @@ import {
   isEncryptedSecretValue,
   normalizeHostInput,
   parseValidPort,
+  type AppRuntimeLogFile,
   type BackupRecord,
+  type ClearAppLogsResult,
   type ConsoleLogEvent,
   type MetricsPoint,
   type PlayerPlaytimeStats,
@@ -511,13 +513,78 @@ export class RemoteNodeManager {
     profileId: string,
     filePath: string
   ): Promise<{ fileName: string; buffer: Buffer }> {
+    return this.fetchBinary(
+      nodeId,
+      `/api/v1/servers/${encodeURIComponent(profileId)}/logs/download`,
+      { filePath },
+      path.basename(filePath) || 'server.log'
+    );
+  }
+
+  async deleteServerLogFile(
+    nodeId: string,
+    profileId: string,
+    filePath: string
+  ): Promise<{ deleted: boolean; truncated: boolean }> {
+    const res = await this.request<{ ok: boolean; deleted: boolean; truncated: boolean }>(
+      nodeId,
+      'POST',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/logs/delete`,
+      { filePath }
+    );
+    return { deleted: Boolean(res.deleted), truncated: Boolean(res.truncated) };
+  }
+
+  async listAgentAppLogs(
+    nodeId: string
+  ): Promise<{ maxKeep: number; files: AppRuntimeLogFile[] }> {
+    const res = await this.request<{ ok: boolean; maxKeep: number; files: AppRuntimeLogFile[] }>(
+      nodeId,
+      'GET',
+      '/api/v1/agent/app-logs'
+    );
+    return {
+      maxKeep: res.maxKeep || 5,
+      files: Array.isArray(res.files) ? res.files : [],
+    };
+  }
+
+  async downloadAgentAppLog(
+    nodeId: string,
+    filePath: string
+  ): Promise<{ fileName: string; buffer: Buffer }> {
+    return this.fetchBinary(
+      nodeId,
+      '/api/v1/agent/app-logs/download',
+      { filePath },
+      path.basename(filePath) || 'gsm-agent.log'
+    );
+  }
+
+  async clearAgentAppLogs(nodeId: string): Promise<ClearAppLogsResult> {
+    const res = await this.request<{ ok: boolean } & ClearAppLogsResult>(
+      nodeId,
+      'DELETE',
+      '/api/v1/agent/app-logs'
+    );
+    return {
+      deletedCount: Number(res.deletedCount || 0),
+      truncatedCurrent: Boolean(res.truncatedCurrent),
+      failedCount: Number(res.failedCount || 0),
+    };
+  }
+
+  private async fetchBinary(
+    nodeId: string,
+    urlPath: string,
+    body: unknown,
+    fallbackName: string
+  ): Promise<{ fileName: string; buffer: Buffer }> {
     const rt = this.nodes.get(nodeId);
     if (!rt) throw new Error(`找不到遠端機台: ${nodeId}`);
     if (rt.state === 'auth_failed') {
       throw new Error(rt.lastError || '配對金鑰驗證失敗，請重新配對');
     }
-    const urlPath = `/api/v1/servers/${encodeURIComponent(profileId)}/logs/download`;
-    const body = { filePath };
     const start = Date.now();
     const res = await fetch(`http://${formatHostForUrl(rt.config.host)}:${rt.config.port}${urlPath}`, {
       method: 'POST',
@@ -546,10 +613,7 @@ export class RemoteNodeManager {
         fileName = '';
       }
     }
-    if (!fileName) {
-      fileName = path.basename(filePath) || 'server.log';
-    }
-    return { fileName, buffer: Buffer.from(arrBuf) };
+    return { fileName: fileName || fallbackName, buffer: Buffer.from(arrBuf) };
   }
 
   async getTelemetry(

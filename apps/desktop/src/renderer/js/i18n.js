@@ -39,6 +39,9 @@
     [/^備份壓縮長時間無回應.*$/, 'Backup compression stalled (locked files suspected) and was aborted.'],
     [/^日誌檔案過大（超過 (?:20|25) MB 傳輸上限）$/, 'Log file exceeds the transfer size limit.'],
     [/^目前尚無可拉回的日誌檔案或主控台紀錄$/, 'No log files or console history available to pull yet.'],
+    [/^此日誌檔案正由伺服器佔用中.*$/, 'Log file is locked by the running server; stop the server or select an older log.'],
+    [/^遠端 Agent 目前沒有可拉回的除錯日誌$/, 'No debug logs available on the remote Agent yet.'],
+    [/^不允許清理未授權的日誌資料夾$/, 'Clearing unauthorized log directory is not allowed.'],
   ];
 
   function t(key, params) {

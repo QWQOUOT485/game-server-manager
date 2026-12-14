@@ -5,9 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { readMinecraftPlayerLists } from '@gsm/adapters';
 import {
+  clearAppRuntimeLogs,
+  DEFAULT_APP_LOG_KEEP,
+  deleteLogFile,
   deleteMod,
   detectSteamCmd,
   isValidProfileId,
+  listAppRuntimeLogs,
   listLogFiles,
   listMods,
   parseValidPort,
@@ -31,6 +35,8 @@ export interface AgentServerOptions {
   appVersion?: string;
   rootDir?: string;
   crashLogsDir?: string;
+  appLogsDir?: string;
+  activeAppLogPath?: string;
   fingerprint?: string;
   securityLock?: boolean;
   allowLegacyBearer?: boolean;
@@ -197,6 +203,8 @@ export class AgentServer {
   private readonly appVersion: string;
   private readonly rootDir: string;
   private readonly crashLogsDir: string;
+  private readonly appLogsDir: string;
+  private readonly activeAppLogPath?: string;
   private readonly fingerprint: string;
   private securityLock: boolean;
   private readonly allowLegacyBearer: boolean;
@@ -220,6 +228,8 @@ export class AgentServer {
     this.pairingKey = String(opts.pairingKey || '').trim();
     this.rootDir = opts.rootDir || process.cwd();
     this.crashLogsDir = opts.crashLogsDir || '';
+    this.appLogsDir = opts.appLogsDir || (this.rootDir ? path.join(this.rootDir, 'logs', 'app') : '');
+    this.activeAppLogPath = opts.activeAppLogPath;
     this.fingerprint = String(opts.fingerprint || '').trim();
     this.securityLock = Boolean(opts.securityLock);
     this.allowLegacyBearer = opts.allowLegacyBearer !== false;
@@ -583,6 +593,40 @@ export class AgentServer {
       const countdownSec = Number.isFinite(rawCountdown) ? Math.max(0, Math.min(300, Math.floor(rawCountdown))) : 10;
       await this.manager.shutdownAllManaged(countdownSec);
       sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/v1/agent/app-logs') {
+      sendJson(res, 200, {
+        ok: true,
+        maxKeep: DEFAULT_APP_LOG_KEEP,
+        files: this.appLogsDir ? listAppRuntimeLogs(this.appLogsDir, this.crashLogsDir) : [],
+      });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/v1/agent/app-logs/download') {
+      const body = await readJsonBody(req);
+      const allowedDirs = [this.appLogsDir, this.crashLogsDir].filter(Boolean);
+      const raw = readRawLogFileBytes(String(body.filePath || ''), allowedDirs);
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': String(raw.buffer.byteLength),
+        'X-GSM-Filename': encodeURIComponent(raw.fileName),
+        'Cache-Control': 'no-store',
+      });
+      res.end(raw.buffer);
+      return;
+    }
+
+    if (method === 'DELETE' && pathname === '/api/v1/agent/app-logs') {
+      const result = this.appLogsDir
+        ? clearAppRuntimeLogs(this.appLogsDir, {
+            activeLogPath: this.activeAppLogPath,
+            crashLogsDir: this.crashLogsDir,
+          })
+        : { deletedCount: 0, truncatedCurrent: false, failedCount: 0 };
+      sendJson(res, 200, { ok: true, ...result });
       return;
     }
 
@@ -961,6 +1005,23 @@ export class AgentServer {
         'Cache-Control': 'no-store',
       });
       res.end(raw.buffer);
+      return;
+    }
+
+    if (method === 'POST' && sub === 'logs/delete') {
+      const profile = this.manager.getProfile(profileId);
+      if (!profile) {
+        sendJson(res, 404, { ok: false, error: '找不到伺服器設定檔' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const allowedDirs = [
+        path.join(profile.launch.workingDir, 'logs'),
+        path.join(profile.launch.workingDir, 'crash-reports'),
+        this.crashLogsDir,
+      ].filter(Boolean);
+      const result = deleteLogFile(String(body.filePath || ''), allowedDirs);
+      sendJson(res, 200, { ok: true, ...result });
       return;
     }
 

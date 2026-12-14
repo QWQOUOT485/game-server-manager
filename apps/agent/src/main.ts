@@ -7,9 +7,13 @@ import { createDefaultAdapters, getLocalIpv4Interfaces, LanDiscoveryService } fr
 import { AgentServer } from '@gsm/agent-protocol';
 import {
   AppUpdater,
+  clearAppRuntimeLogs,
+  DEFAULT_APP_LOG_KEEP,
   ENCRYPTED_SECRET_PREFIX,
   ensureAgentPairingKey,
   ensureNodeIdentity,
+  initAppRuntimeLogger,
+  listAppRuntimeLogs,
   loadGlobalConfig,
   normalizeLocaleSetting,
   registerCrashGuard,
@@ -108,6 +112,13 @@ function createElectronSecretCipher(): SecretCipher {
 
 let config: GlobalRuntimeConfig = loadGlobalConfig(rootDir);
 registerCrashGuard({ logDir: config.crashLogsDir, exitOnFatal: false });
+const appLogsDir = path.join(rootDir, 'logs', 'app');
+const appLogger = initAppRuntimeLogger({
+  logDir: appLogsDir,
+  prefix: 'gsm-agent',
+  appVersion: currentAppVersion,
+  maxFiles: DEFAULT_APP_LOG_KEEP,
+});
 
 function getAgentLocale(): Locale {
   return resolveLocale(config.appLocale, app.getLocale());
@@ -149,6 +160,8 @@ const agentServer = new AgentServer(manager, {
   appVersion: currentAppVersion,
   rootDir,
   crashLogsDir: config.crashLogsDir,
+  appLogsDir,
+  activeAppLogPath: appLogger.getCurrentLogPath(),
   fingerprint: nodeIdentity.fingerprint,
   securityLock: config.agentSecurityLock,
   onClientsChange: () => {
@@ -195,6 +208,8 @@ const lanDiscovery = new LanDiscoveryService({
 
 function getAgentUiState() {
   const st = agentServer.getStatus();
+  const appLogFiles = listAppRuntimeLogs(appLogsDir, config.crashLogsDir);
+  const appLogsTotalBytes = appLogFiles.reduce((acc, f) => acc + (f.sizeBytes || 0), 0);
   return {
     appVersion: currentAppVersion,
     hostname: os.hostname(),
@@ -210,6 +225,11 @@ function getAgentUiState() {
     snapshots: manager.getSnapshots(false),
     openAtLogin: app.getLoginItemSettings().openAtLogin,
     updateCheck: latestUpdateCheck,
+    appLogs: {
+      count: appLogFiles.length,
+      totalBytes: appLogsTotalBytes,
+      maxKeep: DEFAULT_APP_LOG_KEEP,
+    },
   };
 }
 
@@ -645,6 +665,18 @@ function registerIpc(): void {
     }
     await shell.openPath(app.getPath('temp'));
     return false;
+  });
+  ipcMain.handle('agent:openAppLogsFolder', async () => {
+    fs.mkdirSync(appLogsDir, { recursive: true });
+    return (await shell.openPath(appLogsDir)) === '';
+  });
+  ipcMain.handle('agent:clearAppLogs', () => {
+    const res = clearAppRuntimeLogs(appLogsDir, {
+      activeLogPath: appLogger.getCurrentLogPath(),
+      crashLogsDir: config.crashLogsDir,
+    });
+    sendToRenderer('agent:stateUpdated', getAgentUiState());
+    return res;
   });
   ipcMain.handle('agent:installUpdate', async () => {
     try {

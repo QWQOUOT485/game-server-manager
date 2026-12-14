@@ -539,3 +539,37 @@ export function readRawLogFileBytes(
     sizeBytes: buffer.byteLength,
   };
 }
+
+export function deleteLogFile(
+  filePath: string,
+  allowedDirs: string[]
+): { deleted: boolean; truncated: boolean } {
+  const resolved = path.resolve(filePath);
+  const validAllowedDirs = allowedDirs.filter((dir) => typeof dir === 'string' && dir.trim().length > 0);
+  const allowed = validAllowedDirs.some((dir) => isPathInside(resolved, dir));
+  if (!allowed) {
+    throw new Error('拒絕存取：日誌檔案不在允許的伺服器目錄中');
+  }
+  if (!fs.existsSync(resolved)) {
+    throw new Error(`找不到日誌檔案：${path.basename(resolved)}`);
+  }
+  const stat = fs.statSync(resolved);
+  if (!stat.isFile()) {
+    throw new Error(`目標不是有效的日誌檔案：${path.basename(resolved)}`);
+  }
+  try {
+    fs.unlinkSync(resolved);
+    return { deleted: true, truncated: false };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES') {
+      try {
+        fs.truncateSync(resolved, 0);
+        return { deleted: false, truncated: true };
+      } catch {
+        throw new Error('此日誌檔案正由伺服器佔用中，無法刪除；請先關閉伺服器或選擇其他歷史日誌');
+      }
+    }
+    throw err;
+  }
+}

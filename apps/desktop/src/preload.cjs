@@ -63,7 +63,13 @@ contextBridge.exposeInMainWorld('gsm', {
     ipcRenderer.invoke('gsm:readLogFile', profileId, filePath, opts),
   downloadLogFile: (profileId, filePath, mode) =>
     ipcRenderer.invoke('gsm:downloadLogFile', profileId, filePath, mode),
-  pullLatestLog: (profileId) => ipcRenderer.invoke('gsm:pullLatestLog', profileId),
+  pullLatestLog: (profileId, count) => ipcRenderer.invoke('gsm:pullLatestLog', profileId, count),
+  deleteLogFile: (profileId, filePath) => ipcRenderer.invoke('gsm:deleteLogFile', profileId, filePath),
+  clearPulledLogs: (profileId) => ipcRenderer.invoke('gsm:clearPulledLogs', profileId),
+  getAppLogsInfo: () => ipcRenderer.invoke('gsm:getAppLogsInfo'),
+  clearAppLogs: () => ipcRenderer.invoke('gsm:clearAppLogs'),
+  pullAgentAppLogs: (nodeId, count) => ipcRenderer.invoke('gsm:pullAgentAppLogs', nodeId, count),
+  clearAgentAppLogs: (nodeId) => ipcRenderer.invoke('gsm:clearAgentAppLogs', nodeId),
 
   // Telemetry & SteamCMD
   getMetricsHistory: (profileId, rangeHours) =>

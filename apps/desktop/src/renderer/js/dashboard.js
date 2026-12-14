@@ -740,8 +740,8 @@
       if (pullBtn) pullBtn.disabled = true;
       try {
         G.showToast(G.t('files.logPulling'));
-        const res = await window.gsm.pullLatestLog(id);
-        G.showToast(G.t('files.logPulled', { name: res.fileName, dir: res.dirPath }), 'success');
+        const res = await window.gsm.pullLatestLog(id, 3);
+        G.showToast(G.t('files.logsPulledMulti', { count: res.count || 1, dir: res.dirPath }), 'success');
       } catch (err) {
         G.showToast(G.t('files.logPullFail', { err: G.translateError(err) }), 'error');
       } finally {

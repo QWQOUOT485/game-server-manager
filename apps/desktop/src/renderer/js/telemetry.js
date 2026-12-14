@@ -174,8 +174,8 @@
       pullLogBtn.disabled = true;
       try {
         G.showToast(G.t('files.logPulling'));
-        const res = await window.gsm.pullLatestLog(id);
-        G.showToast(G.t('files.logPulled', { name: res.fileName, dir: res.dirPath }), 'success');
+        const res = await window.gsm.pullLatestLog(id, 3);
+        G.showToast(G.t('files.logsPulledMulti', { count: res.count || 1, dir: res.dirPath }), 'success');
       } catch (err) {
         G.showToast(G.t('files.logPullFail', { err: G.translateError(err) }), 'error');
       } finally {
@@ -188,6 +188,21 @@
         await window.gsm.openFolder({ kind: 'remoteLogs', profileId: G.state.activeProfileId || undefined });
       } catch (err) {
         G.showToast(G.translateError(err), 'error');
+      }
+    });
+
+    const clearTelLogsBtn = document.getElementById('btn-telemetry-clear-logs');
+    clearTelLogsBtn?.addEventListener('click', async () => {
+      const id = G.state.activeProfileId;
+      if (!confirm(G.t('files.confirmClearPulled'))) return;
+      clearTelLogsBtn.disabled = true;
+      try {
+        const res = await window.gsm.clearPulledLogs(id || undefined);
+        G.showToast(G.t('files.pulledCleared', { count: res?.deletedCount || 0 }), 'success');
+      } catch (err) {
+        G.showToast(G.t('common.failed', { err: G.translateError(err) }), 'error');
+      } finally {
+        clearTelLogsBtn.disabled = false;
       }
     });
   }

@@ -6,9 +6,11 @@ import { createDefaultAdapters, LanDiscoveryService } from '@gsm/adapters';
 import { AgentServer, parseRemoteServerId, RemoteNodeManager, type AgentRuntimeInfo } from '@gsm/agent-protocol';
 import {
   AppUpdater,
+  DEFAULT_APP_LOG_KEEP,
   ENCRYPTED_SECRET_PREFIX,
   ensureAgentPairingKey,
   ensureNodeIdentity,
+  initAppRuntimeLogger,
   loadGlobalConfig,
   registerCrashGuard,
   resolveLocale,
@@ -134,6 +136,13 @@ function createElectronSecretCipher(): SecretCipher {
 
 let config: GlobalRuntimeConfig = loadGlobalConfig(rootDir);
 registerCrashGuard({ logDir: config.crashLogsDir, exitOnFatal: false });
+const appLogsDir = path.join(rootDir, 'logs', 'app');
+const appLogger = initAppRuntimeLogger({
+  logDir: appLogsDir,
+  prefix: 'gsm-master',
+  appVersion: currentAppVersion,
+  maxFiles: DEFAULT_APP_LOG_KEEP,
+});
 
 function getActiveLocale(): Locale {
   return resolveLocale(config.appLocale, app.getLocale());
@@ -552,6 +561,8 @@ async function syncIntegrations(): Promise<void> {
           appVersion: currentAppVersion,
           rootDir,
           crashLogsDir: config.crashLogsDir,
+          appLogsDir,
+          activeAppLogPath: appLogger.getCurrentLogPath(),
           fingerprint: nodeIdentity.fingerprint,
           securityLock: config.agentSecurityLock,
           onClientsChange: () => {
@@ -686,6 +697,8 @@ void app.whenReady().then(async () => {
 
   registerIpcHandlers({
     rootDir,
+    appLogsDir,
+    getActiveAppLogPath: () => appLogger.getCurrentLogPath(),
     manager,
     scheduler,
     updater,

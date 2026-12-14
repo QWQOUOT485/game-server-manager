@@ -129,6 +129,13 @@
       .replace(/>/g, '&gt;');
   }
 
+  function formatBytes(bytes) {
+    const b = Number(bytes || 0);
+    if (b < 1024) return `${b} B`;
+    if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+    return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
   function formatLatency(snap) {
     const st = snap?.state || 'offline';
     if (st === 'online' && snap?.latencyMs != null) return t('latMs', { ms: snap.latencyMs });
@@ -234,6 +241,15 @@
     const lockEl = document.getElementById('chk-security-lock');
     if (lockEl) lockEl.checked = Boolean(s.securityLock);
 
+    const appLogSummary = document.getElementById('app-logs-summary');
+    if (appLogSummary) {
+      appLogSummary.textContent = t('appLogsSummary', {
+        max: s.appLogs?.maxKeep || 5,
+        count: s.appLogs?.count || 0,
+        size: formatBytes(s.appLogs?.totalBytes || 0),
+      });
+    }
+
     const listEl = document.getElementById('server-list');
     listEl.innerHTML = '';
     const profiles = s.profiles || [];
@@ -331,6 +347,18 @@
         showToast(val ? t('toastLockOn') : t('toastLockOff'));
       } catch (err) {
         e.target.checked = !nextVal;
+        showToast(t('failed', { err: err instanceof Error ? err.message : String(err) }));
+      }
+    });
+    document.getElementById('btn-open-app-logs')?.addEventListener('click', () => {
+      void window.gsmAgent.openAppLogsFolder?.();
+    });
+    document.getElementById('btn-clear-app-logs')?.addEventListener('click', async () => {
+      if (!confirm(t('confirmClearAppLogs'))) return;
+      try {
+        const res = await window.gsmAgent.clearAppLogs?.();
+        showToast(t('toastAppLogsCleared', { count: res?.deletedCount || 0 }));
+      } catch (err) {
         showToast(t('failed', { err: err instanceof Error ? err.message : String(err) }));
       }
     });

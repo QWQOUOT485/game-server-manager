@@ -138,7 +138,7 @@
               <label class="checkbox-inline">
                 <input type="checkbox" id="console-autoscroll" checked /> <span data-i18n="console.autoscroll">自動捲動</span>
               </label>
-              <button type="button" id="btn-console-pull-log" class="btn-ghost-sm" data-i18n="console.pullLog">傳回主電腦 Log</button>
+              <button type="button" id="btn-console-pull-log" class="btn-ghost-sm" data-i18n="console.pullLog">拉回近 3 次 Log</button>
               <button id="btn-console-clear" class="btn-ghost-sm" data-i18n="console.clear">清空畫面</button>
             </div>
           </div>
@@ -381,6 +381,8 @@
               <button type="button" id="btn-logs-pull" class="btn btn-primary" data-i18n="files.pullLog">傳回主電腦</button>
               <button type="button" id="btn-logs-save-as" class="btn btn-secondary" data-i18n="files.saveLogAs">另存日誌</button>
               <button type="button" id="btn-logs-open-pulled" class="btn btn-secondary" data-i18n="files.openPulledLogs">已收日誌夾</button>
+              <button type="button" id="btn-logs-delete" class="btn btn-danger-outline" data-i18n="files.deleteLog">刪除日誌</button>
+              <button type="button" id="btn-logs-clear-pulled" class="btn btn-danger-outline" data-i18n="files.clearPulledLogs">清除已收日誌</button>
             </div>
             <div class="muted" id="logs-meta" data-i18n="files.logsSelectHint">請選擇日誌檔案</div>
             <pre id="logs-viewer" class="logs-viewer"></pre>
@@ -402,8 +404,9 @@
                 <button type="button" class="subtab" data-range="24" data-i18n="tel.range24h">近 24 小時</button>
               </div>
               <button type="button" id="btn-telemetry-refresh" class="btn btn-secondary" data-i18n="tel.refresh">重新整理</button>
-              <button type="button" id="btn-telemetry-pull-log" class="btn btn-info" data-i18n="tel.pullLog">拉回最新 Log</button>
+              <button type="button" id="btn-telemetry-pull-log" class="btn btn-info" data-i18n="tel.pullLog">拉回近 3 次 Log</button>
               <button type="button" id="btn-telemetry-open-logs" class="btn btn-secondary" data-i18n="tel.openPulledLogs">已收日誌夾</button>
+              <button type="button" id="btn-telemetry-clear-logs" class="btn btn-danger-outline" data-i18n="tel.clearPulledLogs">清除已收日誌</button>
             </div>
           </div>
 
@@ -971,6 +974,20 @@
             <span class="dc-strip-chip" data-key="players" data-i18n="dc.chip.players">玩家名單</span>
             <span class="dc-strip-chip" data-key="crashed" data-i18n="dc.chip.crashed">異常告警</span>
             <span class="dc-strip-chip" data-key="empty" data-i18n="dc.chip.empty">空白提示</span>
+          </div>
+        </div>
+
+        <!-- GSM 運行除錯日誌 -->
+        <div class="panel-card" style="margin-top: 16px;">
+          <div class="panel-head">
+            <div>
+              <h2 data-i18n="gl.appLogsTitle">GSM 運行除錯日誌 (Debug Logs)</h2>
+              <p class="muted" id="applog-summary" data-i18n="gl.appLogsLoading">正在讀取除錯日誌統計...</p>
+            </div>
+            <div class="btn-group">
+              <button type="button" id="btn-applog-open" class="btn btn-secondary" data-i18n="gl.openAppLogs">開啟除錯日誌夾</button>
+              <button type="button" id="btn-applog-clear" class="btn btn-danger" data-i18n="gl.clearAppLogs">清除除錯日誌</button>
+            </div>
           </div>
         </div>
       </section>

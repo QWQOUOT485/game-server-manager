@@ -1,15 +1,20 @@
 package com.gsm.mobile.ui
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.gsm.mobile.BuildConfig
 import com.gsm.mobile.core.crypto.TlsPinMismatchException
 import com.gsm.mobile.core.network.AgentHostInfoDto
 import com.gsm.mobile.core.network.AuthFailedException
 import com.gsm.mobile.core.network.ConsoleEntryDto
 import com.gsm.mobile.core.network.GsmSseEvent
+import com.gsm.mobile.core.network.RemoteNodeSummaryDto
 import com.gsm.mobile.core.network.ServerProfileDto
 import com.gsm.mobile.core.network.ServerSnapshotDto
+import com.gsm.mobile.core.update.AppUpdateInfo
+import com.gsm.mobile.core.update.AppUpdater
 import com.gsm.mobile.data.ActiveEndpoint
 import com.gsm.mobile.data.EndpointMode
 import com.gsm.mobile.data.NodeFingerprintMismatchException
@@ -38,6 +43,16 @@ enum class ConnectionStatus {
     TLS_MISMATCH,
 }
 
+data class UpdateUiState(
+    val checking: Boolean = false,
+    val downloading: Boolean = false,
+    val downloadProgress: Float = 0f,
+    val updateInfo: AppUpdateInfo? = null,
+    val showDialog: Boolean = false,
+    val dismissedVersion: String? = null,
+    val error: String? = null,
+)
+
 data class MainUiState(
     val nodes: List<SavedNode> = emptyList(),
     val activeNodeId: String? = null,
@@ -46,11 +61,13 @@ data class MainUiState(
     val hostInfo: AgentHostInfoDto? = null,
     val profiles: List<ServerProfileDto> = emptyList(),
     val snapshots: Map<String, ServerSnapshotDto> = emptyMap(),
+    val remoteNodes: List<RemoteNodeSummaryDto> = emptyList(),
     val consoleLogs: Map<String, List<ConsoleEntryDto>> = emptyMap(),
     val commandHistory: List<String> = emptyList(),
     val isRefreshing: Boolean = false,
     val busyServerIds: Set<String> = emptySet(),
     val lastError: String? = null,
+    val update: UpdateUiState = UpdateUiState(),
 ) {
     val activeNode: SavedNode?
         get() = nodes.firstOrNull { it.id == activeNodeId }
@@ -58,6 +75,7 @@ data class MainUiState(
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = NodeRepository(NodeStorage(application.applicationContext))
+    private val appUpdater = AppUpdater()
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -69,6 +87,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var isForeground = false
 
     init {
+        checkForUpdates(manual = false)
         viewModelScope.launch {
             combine(repository.nodesFlow, repository.activeNodeIdFlow) { nodes, activeId ->
                 nodes to (activeId ?: nodes.firstOrNull()?.id)
@@ -180,6 +199,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         hostInfo = info.hostInfo,
                         profiles = info.profiles,
                         snapshots = info.snapshots.associateBy { s -> s.profileId },
+                        remoteNodes = info.remoteNodes,
                         isRefreshing = false,
                         lastError = null,
                     )
@@ -205,6 +225,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     hostInfo = evt.payload.hostInfo ?: st.hostInfo,
                                     profiles = evt.payload.profiles,
                                     snapshots = evt.payload.snapshots.associateBy { it.profileId },
+                                    remoteNodes = evt.payload.remoteNodes,
                                 )
                             }
                         }
@@ -226,6 +247,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 st.copy(
                                     profiles = evt.payload.profiles,
                                     snapshots = evt.payload.snapshots.associateBy { it.profileId },
+                                    remoteNodes = evt.payload.remoteNodes,
                                 )
                             }
                         }
@@ -391,6 +413,88 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _messages.tryEmit(e.message ?: "Action failed")
             } finally {
                 _uiState.update { it.copy(busyServerIds = it.busyServerIds - profileId) }
+            }
+        }
+    }
+
+    fun checkForUpdates(
+        manual: Boolean,
+        latestToast: String? = null,
+        failedPrefix: String? = null,
+    ) {
+        if (_uiState.value.update.checking) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(update = it.update.copy(checking = true, error = null)) }
+            runCatching {
+                appUpdater.checkForUpdate(BuildConfig.VERSION_NAME)
+            }.onSuccess { info ->
+                _uiState.update { st ->
+                    st.copy(
+                        update = st.update.copy(
+                            checking = false,
+                            updateInfo = info,
+                            showDialog = if (manual && info.hasUpdate) true else st.update.showDialog,
+                            dismissedVersion = if (manual) null else st.update.dismissedVersion,
+                        )
+                    )
+                }
+                if (manual && !info.hasUpdate && !latestToast.isNullOrBlank()) {
+                    _messages.tryEmit(latestToast.format(info.currentVersion))
+                }
+            }.onFailure { err ->
+                val msg = err.message ?: "Error"
+                _uiState.update { it.copy(update = it.update.copy(checking = false, error = msg)) }
+                if (manual && !failedPrefix.isNullOrBlank()) {
+                    _messages.tryEmit(failedPrefix.format(msg))
+                }
+            }
+        }
+    }
+
+    fun openUpdateDialog() {
+        _uiState.update { it.copy(update = it.update.copy(showDialog = true, error = null)) }
+    }
+
+    fun dismissUpdateDialog() {
+        _uiState.update { it.copy(update = it.update.copy(showDialog = false)) }
+    }
+
+    fun dismissUpdateBanner() {
+        val ver = _uiState.value.update.updateInfo?.latestVersion
+        _uiState.update { it.copy(update = it.update.copy(dismissedVersion = ver)) }
+    }
+
+    fun downloadAndInstallUpdate(context: Context, permissionNeededMsg: String) {
+        val info = _uiState.value.update.updateInfo ?: return
+        if (!AppUpdater.canInstallPackages(context)) {
+            _uiState.update { it.copy(update = it.update.copy(error = permissionNeededMsg)) }
+            context.startActivity(AppUpdater.createUnknownSourcesIntent(context))
+            return
+        }
+        if (_uiState.value.update.downloading) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(update = it.update.copy(downloading = true, downloadProgress = 0f, error = null))
+            }
+            runCatching {
+                appUpdater.downloadAndVerifyApk(context.cacheDir, info) { downloaded, total ->
+                    val frac = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                    _uiState.update { it.copy(update = it.update.copy(downloadProgress = frac)) }
+                }
+            }.onSuccess { apkFile ->
+                _uiState.update {
+                    it.copy(update = it.update.copy(downloading = false, downloadProgress = 1f, showDialog = false))
+                }
+                context.startActivity(AppUpdater.createInstallIntent(context, apkFile))
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        update = it.update.copy(
+                            downloading = false,
+                            error = err.message ?: "Download failed",
+                        )
+                    )
+                }
             }
         }
     }

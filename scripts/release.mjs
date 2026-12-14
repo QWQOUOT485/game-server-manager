@@ -42,6 +42,17 @@ function updatePackageLockVersions(lockPath, newVersion) {
   fs.writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`, 'utf-8');
 }
 
+function updateAndroidGradleVersion(gradlePath, newVersion) {
+  if (!fs.existsSync(gradlePath)) return false;
+  const parts = newVersion.split('-')[0].split('.').map((n) => Number(n) || 0);
+  const code = (parts[0] ?? 0) * 10000 + (parts[1] ?? 0) * 100 + (parts[2] ?? 0);
+  let src = fs.readFileSync(gradlePath, 'utf-8');
+  src = src.replace(/versionCode\s*=\s*\d+/, `versionCode = ${code}`);
+  src = src.replace(/versionName\s*=\s*"[^"]+"/, `versionName = "${newVersion}"`);
+  fs.writeFileSync(gradlePath, src, 'utf-8');
+  return true;
+}
+
 function generateChangelog(root) {
   try {
     execFileSync('git', ['fetch', '--tags'], { cwd: root, stdio: 'ignore' });
@@ -171,6 +182,8 @@ async function main() {
     'utf-8'
   );
   updatePackageLockVersions(path.join(rootDir, 'package-lock.json'), versionArg);
+  const androidGradlePath = path.join(rootDir, 'apps', 'android', 'app', 'build.gradle.kts');
+  const androidUpdated = updateAndroidGradleVersion(androidGradlePath, versionArg);
 
   console.log('[Release] 2/5 執行建置、型別檢查與全部測試...');
   runCmd('npm', ['run', 'build']);
@@ -187,6 +200,9 @@ async function main() {
     ];
     if (fs.existsSync(path.join(rootDir, 'package-lock.json'))) {
       stageFiles.push('package-lock.json');
+    }
+    if (androidUpdated) {
+      stageFiles.push('apps/android/app/build.gradle.kts');
     }
     runCmd('git', ['add', ...stageFiles]);
     const diffRes = spawnSync('git', ['diff', '--cached', '--quiet'], { cwd: rootDir });
@@ -222,13 +238,22 @@ async function main() {
     runCmd('powershell.exe', ['-NoProfile', '-Command', zipCmd(agentDir, agentZip)]);
 
     const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-    const sumsContent = [
+    const releaseAssets = [masterZip, agentZip];
+    const sumsLines = [
       `${sha(masterZip)}  ${path.basename(masterZip)}`,
       `${sha(agentZip)}  ${path.basename(agentZip)}`,
-      '',
-    ].join('\n');
+    ];
 
-    fs.writeFileSync(sumsPath, sumsContent, 'utf-8');
+    const builtApk = path.join(rootDir, 'apps', 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk');
+    if (fs.existsSync(builtApk)) {
+      const releaseApk = path.join(tmpDir, `GSM-Mobile-${versionArg}.apk`);
+      fs.copyFileSync(builtApk, releaseApk);
+      releaseAssets.push(releaseApk);
+      sumsLines.push(`${sha(releaseApk)}  ${path.basename(releaseApk)}`);
+    }
+    sumsLines.push('');
+
+    fs.writeFileSync(sumsPath, sumsLines.join('\n'), 'utf-8');
     fs.writeFileSync(notesPath, notesBody, 'utf-8');
 
     if (skipPush) {
@@ -239,8 +264,7 @@ async function main() {
         'release',
         'create',
         tagName,
-        masterZip,
-        agentZip,
+        ...releaseAssets,
         sumsPath,
         '--target',
         'main',

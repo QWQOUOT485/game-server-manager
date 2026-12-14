@@ -202,12 +202,17 @@ const remoteNodes = new RemoteNodeManager(path.join(rootDir, 'data', 'nodes.json
       remoteServers: remoteNodes.getRemoteServers(),
     });
     discordBot?.syncAllChannelNames();
+    agentServer?.publishRemoteNodesChanged();
   },
   onRemoteSnapshot: (snap) => {
     sendToRenderer('gsm:snapshotUpdated', snap);
     discordBot?.handleRemoteSnapshot(snap);
+    agentServer?.publishRemoteSnapshot(snap);
   },
-  onRemoteConsoleLog: (evt) => sendToRenderer('gsm:consoleLog', evt),
+  onRemoteConsoleLog: (evt) => {
+    sendToRenderer('gsm:consoleLog', evt);
+    agentServer?.publishRemoteConsoleLog(evt);
+  },
   onRemoteBackupCompleted: (rec) => sendToRenderer('gsm:backupCompleted', rec),
   onRemoteAlert: (alert) => {
     sendToRenderer('gsm:serverAlert', alert);
@@ -223,6 +228,7 @@ const remoteNodes = new RemoteNodeManager(path.join(rootDir, 'data', 'nodes.json
   onRemoteCrash: (evt) => {
     sendToRenderer('gsm:serverCrashed', evt);
     discordBot?.handleRemoteCrash(evt);
+    agentServer?.publishRemoteCrash(evt);
     if (Notification.isSupported()) {
       const isEn = getActiveLocale() === 'en';
       const remoteName =
@@ -566,6 +572,7 @@ async function syncIntegrations(): Promise<void> {
           fingerprint: nodeIdentity.fingerprint,
           securityLock: config.agentSecurityLock,
           tlsEnabled: config.agentTlsEnabled,
+          remoteNodeManager: remoteNodes,
           onClientsChange: () => {
             sendToRenderer('gsm:serviceStatus', getServiceStatusPayload());
             trayController.refresh();

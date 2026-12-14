@@ -1,6 +1,9 @@
 package com.gsm.mobile.ui.servers
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -15,7 +18,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
@@ -23,6 +29,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -33,6 +40,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -52,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,12 +80,18 @@ fun ServersScreen(
     messages: SharedFlow<String>,
     onOpenNodes: () -> Unit,
     onRefresh: () -> Unit,
+    onCheckUpdates: (latestToast: String, failedFmt: String) -> Unit,
+    onOpenUpdateDialog: () -> Unit,
+    onDismissUpdateDialog: () -> Unit,
+    onDismissUpdateBanner: () -> Unit,
+    onDownloadInstallUpdate: (permissionMsg: String) -> Unit,
     onStartServer: (profileId: String, toast: String) -> Unit,
     onStopServer: (profileId: String, toast: String) -> Unit,
     onRestartServer: (profileId: String, toast: String) -> Unit,
     onSaveWorld: (profileId: String, toast: String) -> Unit,
     onOpenConsole: (profileId: String) -> Unit,
 ) {
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     var confirmStopTarget by remember { mutableStateOf<ServerProfileDto?>(null) }
     var confirmRestartTarget by remember { mutableStateOf<ServerProfileDto?>(null) }
@@ -91,6 +106,9 @@ fun ServersScreen(
     val stopToast = stringResource(R.string.toast_stop_sent)
     val restartToast = stringResource(R.string.toast_restart_sent)
     val saveToast = stringResource(R.string.toast_save_sent)
+    val latestToastFmt = stringResource(R.string.update_latest_toast)
+    val checkFailedFmt = stringResource(R.string.update_check_failed)
+    val permNeededMsg = stringResource(R.string.update_permission_needed)
 
     Scaffold(
         containerColor = GsmColors.Background,
@@ -113,11 +131,32 @@ fun ServersScreen(
                             ConnectionStatusRow(
                                 status = uiState.connectionStatus,
                                 isTls = !uiState.activeNode?.tlsFingerprint.isNullOrBlank(),
+                                hubPcCount = if (uiState.remoteNodes.isNotEmpty()) uiState.remoteNodes.size + 1 else 0,
                             )
                         }
                     }
                 },
                 actions = {
+                    if (uiState.update.checking) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        IconButton(onClick = { onCheckUpdates(latestToastFmt, checkFailedFmt) }) {
+                            Icon(
+                                Icons.Default.SystemUpdate,
+                                contentDescription = stringResource(R.string.btn_check_updates),
+                                tint = if (uiState.update.updateInfo?.hasUpdate == true) {
+                                    GsmColors.Primary
+                                } else {
+                                    GsmColors.TextMuted
+                                },
+                            )
+                        }
+                    }
                     if (uiState.isRefreshing) {
                         CircularProgressIndicator(
                             modifier = Modifier
@@ -148,6 +187,53 @@ fun ServersScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
+            val updInfo = uiState.update.updateInfo
+            if (updInfo != null && updInfo.hasUpdate && uiState.update.dismissedVersion != updInfo.latestVersion) {
+                Surface(
+                    color = GsmColors.Primary.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, GsmColors.Primary.copy(alpha = 0.45f)),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .clickable { onOpenUpdateDialog() },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Default.SystemUpdate,
+                            contentDescription = null,
+                            tint = GsmColors.Primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.update_banner_title, updInfo.latestVersion),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = GsmColors.TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = stringResource(R.string.update_banner_sub),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = GsmColors.TextMuted,
+                            )
+                        }
+                        IconButton(onClick = onDismissUpdateBanner) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = stringResource(R.string.btn_close),
+                                tint = GsmColors.TextMuted,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
             if (uiState.connectionStatus == ConnectionStatus.AUTH_FAILED ||
                 uiState.connectionStatus == ConnectionStatus.TLS_MISMATCH
             ) {
@@ -208,13 +294,33 @@ fun ServersScreen(
                     )
                 }
             } else {
+                val hasRemote = uiState.profiles.any { it.isRemote } || uiState.remoteNodes.isNotEmpty()
+                val localProfiles = remember(uiState.profiles) { uiState.profiles.filter { !it.isRemote } }
+                val remoteGroups = remember(uiState.profiles) {
+                    uiState.profiles
+                        .filter { it.isRemote }
+                        .groupBy { it.nodeId ?: it.nodeName ?: "remote" }
+                }
+
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(uiState.profiles, key = { it.id }) { profile ->
+                    if (hasRemote) {
+                        item(key = "header-local") {
+                            HostGroupHeader(
+                                title = uiState.hostInfo?.hostname?.ifBlank {
+                                    stringResource(R.string.hub_local_pc_header)
+                                } ?: stringResource(R.string.hub_local_pc_header),
+                                subtitle = stringResource(R.string.hub_local_pc_header),
+                                isOnline = uiState.connectionStatus == ConnectionStatus.ONLINE_LAN ||
+                                    uiState.connectionStatus == ConnectionStatus.ONLINE_WAN,
+                            )
+                        }
+                    }
+                    items(localProfiles, key = { it.id }) { profile ->
                         val snapshot = uiState.snapshots[profile.id]
                         val isBusy = profile.id in uiState.busyServerIds
                         ServerCard(
@@ -227,6 +333,38 @@ fun ServersScreen(
                             onStop = { confirmStopTarget = profile },
                             onOpenConsole = { onOpenConsole(profile.id) },
                         )
+                    }
+
+                    remoteGroups.forEach { (nodeKey, groupProfiles) ->
+                        val first = groupProfiles.firstOrNull()
+                        val nodeSummary = uiState.remoteNodes.firstOrNull { it.id == nodeKey }
+                        val nodeName = first?.nodeName ?: nodeSummary?.name ?: nodeKey
+                        val nodeHost = first?.nodeHost ?: nodeSummary?.host.orEmpty()
+                        item(key = "header-remote-$nodeKey") {
+                            HostGroupHeader(
+                                title = nodeName,
+                                subtitle = if (nodeHost.isNotBlank()) {
+                                    stringResource(R.string.hub_remote_pc_header, nodeName, nodeHost)
+                                } else {
+                                    nodeName
+                                },
+                                isOnline = nodeSummary?.state == "online",
+                            )
+                        }
+                        items(groupProfiles, key = { it.id }) { profile ->
+                            val snapshot = uiState.snapshots[profile.id]
+                            val isBusy = profile.id in uiState.busyServerIds
+                            ServerCard(
+                                profile = profile,
+                                snapshot = snapshot,
+                                isBusy = isBusy,
+                                onStart = { onStartServer(profile.id, startToast) },
+                                onSave = { onSaveWorld(profile.id, saveToast) },
+                                onRestart = { confirmRestartTarget = profile },
+                                onStop = { confirmStopTarget = profile },
+                                onOpenConsole = { onOpenConsole(profile.id) },
+                            )
+                        }
                     }
                 }
             }
@@ -282,10 +420,134 @@ fun ServersScreen(
             },
         )
     }
+
+    val upd = uiState.update
+    val updInfo = upd.updateInfo
+    if (upd.showDialog && updInfo != null) {
+        AlertDialog(
+            onDismissRequest = { if (!upd.downloading) onDismissUpdateDialog() },
+            containerColor = GsmColors.Surface,
+            title = { Text(stringResource(R.string.update_dialog_title, updInfo.latestVersion)) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.update_current_latest,
+                            updInfo.currentVersion,
+                            updInfo.latestVersion,
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = GsmColors.Primary,
+                    )
+                    Text(
+                        text = updInfo.releaseNotes.ifBlank { stringResource(R.string.update_notes_empty) },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GsmColors.TextPrimary,
+                    )
+                    if (upd.downloading) {
+                        val pct = (upd.downloadProgress * 100f).toInt().coerceIn(0, 100)
+                        LinearProgressIndicator(
+                            progress = { upd.downloadProgress },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = stringResource(R.string.update_downloading, pct),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GsmColors.TextMuted,
+                        )
+                    }
+                    if (!upd.error.isNullOrBlank()) {
+                        Text(
+                            text = upd.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = GsmColors.Offline,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (!updInfo.apkDownloadUrl.isNullOrBlank()) {
+                    Button(
+                        enabled = !upd.downloading,
+                        onClick = { onDownloadInstallUpdate(permNeededMsg) },
+                    ) {
+                        Text(stringResource(R.string.update_download_install))
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(updInfo.releaseUrl))
+                            )
+                        },
+                    ) {
+                        Text(stringResource(R.string.update_open_github))
+                    }
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        enabled = !upd.downloading,
+                        onClick = {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(updInfo.releaseUrl))
+                            )
+                        },
+                    ) {
+                        Text(stringResource(R.string.update_open_github))
+                    }
+                    TextButton(
+                        enabled = !upd.downloading,
+                        onClick = onDismissUpdateDialog,
+                    ) {
+                        Text(stringResource(R.string.btn_close))
+                    }
+                }
+            },
+        )
+    }
 }
 
 @Composable
-private fun ConnectionStatusRow(status: ConnectionStatus, isTls: Boolean) {
+private fun HostGroupHeader(title: String, subtitle: String, isOnline: Boolean) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Default.Computer,
+                contentDescription = null,
+                tint = if (isOnline) GsmColors.Primary else GsmColors.TextMuted,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = GsmColors.TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        if (subtitle != title) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = GsmColors.TextMuted,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConnectionStatusRow(status: ConnectionStatus, isTls: Boolean, hubPcCount: Int = 0) {
     val (labelRes, color) = when (status) {
         ConnectionStatus.IDLE -> R.string.conn_offline to GsmColors.TextMuted
         ConnectionStatus.CONNECTING -> R.string.conn_connecting to GsmColors.Starting
@@ -314,6 +576,14 @@ private fun ConnectionStatusRow(status: ConnectionStatus, isTls: Boolean) {
                 text = "HTTPS",
                 style = MaterialTheme.typography.labelSmall,
                 color = GsmColors.Online,
+            )
+        }
+        if (hubPcCount > 1) {
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "· ${stringResource(R.string.hub_pill_format, hubPcCount)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = GsmColors.Primary,
             )
         }
     }

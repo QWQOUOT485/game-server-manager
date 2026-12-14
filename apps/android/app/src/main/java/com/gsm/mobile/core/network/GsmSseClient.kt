@@ -60,7 +60,7 @@ class GsmSseClient(
 
                 val sseClient = builder.build()
                 val req = Request.Builder()
-                    .url("${UrlValidator.normalizeBaseUrl(baseUrl)}/api/v1/events")
+                    .url("${UrlValidator.normalizeBaseUrl(baseUrl)}/api/v1/events?scope=hub")
                     .header("Accept", "text/event-stream")
                     .get()
                     .build()

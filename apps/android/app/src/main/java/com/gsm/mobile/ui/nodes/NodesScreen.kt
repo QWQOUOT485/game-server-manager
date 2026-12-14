@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.gsm.mobile.BuildConfig
 import com.gsm.mobile.R
 import com.gsm.mobile.core.crypto.HmacSigner
 import com.gsm.mobile.data.EndpointMode
@@ -76,6 +78,7 @@ fun NodesScreen(
     onDeleteNode: (String) -> Unit,
     onProbePairing: suspend (lanUrl: String, wanUrl: String, pairingKey: String) -> PairingProbeOutcome,
     onSaveNode: (SavedNode) -> Unit,
+    onCheckUpdates: () -> Unit,
 ) {
     var editingNode by remember { mutableStateOf<SavedNode?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
@@ -100,10 +103,28 @@ fun NodesScreen(
                     }
                 },
                 title = {
-                    Text(
-                        text = stringResource(R.string.nodes_title),
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Column {
+                        Text(
+                            text = stringResource(R.string.nodes_title),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = stringResource(R.string.app_version_format, BuildConfig.VERSION_NAME),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GsmColors.TextMuted,
+                        )
+                    }
+                },
+                actions = {
+                    TextButton(onClick = onCheckUpdates) {
+                        Icon(
+                            Icons.Default.SystemUpdate,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.btn_check_updates))
+                    }
                 },
             )
         },

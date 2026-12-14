@@ -39,7 +39,7 @@
     <string name="ph_wan_url">https://my-home.ddns.net:3456</string>
     <string name="field_pairing_key">配對金鑰（16 碼）</string>
     <string name="ph_pairing_key">ABCD-1234-EFGH-5678</string>
-    <string name="pairing_hint">請至少填寫區網或外網位址之一；外網直連必須使用 HTTPS 加密。</string>
+    <string name="pairing_hint">請至少填寫區網或外網位址之一；提示：只要配對「主電腦 (Master)」，就能在手機同時控制主電腦與所有已連線的遠端電腦。外網直連必須使用 HTTPS。</string>
     <string name="btn_test_pair">測試並配對</string>
     <string name="probing_node">正在驗證連線與憑證指紋…</string>
 
@@ -111,4 +111,22 @@
     <string name="toast_save_sent">已發送存檔指令</string>
     <string name="toast_cmd_sent">指令已發送</string>
     <string name="toast_node_saved">節點已儲存</string>
+
+    <!-- Hub & Self-Updater -->
+    <string name="hub_pill_format">中樞模式 · %1$d 台電腦</string>
+    <string name="hub_local_pc_header">主電腦 (本機)</string>
+    <string name="hub_remote_pc_header">%1$s · %2$s</string>
+    <string name="btn_check_updates">檢查更新</string>
+    <string name="app_version_format">版本 v%1$s</string>
+    <string name="update_banner_title">發現新版本 v%1$s</string>
+    <string name="update_banner_sub">點擊查看更新內容並自動下載安裝</string>
+    <string name="update_dialog_title">GSM Mobile v%1$s</string>
+    <string name="update_current_latest">目前版本：v%1$s  →  最新版本：v%2$s</string>
+    <string name="update_notes_empty">（此版本未提供額外更新說明）</string>
+    <string name="update_downloading">正在下載並校驗 SHA-256… %1$d%%</string>
+    <string name="update_download_install">下載並安裝</string>
+    <string name="update_open_github">前往 GitHub</string>
+    <string name="update_permission_needed">請允許 GSM Mobile「安裝未知應用程式」，授權後再點擊「下載並安裝」。</string>
+    <string name="update_latest_toast">目前已是最新版本 (v%1$s)</string>
+    <string name="update_check_failed">檢查更新失敗：%1$s</string>
 </resources>

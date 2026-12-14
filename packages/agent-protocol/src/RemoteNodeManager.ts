@@ -21,6 +21,7 @@ import {
 import { signAgentRequest } from './AgentServer.js';
 import {
   buildRemoteServerId,
+  REMOTE_ID_PREFIX,
   type AgentHostInfo,
   type PairedNodeConfig,
   type RemoteNodeConnectionState,
@@ -892,11 +893,14 @@ export class RemoteNodeManager {
       rt.snapshots.clear();
       if (Array.isArray(payload.profiles)) {
         for (const p of payload.profiles as ServerProfile[]) {
-          rt.profiles.set(p.id, p);
+          if (p?.id && !p.id.startsWith(REMOTE_ID_PREFIX)) {
+            rt.profiles.set(p.id, p);
+          }
         }
       }
       if (Array.isArray(payload.snapshots)) {
         for (const s of payload.snapshots as ServerSnapshot[]) {
+          if (!s?.profileId || s.profileId.startsWith(REMOTE_ID_PREFIX)) continue;
           rt.snapshots.set(s.profileId, s);
           this.callbacks.onRemoteSnapshot?.({
             ...s,
@@ -918,7 +922,7 @@ export class RemoteNodeManager {
 
     if (eventName === 'snapshot') {
       const snap = payload as unknown as ServerSnapshot;
-      if (snap.profileId) {
+      if (snap.profileId && !snap.profileId.startsWith(REMOTE_ID_PREFIX)) {
         rt.snapshots.set(snap.profileId, snap);
         this.callbacks.onRemoteSnapshot?.({
           ...snap,
@@ -931,7 +935,7 @@ export class RemoteNodeManager {
 
     if (eventName === 'console') {
       const evt = payload as unknown as ConsoleLogEvent;
-      if (evt.profileId) {
+      if (evt.profileId && !evt.profileId.startsWith(REMOTE_ID_PREFIX)) {
         this.callbacks.onRemoteConsoleLog?.({
           ...evt,
           profileId: buildRemoteServerId(rt.config.id, evt.profileId),
@@ -942,7 +946,7 @@ export class RemoteNodeManager {
 
     if (eventName === 'backup') {
       const rec = payload as unknown as BackupRecord;
-      if (rec.profileId) {
+      if (rec.profileId && !rec.profileId.startsWith(REMOTE_ID_PREFIX)) {
         this.callbacks.onRemoteBackupCompleted?.({
           ...rec,
           profileId: buildRemoteServerId(rt.config.id, rec.profileId),
@@ -953,7 +957,7 @@ export class RemoteNodeManager {
 
     if (eventName === 'alert') {
       const alert = payload as unknown as ServerAlertEvent;
-      if (alert.profileId) {
+      if (alert.profileId && !alert.profileId.startsWith(REMOTE_ID_PREFIX)) {
         this.callbacks.onRemoteAlert?.({
           ...alert,
           profileId: buildRemoteServerId(rt.config.id, alert.profileId),
@@ -971,7 +975,7 @@ export class RemoteNodeManager {
         crashLogPath?: string;
         occurredAt?: string;
       };
-      if (evt.profileId) {
+      if (evt.profileId && !evt.profileId.startsWith(REMOTE_ID_PREFIX)) {
         this.callbacks.onRemoteCrash?.({
           profileId: buildRemoteServerId(rt.config.id, evt.profileId),
           exitCode: evt.exitCode ?? null,

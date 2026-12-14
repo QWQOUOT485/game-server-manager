@@ -64,6 +64,21 @@ data class ServerProfileDto(
     val enabled: Boolean = true,
     val publicVisible: Boolean = true,
     val quickCommands: List<QuickCommandDto> = emptyList(),
+    val isRemote: Boolean = false,
+    val nodeId: String? = null,
+    val nodeName: String? = null,
+    val nodeHost: String? = null,
+)
+
+@Serializable
+data class RemoteNodeSummaryDto(
+    val id: String = "",
+    val name: String = "",
+    val host: String = "",
+    val port: Int = 3456,
+    val state: String = "offline",
+    val serverCount: Int = 0,
+    val onlineServerCount: Int = 0,
 )
 
 @Serializable
@@ -115,6 +130,7 @@ data class AgentInfoResponse(
     val hostInfo: AgentHostInfoDto? = null,
     val profiles: List<ServerProfileDto> = emptyList(),
     val snapshots: List<ServerSnapshotDto> = emptyList(),
+    val remoteNodes: List<RemoteNodeSummaryDto> = emptyList(),
     val error: String? = null,
 )
 
@@ -162,12 +178,14 @@ data class SseInitPayload(
     val hostInfo: AgentHostInfoDto? = null,
     val profiles: List<ServerProfileDto> = emptyList(),
     val snapshots: List<ServerSnapshotDto> = emptyList(),
+    val remoteNodes: List<RemoteNodeSummaryDto> = emptyList(),
 )
 
 @Serializable
 data class SseProfilesPayload(
     val profiles: List<ServerProfileDto> = emptyList(),
     val snapshots: List<ServerSnapshotDto> = emptyList(),
+    val remoteNodes: List<RemoteNodeSummaryDto> = emptyList(),
 )
 
 @Serializable

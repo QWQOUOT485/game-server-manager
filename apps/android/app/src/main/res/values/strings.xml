@@ -39,7 +39,7 @@
     <string name="ph_wan_url">https://my-home.ddns.net:3456</string>
     <string name="field_pairing_key">Pairing Key (16 chars)</string>
     <string name="ph_pairing_key">ABCD-1234-EFGH-5678</string>
-    <string name="pairing_hint">Enter at least one LAN or WAN URL. Public WAN connections require HTTPS.</string>
+    <string name="pairing_hint">Enter at least one LAN or WAN URL. Tip: pair your Main PC (Master) to control both it and all paired remote PCs at once. Public WAN requires HTTPS.</string>
     <string name="btn_test_pair">Test &amp; Pair</string>
     <string name="probing_node">Verifying connection &amp; certificate…</string>
 
@@ -111,4 +111,22 @@
     <string name="toast_save_sent">Save world command sent</string>
     <string name="toast_cmd_sent">Command dispatched</string>
     <string name="toast_node_saved">Node saved</string>
+
+    <!-- Hub & Self-Updater -->
+    <string name="hub_pill_format">Hub · %1$d PCs</string>
+    <string name="hub_local_pc_header">This PC (Master)</string>
+    <string name="hub_remote_pc_header">%1$s · %2$s</string>
+    <string name="btn_check_updates">Check Updates</string>
+    <string name="app_version_format">App v%1$s</string>
+    <string name="update_banner_title">Update v%1$s available</string>
+    <string name="update_banner_sub">Tap to view release notes &amp; install</string>
+    <string name="update_dialog_title">GSM Mobile v%1$s</string>
+    <string name="update_current_latest">Current: v%1$s  →  Latest: v%2$s</string>
+    <string name="update_notes_empty">(No release notes provided)</string>
+    <string name="update_downloading">Downloading &amp; verifying APK… %1$d%%</string>
+    <string name="update_download_install">Download &amp; Install</string>
+    <string name="update_open_github">Open GitHub</string>
+    <string name="update_permission_needed">Allow "Install unknown apps" for GSM Mobile, then tap Download &amp; Install again.</string>
+    <string name="update_latest_toast">Already on latest version (v%1$s)</string>
+    <string name="update_check_failed">Update check failed: %1$s</string>
 </resources>

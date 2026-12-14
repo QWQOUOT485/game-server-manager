@@ -49,26 +49,30 @@ class GsmApiClientTest {
     }
 
     @Test
-    fun `fetchAgentInfo sends valid HMAC headers and decodes profiles and snapshots`() = runTest {
+    fun `fetchAgentInfo sends valid HMAC headers and decodes local and hub remote profiles`() = runTest {
         server.enqueue(
             MockResponse().setBody(
-                """{"ok":true,"hostInfo":{"hostname":"GAMING-PC","role":"master","appVersion":"0.6.4","fingerprint":"ABC-123"},"profiles":[{"id":"mc-1","name":"Cobblemon","adapter":"minecraft","quickCommands":[{"id":"q1","label":"Players","command":"list"}]}],"snapshots":[{"profileId":"mc-1","name":"Cobblemon","adapter":"minecraft","state":"online","playerCount":3,"maxPlayers":20,"latencyMs":12,"version":"Fabric 1.21.1"}]}"""
+                """{"ok":true,"hostInfo":{"hostname":"GAMING-PC","role":"master","appVersion":"0.6.6","fingerprint":"ABC-123"},"profiles":[{"id":"mc-1","name":"Cobblemon","adapter":"minecraft","isRemote":false,"quickCommands":[{"id":"q1","label":"Players","command":"list"}]},{"id":"node::msi::agent-mc","name":"MSI SMP","adapter":"minecraft","isRemote":true,"nodeId":"msi","nodeName":"MSI-PC","nodeHost":"192.168.0.147"}],"snapshots":[{"profileId":"mc-1","name":"Cobblemon","adapter":"minecraft","state":"online","playerCount":3,"maxPlayers":20,"latencyMs":12,"version":"Fabric 1.21.1"}],"remoteNodes":[{"id":"msi","name":"MSI-PC","host":"192.168.0.147","port":3456,"state":"online","serverCount":1,"onlineServerCount":0}]}"""
             )
         )
 
         val info = client.fetchAgentInfo(baseUrl(), pairingKey, tlsFingerprint = null)
         assertTrue(info.ok)
-        assertEquals(1, info.profiles.size)
+        assertEquals(2, info.profiles.size)
         assertEquals("mc-1", info.profiles.first().id)
+        assertTrue(info.profiles[1].isRemote)
+        assertEquals("MSI-PC", info.profiles[1].nodeName)
+        assertEquals(1, info.remoteNodes.size)
         assertEquals("online", info.snapshots.first().state)
         assertEquals(3, info.snapshots.first().playerCount)
 
         val recorded = server.takeRequest()
+        assertEquals("/api/v1/agent/info?scope=hub", recorded.path)
         assertNull(recorded.getHeader("Authorization"))
         val ts = recorded.getHeader("X-GSM-Auth-Ts")!!
         val nonce = recorded.getHeader("X-GSM-Auth-Nonce")!!
         val sig = recorded.getHeader("X-GSM-Auth-Sig")!!
-        assertEquals(HmacSigner.sign(pairingKey, "GET", "/api/v1/agent/info", ts, nonce), sig)
+        assertEquals(HmacSigner.sign(pairingKey, "GET", "/api/v1/agent/info?scope=hub", ts, nonce), sig)
     }
 
     @Test

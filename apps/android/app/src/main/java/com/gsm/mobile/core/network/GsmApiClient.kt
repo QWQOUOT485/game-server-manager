@@ -70,7 +70,7 @@ class GsmApiClient(
         tlsFingerprint = tlsFingerprint,
         connectTimeoutMs = connectTimeoutMs,
         request = Request.Builder()
-            .url("${UrlValidator.normalizeBaseUrl(baseUrl)}/api/v1/agent/info")
+            .url("${UrlValidator.normalizeBaseUrl(baseUrl)}/api/v1/agent/info?scope=hub")
             .get()
             .build(),
         decode = { GsmJson.decodeFromString<AgentInfoResponse>(it) },

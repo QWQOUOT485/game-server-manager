@@ -23,11 +23,21 @@ import {
   sleep,
   writeServerProperties,
   toggleMod,
+  type ConsoleLogEvent,
   type ServerManager,
   type ServerProfile,
+  type ServerSnapshot,
   type StopOptions,
 } from '@gsm/core';
-import type { AgentHostInfo, AgentRuntimeInfo, NodeRole } from './types.js';
+import {
+  parseRemoteServerId,
+  REMOTE_ID_PREFIX,
+  type AgentHostInfo,
+  type AgentRuntimeInfo,
+  type NodeRole,
+  type RemoteNodeStatus,
+} from './types.js';
+import type { RemoteNodeManager } from './RemoteNodeManager.js';
 
 export interface AgentServerOptions {
   host?: string;
@@ -45,6 +55,7 @@ export interface AgentServerOptions {
   tlsEnabled?: boolean;
   tlsCertPem?: string;
   tlsKeyPem?: string;
+  remoteNodeManager?: RemoteNodeManager;
   onClientsChange?: (count: number) => void;
   onProfilesChanged?: () => void;
 }
@@ -224,8 +235,9 @@ export class AgentServer {
   private readonly tlsEnabled: boolean;
   private tlsFingerprint?: string;
   private pairingKey: string;
+  private readonly remoteNodeManager?: RemoteNodeManager;
 
-  private readonly sseClients = new Set<http.ServerResponse>();
+  private readonly sseClients = new Map<http.ServerResponse, { hubScope: boolean }>();
   private readonly authFailures = new Map<string, AuthFailRecord>();
   private readonly seenNonces = new Map<string, number>();
   private readonly pingRates = new Map<string, PingRateRecord>();
@@ -249,6 +261,7 @@ export class AgentServer {
     this.securityLock = Boolean(opts.securityLock);
     this.allowLegacyBearer = opts.allowLegacyBearer !== false;
     this.tlsEnabled = Boolean(opts.tlsEnabled);
+    this.remoteNodeManager = opts.remoteNodeManager;
   }
 
   setSecurityLock(locked: boolean): void {
@@ -258,7 +271,7 @@ export class AgentServer {
   setPairingKey(nextKey: string): void {
     this.pairingKey = normalizePairingKey(nextKey || '');
     // Disconnect existing SSE clients so they must re-authenticate with the new key
-    for (const client of this.sseClients) {
+    for (const client of this.sseClients.keys()) {
       try {
         client.end();
       } catch {
@@ -361,7 +374,7 @@ export class AgentServer {
     for (const cleanup of this.cleanups) cleanup();
     this.cleanups.length = 0;
 
-    for (const client of this.sseClients) {
+    for (const client of this.sseClients.keys()) {
       try {
         client.end();
       } catch {
@@ -405,12 +418,97 @@ export class AgentServer {
     this.broadcastProfilesChanged();
   }
 
+  public publishRemoteSnapshot(snap: ServerSnapshot): void {
+    this.broadcastEvent('snapshot', snap, true);
+  }
+
+  public publishRemoteConsoleLog(evt: ConsoleLogEvent): void {
+    this.broadcastEvent('console', evt, true);
+  }
+
+  public publishRemoteCrash(evt: {
+    profileId: string;
+    exitCode?: number | null;
+    signal?: string | null;
+    crashLogPath?: string;
+    occurredAt?: string;
+  }): void {
+    this.broadcastEvent('crash', evt, true);
+  }
+
+  public publishRemoteNodesChanged(): void {
+    if (this.sseClients.size === 0) return;
+    const hubPayload = `event: profiles\ndata: ${JSON.stringify(this.getAggregatedState(true))}\n\n`;
+    for (const [client, meta] of Array.from(this.sseClients.entries())) {
+      if (!meta.hubScope) continue;
+      if (client.writableEnded || client.destroyed) {
+        this.removeSseClient(client);
+        continue;
+      }
+      try {
+        client.write(hubPayload);
+      } catch {
+        this.removeSseClient(client);
+      }
+    }
+  }
+
+  private getAggregatedState(hubScope: boolean): {
+    profiles: Array<ServerProfile & { isRemote?: boolean; nodeId?: string; nodeName?: string; nodeHost?: string }>;
+    snapshots: ServerSnapshot[];
+    remoteNodes?: RemoteNodeStatus[];
+  } {
+    const localProfiles = this.manager.getProfiles().map((p) => ({ ...p, isRemote: false }));
+    const localSnapshots = this.manager.getSnapshots(false);
+    if (!hubScope || !this.remoteNodeManager) {
+      return { profiles: localProfiles, snapshots: localSnapshots };
+    }
+
+    const remoteEntries = this.remoteNodeManager.getRemoteServers();
+    const remoteProfiles: Array<
+      ServerProfile & { isRemote?: boolean; nodeId?: string; nodeName?: string; nodeHost?: string }
+    > = [];
+    const remoteSnapshots: ServerSnapshot[] = [];
+    for (const entry of remoteEntries) {
+      const inner = parseRemoteServerId(entry.remoteId);
+      if (!inner || inner.profileId.startsWith(REMOTE_ID_PREFIX)) continue;
+      remoteProfiles.push({
+        ...entry.profile,
+        id: entry.remoteId,
+        isRemote: true,
+        nodeId: entry.nodeId,
+        nodeName: entry.nodeName,
+        nodeHost: entry.nodeHost,
+      });
+      remoteSnapshots.push({
+        ...entry.snapshot,
+        profileId: entry.remoteId,
+      });
+    }
+
+    return {
+      profiles: [...localProfiles, ...remoteProfiles],
+      snapshots: [...localSnapshots, ...remoteSnapshots],
+      remoteNodes: this.remoteNodeManager.getNodeStatuses(),
+    };
+  }
+
   private broadcastProfilesChanged(): void {
     this.opts.onProfilesChanged?.();
-    this.broadcastEvent('profiles', {
-      profiles: this.manager.getProfiles(),
-      snapshots: this.manager.getSnapshots(false),
-    });
+    if (this.sseClients.size === 0) return;
+    const localPayload = `event: profiles\ndata: ${JSON.stringify(this.getAggregatedState(false))}\n\n`;
+    const hubPayload = `event: profiles\ndata: ${JSON.stringify(this.getAggregatedState(true))}\n\n`;
+    for (const [client, meta] of Array.from(this.sseClients.entries())) {
+      if (client.writableEnded || client.destroyed) {
+        this.removeSseClient(client);
+        continue;
+      }
+      try {
+        client.write(meta.hubScope ? hubPayload : localPayload);
+      } catch {
+        this.removeSseClient(client);
+      }
+    }
   }
 
   private removeSseClient(client: http.ServerResponse): void {
@@ -419,10 +517,11 @@ export class AgentServer {
     }
   }
 
-  private broadcastEvent(event: string, data: unknown): void {
+  private broadcastEvent(event: string, data: unknown, hubOnly = false): void {
     if (this.sseClients.size === 0) return;
     const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-    for (const client of Array.from(this.sseClients)) {
+    for (const [client, meta] of Array.from(this.sseClients.entries())) {
+      if (hubOnly && !meta.hubScope) continue;
       if (client.writableEnded || client.destroyed) {
         this.removeSseClient(client);
         continue;
@@ -609,6 +708,8 @@ export class AgentServer {
     }
 
     if (method === 'GET' && pathname === '/api/v1/agent/info') {
+      const hubScope = reqUrl.searchParams.get('scope') === 'hub';
+      const aggregated = this.getAggregatedState(hubScope);
       sendJson(res, 200, {
         ok: true,
         hostInfo: collectHostInfo(
@@ -620,8 +721,7 @@ export class AgentServer {
           this.tlsEnabled,
           this.tlsFingerprint
         ),
-        profiles: this.manager.getProfiles(),
-        snapshots: this.manager.getSnapshots(false),
+        ...aggregated,
       });
       return;
     }
@@ -680,16 +780,18 @@ export class AgentServer {
         sendJson(res, 503, { ok: false, error: '節點即時事件連線數已達上限' });
         return;
       }
+      const hubScope = reqUrl.searchParams.get('scope') === 'hub';
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache',
         Connection: 'keep-alive',
       });
       res.write(': connected\n\n');
-      this.sseClients.add(res);
+      this.sseClients.set(res, { hubScope });
       this.opts.onClientsChange?.(this.sseClients.size);
 
       // Push initial snapshot & host info immediately
+      const aggregated = this.getAggregatedState(hubScope);
       const initPayload = {
         hostInfo: collectHostInfo(
           this.role,
@@ -700,8 +802,7 @@ export class AgentServer {
           this.tlsEnabled,
           this.tlsFingerprint
         ),
-        profiles: this.manager.getProfiles(),
-        snapshots: this.manager.getSnapshots(false),
+        ...aggregated,
       };
       res.write(`event: init\ndata: ${JSON.stringify(initPayload)}\n\n`);
 
@@ -771,11 +872,85 @@ export class AgentServer {
       sendJson(res, 400, { ok: false, error: '無效的 URL 編碼' });
       return;
     }
+    const sub = match[2] || '';
+    const remoteRef = parseRemoteServerId(profileId);
+    if (remoteRef) {
+      if (!this.remoteNodeManager) {
+        sendJson(res, 404, { ok: false, error: '此節點未啟用遠端中繼代理' });
+        return;
+      }
+      if (!isValidProfileId(remoteRef.nodeId) || !isValidProfileId(remoteRef.profileId)) {
+        sendJson(res, 400, { ok: false, error: '無效的遠端伺服器 ID' });
+        return;
+      }
+      const { nodeId, profileId: remoteProfileId } = remoteRef;
+      if (method === 'POST' && sub === 'start') {
+        const snap = await this.remoteNodeManager.startServer(nodeId, remoteProfileId);
+        sendJson(res, 200, { ok: true, snapshot: snap });
+        return;
+      }
+      if (method === 'POST' && sub === 'stop') {
+        const body = await readJsonBody(req);
+        const snap = await this.remoteNodeManager.stopServer(nodeId, remoteProfileId, body as StopOptions);
+        sendJson(res, 200, { ok: true, snapshot: snap });
+        return;
+      }
+      if (method === 'POST' && sub === 'restart') {
+        const body = await readJsonBody(req);
+        const snap = await this.remoteNodeManager.restartServer(
+          nodeId,
+          remoteProfileId,
+          body as Omit<StopOptions, 'isRestart'>
+        );
+        sendJson(res, 200, { ok: true, snapshot: snap });
+        return;
+      }
+      if (method === 'POST' && sub === 'save') {
+        await this.remoteNodeManager.saveWorld(nodeId, remoteProfileId);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (method === 'POST' && sub === 'command') {
+        const body = await readJsonBody(req);
+        if (Array.isArray(body.lines)) {
+          const lines = body.lines.map((l) => String(l || '').trim()).filter(Boolean);
+          const count = await this.remoteNodeManager.runQuickCommand(nodeId, remoteProfileId, lines);
+          sendJson(res, 200, { ok: true, count });
+          return;
+        }
+        const command = String(body.command || '').trim();
+        if (!command) {
+          sendJson(res, 400, { ok: false, error: 'Missing command' });
+          return;
+        }
+        await this.remoteNodeManager.sendCommand(nodeId, remoteProfileId, command);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (method === 'POST' && sub === 'broadcast') {
+        const body = await readJsonBody(req);
+        await this.remoteNodeManager.broadcast(nodeId, remoteProfileId, String(body.message || ''));
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (method === 'GET' && sub === 'console') {
+        const all = await this.remoteNodeManager.getConsoleHistory(nodeId, remoteProfileId);
+        const rawLimit = Number(reqUrl.searchParams.get('limit'));
+        const entries =
+          Number.isFinite(rawLimit) && rawLimit > 0
+            ? all.slice(-Math.min(1000, Math.floor(rawLimit)))
+            : all;
+        sendJson(res, 200, { ok: true, entries });
+        return;
+      }
+      sendJson(res, 403, { ok: false, error: 'Hub 代理僅支援開關服與控制台指令操作' });
+      return;
+    }
+
     if (!isValidProfileId(profileId)) {
       sendJson(res, 400, { ok: false, error: '無效的伺服器設定檔 ID' });
       return;
     }
-    const sub = match[2] || '';
 
     if (method === 'DELETE' && !sub) {
       const deleteFiles =

@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gsm.mobile.R
+import com.gsm.mobile.core.crypto.HmacSigner
 import com.gsm.mobile.data.EndpointMode
 import com.gsm.mobile.data.PairingProbeOutcome
 import com.gsm.mobile.data.SavedNode
@@ -412,7 +413,7 @@ private fun AddEditNodeDialog(
                             name = finalName,
                             lanUrl = lanUrl.trim().trimEnd('/'),
                             wanUrl = wanUrl.trim().trimEnd('/'),
-                            pairingKey = pairingKey.trim(),
+                            pairingKey = HmacSigner.normalizePairingKey(pairingKey),
                             nodeFingerprint = nodeFp,
                             tlsFingerprint = pinnedTlsFp,
                             addedAt = initial?.addedAt ?: System.currentTimeMillis(),
@@ -513,7 +514,11 @@ private fun AddEditNodeDialog(
                     errorMsg = null
                     scope.launch {
                         runCatching {
-                            onProbePairing(lanUrl.trim(), wanUrl.trim(), pairingKey.trim())
+                            onProbePairing(
+                                lanUrl.trim(),
+                                wanUrl.trim(),
+                                HmacSigner.normalizePairingKey(pairingKey),
+                            )
                         }.onSuccess { outcome ->
                             isProbing = false
                             pendingTofu = outcome

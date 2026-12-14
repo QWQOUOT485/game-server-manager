@@ -142,6 +142,19 @@ describe('AgentServer self-signed TLS & HMAC-only mode (Stage 10.0)', () => {
       expect(consoleRes.status).toBe(200);
       expect(consoleRes.body.ok).toBe(true);
       expect(Array.isArray(consoleRes.body.entries)).toBe(true);
+
+      // 5. Lowercase pairing key produces identical HMAC signature and succeeds
+      const ts3 = String(Date.now());
+      const nonce3 = 'nonce-test-003';
+      const sig3 = signAgentRequest(pairingKey.toLowerCase(), 'GET', '/api/v1/agent/info', ts3, nonce3);
+      expect(sig3).toBe(signAgentRequest(pairingKey, 'GET', '/api/v1/agent/info', ts3, nonce3));
+      const lowerRes = await httpsRequestJson(status.port, '/api/v1/agent/info', {
+        'X-GSM-Auth-Ts': ts3,
+        'X-GSM-Auth-Nonce': nonce3,
+        'X-GSM-Auth-Sig': sig3,
+      });
+      expect(lowerRes.status).toBe(200);
+      expect(lowerRes.body.ok).toBe(true);
     } finally {
       await server.stop();
       fs.rmSync(rootDir, { recursive: true, force: true });

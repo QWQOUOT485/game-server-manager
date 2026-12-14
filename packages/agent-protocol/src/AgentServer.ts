@@ -71,6 +71,10 @@ const PING_RATE_MAX = 30;
 const MAX_BODY_BYTES = 1024 * 1024;
 const BODY_TIMEOUT_MS = 15_000;
 
+export function normalizePairingKey(raw: string): string {
+  return String(raw || '').trim().toUpperCase();
+}
+
 export function signAgentRequest(
   pairingKey: string,
   method: string,
@@ -79,7 +83,7 @@ export function signAgentRequest(
   nonce: string
 ): string {
   const canonical = `${method.toUpperCase()}\n${pathWithQuery}\n${timestamp}\n${nonce}`;
-  return crypto.createHmac('sha256', pairingKey).update(canonical, 'utf-8').digest('hex');
+  return crypto.createHmac('sha256', normalizePairingKey(pairingKey)).update(canonical, 'utf-8').digest('hex');
 }
 
 function constantTimeEquals(a: string, b: string): boolean {
@@ -236,7 +240,7 @@ export class AgentServer {
     this.port = opts.port ?? 3456;
     this.role = opts.role ?? 'agent';
     this.appVersion = opts.appVersion || '0.5.4';
-    this.pairingKey = String(opts.pairingKey || '').trim();
+    this.pairingKey = normalizePairingKey(opts.pairingKey || '');
     this.rootDir = opts.rootDir || process.cwd();
     this.crashLogsDir = opts.crashLogsDir || '';
     this.appLogsDir = opts.appLogsDir || (this.rootDir ? path.join(this.rootDir, 'logs', 'app') : '');
@@ -252,7 +256,7 @@ export class AgentServer {
   }
 
   setPairingKey(nextKey: string): void {
-    this.pairingKey = String(nextKey || '').trim();
+    this.pairingKey = normalizePairingKey(nextKey || '');
     // Disconnect existing SSE clients so they must re-authenticate with the new key
     for (const client of this.sseClients) {
       try {
@@ -551,7 +555,7 @@ export class AgentServer {
         ? authHeader.slice(7).trim()
         : '';
 
-      if (token && constantTimeEquals(token, this.pairingKey)) {
+      if (token && constantTimeEquals(normalizePairingKey(token), this.pairingKey)) {
         this.authFailures.delete(ip);
         return true;
       }

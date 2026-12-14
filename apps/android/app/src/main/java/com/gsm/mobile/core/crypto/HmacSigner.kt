@@ -11,6 +11,8 @@ object HmacSigner {
     private const val ALGORITHM = "HmacSHA256"
     private val secureRandom = SecureRandom()
 
+    fun normalizePairingKey(raw: String): String = raw.trim().uppercase(Locale.US)
+
     fun sign(
         pairingKey: String,
         method: String,
@@ -19,8 +21,9 @@ object HmacSigner {
         nonce: String,
     ): String {
         val canonical = "${method.uppercase(Locale.US)}\n$pathWithQuery\n$timestampMs\n$nonce"
+        val normalizedKey = normalizePairingKey(pairingKey)
         val mac = Mac.getInstance(ALGORITHM)
-        mac.init(SecretKeySpec(pairingKey.toByteArray(Charsets.UTF_8), ALGORITHM))
+        mac.init(SecretKeySpec(normalizedKey.toByteArray(Charsets.UTF_8), ALGORITHM))
         val digest = mac.doFinal(canonical.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(Locale.US, it) }
     }
@@ -47,7 +50,7 @@ class HmacAuthInterceptor(
         val pathWithQuery = if (!query.isNullOrEmpty()) "$path?$query" else path
         val ts = clockMs().toString()
         val nonce = nonceGenerator()
-        val key = pairingKeyProvider().trim()
+        val key = HmacSigner.normalizePairingKey(pairingKeyProvider())
         val sig = HmacSigner.sign(key, original.method, pathWithQuery, ts, nonce)
 
         val signed = original.newBuilder()

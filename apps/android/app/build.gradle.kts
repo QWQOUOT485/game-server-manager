@@ -35,8 +35,8 @@ android {
         applicationId = "com.gsm.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 606
-        versionName = "0.6.6"
+        versionCode = 607
+        versionName = "0.6.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

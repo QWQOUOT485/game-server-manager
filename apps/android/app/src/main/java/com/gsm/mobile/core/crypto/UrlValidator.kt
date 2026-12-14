@@ -39,7 +39,12 @@ object UrlValidator {
         }
         validateUrlSecurity(parsed)
 
-        val authority = withScheme.substringAfter("://").substringBefore('/')
+        val authority = withScheme
+            .substringAfter("://")
+            .substringBefore('/')
+            .substringBefore('?')
+            .substringBefore('#')
+            .substringAfterLast('@')
         val hostPart = if (authority.startsWith("[")) {
             authority.substringAfter("]")
         } else {

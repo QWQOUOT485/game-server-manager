@@ -65,6 +65,10 @@ class UrlValidatorTest {
             "https://gsm.example.com",
             UrlValidator.normalizeUserUrl("https://gsm.example.com/", "https", 3456),
         )
+        assertEquals(
+            "http://192.168.0.109:3456",
+            UrlValidator.normalizeUserUrl("user:pass@192.168.0.109?foo=1#bar", "http", 3456),
+        )
     }
 
     @Test(expected = InsecureWanHttpException::class)

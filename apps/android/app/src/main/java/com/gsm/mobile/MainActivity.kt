@@ -7,11 +7,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -24,6 +21,7 @@ import androidx.navigation.navArgument
 import com.gsm.mobile.ui.MainViewModel
 import com.gsm.mobile.ui.console.ConsoleScreen
 import com.gsm.mobile.ui.nodes.NodesScreen
+import com.gsm.mobile.ui.servers.AppUpdateDialog
 import com.gsm.mobile.ui.servers.ServersScreen
 import com.gsm.mobile.ui.theme.GsmMobileTheme
 
@@ -50,7 +48,6 @@ class MainActivity : ComponentActivity() {
                     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
                 }
 
-                val context = LocalContext.current
                 val latestToastFmt = stringResource(R.string.update_latest_toast)
                 val checkFailedFmt = stringResource(R.string.update_check_failed)
 
@@ -68,11 +65,7 @@ class MainActivity : ComponentActivity() {
                                 vm.checkForUpdates(manual = true, latestToast = latestFmt, failedPrefix = failFmt)
                             },
                             onOpenUpdateDialog = { vm.openUpdateDialog() },
-                            onDismissUpdateDialog = { vm.dismissUpdateDialog() },
                             onDismissUpdateBanner = { vm.dismissUpdateBanner() },
-                            onDownloadInstallUpdate = { permMsg ->
-                                vm.downloadAndInstallUpdate(context, permMsg)
-                            },
                             onStartServer = { id, toast -> vm.startServer(id, toast) },
                             onStopServer = { id, toast -> vm.stopServer(id, toast) },
                             onRestartServer = { id, toast -> vm.restartServer(id, toast) },
@@ -94,7 +87,6 @@ class MainActivity : ComponentActivity() {
                             onProbePairing = { lan, wan, key -> vm.probeForPairing(lan, wan, key) },
                             onSaveNode = { vm.saveNode(it) },
                             onCheckUpdates = {
-                                navController.popBackStack()
                                 vm.checkForUpdates(
                                     manual = true,
                                     latestToast = latestToastFmt,
@@ -124,6 +116,12 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
+
+                AppUpdateDialog(
+                    updateState = uiState.update,
+                    onDismiss = { vm.dismissUpdateDialog() },
+                    onDownloadInstall = { permMsg -> vm.downloadAndInstallUpdate(permMsg) },
+                )
             }
         }
     }

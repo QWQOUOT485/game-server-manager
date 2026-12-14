@@ -120,6 +120,8 @@
     <string name="hub_pill_format">Hub · %1$d PCs</string>
     <string name="hub_local_pc_header">This PC (Master)</string>
     <string name="hub_remote_pc_header">%1$s · %2$s</string>
+    <string name="hub_remote_offline">Node offline or unreachable</string>
+    <string name="hub_remote_no_servers">No servers configured on this PC</string>
     <string name="btn_check_updates">Check Updates</string>
     <string name="app_version_format">App v%1$s</string>
     <string name="update_banner_title">Update v%1$s available</string>

@@ -29,10 +29,11 @@ class GsmApiClient(
         pairingKey: String,
         tlsFingerprint: String?,
         connectTimeoutMs: Long = 8_000,
+        readTimeoutMs: Long = 15_000,
     ): OkHttpClient {
         val builder = baseHttpClient.newBuilder()
             .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .addInterceptor(LanOnlyHttpInterceptor())
             .addInterceptor(HmacAuthInterceptor({ pairingKey }))
@@ -101,10 +102,12 @@ class GsmApiClient(
         message: String? = null,
     ): ActionSnapshotResponse {
         val bodyJson = GsmJson.encodeToString(StopRequestBody(countdownSec = countdownSec, message = message))
+        val timeoutMs = (countdownSec.coerceAtLeast(0) + 120) * 1000L
         return executeJson(
             baseUrl = baseUrl,
             pairingKey = pairingKey,
             tlsFingerprint = tlsFingerprint,
+            readTimeoutMs = timeoutMs,
             request = Request.Builder()
                 .url("${UrlValidator.normalizeBaseUrl(baseUrl)}/api/v1/servers/${encodeSegment(profileId)}/stop")
                 .post(bodyJson.toRequestBody(JSON_MEDIA))
@@ -122,10 +125,12 @@ class GsmApiClient(
         message: String? = null,
     ): ActionSnapshotResponse {
         val bodyJson = GsmJson.encodeToString(StopRequestBody(countdownSec = countdownSec, message = message))
+        val timeoutMs = (countdownSec.coerceAtLeast(0) + 120) * 1000L
         return executeJson(
             baseUrl = baseUrl,
             pairingKey = pairingKey,
             tlsFingerprint = tlsFingerprint,
+            readTimeoutMs = timeoutMs,
             request = Request.Builder()
                 .url("${UrlValidator.normalizeBaseUrl(baseUrl)}/api/v1/servers/${encodeSegment(profileId)}/restart")
                 .post(bodyJson.toRequestBody(JSON_MEDIA))
@@ -192,10 +197,11 @@ class GsmApiClient(
         pairingKey: String,
         tlsFingerprint: String?,
         connectTimeoutMs: Long = 8_000,
+        readTimeoutMs: Long = 15_000,
         request: Request,
         decode: (String) -> T,
     ): T = withContext(Dispatchers.IO) {
-        val client = buildClient(baseUrl, pairingKey, tlsFingerprint, connectTimeoutMs)
+        val client = buildClient(baseUrl, pairingKey, tlsFingerprint, connectTimeoutMs, readTimeoutMs)
         try {
             client.newCall(request).execute().use { res ->
                 val rawBody = res.body?.string().orEmpty()

@@ -7,6 +7,7 @@ import { createDefaultAdapters, getLocalIpv4Interfaces, LanDiscoveryService } fr
 import { AgentServer } from '@gsm/agent-protocol';
 import {
   AppUpdater,
+  cleanupStaleUpdateWorkDirs,
   clearAppRuntimeLogs,
   DEFAULT_APP_LOG_KEEP,
   ENCRYPTED_SECRET_PREFIX,
@@ -455,6 +456,7 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
       relaunchExe: exePath,
       runningExeDir: targetPath,
       workDir: path.dirname(downloaded.filePath),
+      logFileName: 'gsm-last-update-agent.log',
     });
     writeNodeLog(`Background updater verified started via launcher=${launcher}`);
 
@@ -487,7 +489,7 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
       lanDiscovery.start();
     }
     sendToRenderer('agent:updateProgress', {
-      stage: 'installing',
+      stage: 'error',
       percent: 100,
       transferredBytes: downloaded.sizeBytes,
       totalBytes: downloaded.sizeBytes,
@@ -682,6 +684,11 @@ function registerIpc(): void {
     return true;
   });
   ipcMain.handle('agent:openUpdateLog', async () => {
+    const agentLogPath = path.join(app.getPath('temp'), 'gsm-last-update-agent.log');
+    if (fs.existsSync(agentLogPath)) {
+      await shell.openPath(agentLogPath);
+      return true;
+    }
     const logPath = path.join(app.getPath('temp'), 'gsm-last-update.log');
     if (fs.existsSync(logPath)) {
       await shell.openPath(logPath);
@@ -740,6 +747,7 @@ app.on('before-quit', (e) => {
 });
 
 void app.whenReady().then(async () => {
+  cleanupStaleUpdateWorkDirs(path.join(app.getPath('userData'), 'updates'));
   const secretCipher = createElectronSecretCipher();
   setGlobalSecretCipher(secretCipher);
   config = loadGlobalConfig(rootDir);

@@ -539,6 +539,20 @@
     const msgEl = document.getElementById('upd-progress-msg');
     const pctEl = document.getElementById('upd-progress-pct');
     const fillEl = document.getElementById('upd-progress-fill');
+    if (evt?.stage === 'error') {
+      isUpdating = false;
+      setUpdateError(evt.message || t('unknownErr'));
+      const installBtn = document.getElementById('btn-upd-install');
+      const skipBtn = document.getElementById('btn-upd-skip');
+      const laterBtn = document.getElementById('btn-upd-later');
+      if (installBtn) {
+        installBtn.disabled = false;
+        installBtn.textContent = t('updRetry');
+      }
+      if (skipBtn) skipBtn.disabled = false;
+      if (laterBtn) laterBtn.disabled = false;
+      return;
+    }
     if (box) box.classList.remove('hidden');
     if (msgEl && evt.message) msgEl.textContent = evt.message;
     const pct = Math.max(0, Math.min(100, Number(evt.percent || 0)));

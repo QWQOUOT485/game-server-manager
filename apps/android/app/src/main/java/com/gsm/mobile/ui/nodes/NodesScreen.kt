@@ -592,9 +592,19 @@ private fun AddEditNodeDialog(
                     errorMsg = null
                     scope.launch {
                         runCatching {
+                            val normLan = if (lanUrl.isNotBlank()) {
+                                UrlValidator.normalizeUserUrl(lanUrl, "http", 3456)
+                            } else {
+                                ""
+                            }
+                            val normWan = if (wanUrl.isNotBlank()) {
+                                UrlValidator.normalizeUserUrl(wanUrl, "https", 3456)
+                            } else {
+                                ""
+                            }
                             onProbePairing(
-                                lanUrl.trim(),
-                                wanUrl.trim(),
+                                normLan,
+                                normWan,
                                 HmacSigner.normalizePairingKey(pairingKey),
                             )
                         }.onSuccess { outcome ->

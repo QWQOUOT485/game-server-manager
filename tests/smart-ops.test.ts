@@ -166,11 +166,26 @@ describe('SmartOpsGuard & Discord alerts', () => {
       // Player leaves -> restarts 5-minute idle timer
       fakeNow += 10_000;
       emitSnap(0);
-      fakeNow += 4 * 60_000;
+      fakeNow += 3 * 60_000;
       emitSnap(0);
       expect(stopSpy).not.toHaveBeenCalled();
 
-      // 1 more minute -> exceeds 5 min idle
+      // BUG-10: transient probeError during idle window must NOT reset idle timer
+      fakeNow += 60_000;
+      manager.events.emit('server:snapshotUpdated', {
+        profileId: 'cobble',
+        name: 'Cobblemon',
+        adapter: 'minecraft',
+        state: 'online',
+        managedByApp: true,
+        players: [],
+        playerCount: 0,
+        probeError: 'temporary timeout',
+        checkedAt: new Date(fakeNow).toISOString(),
+      });
+      expect(stopSpy).not.toHaveBeenCalled();
+
+      // 1+ more minute -> total > 5 min idle triggers shutdown
       fakeNow += 65_000;
       emitSnap(0);
       expect(stopSpy).toHaveBeenCalledTimes(1);

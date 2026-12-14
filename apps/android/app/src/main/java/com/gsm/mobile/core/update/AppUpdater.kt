@@ -120,39 +120,43 @@ class AppUpdater(
         val destFile = File(updatesDir, assetName)
         val partFile = File(updatesDir, "$assetName.part")
 
+        val sumsUrl = update.sha256SumsUrl
+        if (sumsUrl.isNullOrBlank()) {
+            throw SecurityException("Release is missing SHA256SUMS.txt; refusing unverified APK install")
+        }
+
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", "GSM-Mobile/${update.currentVersion}")
             .get()
             .build()
 
-        val actualSha256: String = httpClient.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) {
-                throw IOException("APK download failed (HTTP ${res.code})")
-            }
-            val body = res.body ?: throw IOException("Empty APK response body")
-            val total = body.contentLength().takeIf { it > 0L } ?: update.apkSizeBytes
-            val digest = MessageDigest.getInstance("SHA-256")
-            var downloaded = 0L
-            val buf = ByteArray(16 * 1024)
-            body.byteStream().use { input ->
-                FileOutputStream(partFile).use { output ->
-                    while (true) {
-                        val read = input.read(buf)
-                        if (read <= 0) break
-                        output.write(buf, 0, read)
-                        digest.update(buf, 0, read)
-                        downloaded += read
-                        onProgress(downloaded, total)
-                    }
-                    output.flush()
+        try {
+            val actualSha256: String = httpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) {
+                    throw IOException("APK download failed (HTTP ${res.code})")
                 }
+                val body = res.body ?: throw IOException("Empty APK response body")
+                val total = body.contentLength().takeIf { it > 0L } ?: update.apkSizeBytes
+                val digest = MessageDigest.getInstance("SHA-256")
+                var downloaded = 0L
+                val buf = ByteArray(16 * 1024)
+                body.byteStream().use { input ->
+                    FileOutputStream(partFile).use { output ->
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            output.write(buf, 0, read)
+                            digest.update(buf, 0, read)
+                            downloaded += read
+                            onProgress(downloaded, total)
+                        }
+                        output.flush()
+                    }
+                }
+                digest.digest().joinToString("") { "%02x".format(Locale.US, it) }
             }
-            digest.digest().joinToString("") { "%02x".format(Locale.US, it) }
-        }
 
-        val sumsUrl = update.sha256SumsUrl
-        if (!sumsUrl.isNullOrBlank()) {
             val sumsReq = Request.Builder()
                 .url(sumsUrl)
                 .header("User-Agent", "GSM-Mobile/${update.currentVersion}")
@@ -164,18 +168,21 @@ class AppUpdater(
             }
             val map = parseSha256Sums(sumsText)
             val expected = map[update.apkAssetName] ?: map[assetName]
-            if (expected != null && !expected.equals(actualSha256, ignoreCase = true)) {
-                partFile.delete()
+                ?: throw SecurityException("SHA256SUMS.txt has no checksum entry for $assetName")
+            if (!expected.equals(actualSha256, ignoreCase = true)) {
                 throw SecurityException("APK SHA-256 verification failed")
             }
-        }
 
-        if (destFile.exists()) destFile.delete()
-        if (!partFile.renameTo(destFile)) {
-            partFile.copyTo(destFile, overwrite = true)
+            if (destFile.exists()) destFile.delete()
+            if (!partFile.renameTo(destFile)) {
+                partFile.copyTo(destFile, overwrite = true)
+                partFile.delete()
+            }
+            destFile
+        } catch (t: Throwable) {
             partFile.delete()
+            throw t
         }
-        destFile
     }
 
     companion object {
@@ -187,13 +194,42 @@ class AppUpdater(
         }
 
         fun compareSemver(current: String, latest: String): Int {
-            val curParts = normalizeVersion(current).substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
-            val latParts = normalizeVersion(latest).substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
-            val maxLen = maxOf(curParts.size, latParts.size, 3)
-            for (i in 0 until maxLen) {
-                val a = curParts.getOrElse(i) { 0 }
-                val b = latParts.getOrElse(i) { 0 }
+            fun parse(raw: String): Pair<List<Int>, List<String>> {
+                val clean = normalizeVersion(raw).substringBefore('+')
+                val dashIdx = clean.indexOf('-')
+                val core = if (dashIdx >= 0) clean.substring(0, dashIdx) else clean
+                val pre = if (dashIdx >= 0) clean.substring(dashIdx + 1) else ""
+                val nums = core.split('.').map { it.toIntOrNull() ?: 0 }
+                val preParts = if (pre.isBlank()) emptyList() else pre.split('.')
+                return nums to preParts
+            }
+
+            val (curNums, curPre) = parse(current)
+            val (latNums, latPre) = parse(latest)
+            val maxCore = maxOf(curNums.size, latNums.size, 3)
+            for (i in 0 until maxCore) {
+                val a = curNums.getOrElse(i) { 0 }
+                val b = latNums.getOrElse(i) { 0 }
                 if (a != b) return a.compareTo(b)
+            }
+            if (curPre.isEmpty() && latPre.isEmpty()) return 0
+            if (curPre.isEmpty()) return 1 // release > prerelease
+            if (latPre.isEmpty()) return -1
+            val maxPre = maxOf(curPre.size, latPre.size)
+            for (i in 0 until maxPre) {
+                if (i >= curPre.size) return -1
+                if (i >= latPre.size) return 1
+                val pa = curPre[i]
+                val pb = latPre[i]
+                val na = pa.toIntOrNull()
+                val nb = pb.toIntOrNull()
+                val cmp = when {
+                    na != null && nb != null -> na.compareTo(nb)
+                    na != null -> -1 // numeric < non-numeric per SemVer 2.0
+                    nb != null -> 1
+                    else -> pa.compareTo(pb)
+                }
+                if (cmp != 0) return cmp
             }
             return 0
         }

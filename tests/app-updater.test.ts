@@ -79,6 +79,13 @@ describe('AppUpdater framework', () => {
       { name: 'GameServerManager-0.5.3-portable.exe', size: 100, downloadUrl: 'p1', apiUrl: 'pa1' },
     ];
     expect(selectReleaseAsset(exeOnlyAssets, 'unpacked').asset).toBeUndefined();
+
+    // BUG-06: GSM-Agent must NOT fall back to Master zip when GSM-Agent zip is missing
+    const masterOnlyAssets: GitHubReleaseAsset[] = [
+      { name: 'GameServerManager-0.7.0-win-x64.zip', size: 200, downloadUrl: 'm2', apiUrl: 'ma2' },
+    ];
+    expect(selectReleaseAsset(masterOnlyAssets, 'unpacked', 'GSM-Agent').asset).toBeUndefined();
+
     expect(compareSemver('1.2.3+build.1', '1.2.3+build.2')).toBe(0);
     expect(compareSemver('1.2.3-rc.1+exp', '1.2.3')).toBe(-1);
   });
@@ -236,7 +243,22 @@ describe('AppUpdater framework', () => {
     expect(portableScript).toContain('$targetPid = 12345');
     expect(portableScript).toContain("Bob''s Folder");
     expect(portableScript).toContain('gsm-last-update.log');
+    expect(portableScript).toContain('Set-Location $env:TEMP');
+    expect(portableScript).toContain('GSM-AppUpdater-Lock-');
     expect(portableScript).toContain('Unblock-File');
+
+    const agentScript = buildWindowsUpdateScript({
+      pid: 999998,
+      installMode: 'unpacked',
+      downloadedFile: 'C:\\tmp\\agent.zip',
+      targetPath: 'C:\\Apps\\Agent',
+      relaunchExe: 'C:\\Apps\\Agent\\GSM Agent.exe',
+      workDir: 'C:\\tmp\\upd-agent',
+      logFileName: 'gsm-last-update-agent.log',
+    });
+    expect(agentScript).toContain('gsm-last-update-agent.log');
+    expect(agentScript).toContain('rollbackDir');
+    expect(agentScript).not.toContain(portableScript.match(/GSM-AppUpdater-Lock-[a-f0-9]+/)?.[0] ?? 'NONE');
     expect(portableScript).toContain('WScript.Shell');
     expect(portableScript).toContain('nsis-unpacked');
     expect(portableScript).toContain('Start-Process -FilePath $exe');

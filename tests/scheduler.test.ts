@@ -26,6 +26,7 @@ describe('Cron expression matching', () => {
     expect(validateCronExpression('*/15 8-18 * * 1-5')).toBe(true);
     expect(validateCronExpression('61 * * * *')).toBe(false);
     expect(validateCronExpression('* * *')).toBe(false);
+    expect(validateCronExpression('0 0 * * 7/2')).toBe(false);
 
     const mondayMorning = new Date(2026, 11, 14, 4, 0, 0); // 2026-12-14 04:00 (Monday)
     const sundayMorning = new Date(2026, 11, 13, 4, 0, 0); // 2026-12-13 04:00 (Sunday)

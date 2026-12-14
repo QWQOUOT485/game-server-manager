@@ -6,6 +6,7 @@ import { createDefaultAdapters, LanDiscoveryService } from '@gsm/adapters';
 import { AgentServer, parseRemoteServerId, RemoteNodeManager, type AgentRuntimeInfo } from '@gsm/agent-protocol';
 import {
   AppUpdater,
+  cleanupStaleUpdateWorkDirs,
   DEFAULT_APP_LOG_KEEP,
   ENCRYPTED_SECRET_PREFIX,
   ensureAgentPairingKey,
@@ -667,6 +668,7 @@ app.on('before-quit', (event) => {
 });
 
 void app.whenReady().then(async () => {
+  cleanupStaleUpdateWorkDirs(path.join(app.getPath('userData'), 'updates'));
   const secretCipher = createElectronSecretCipher();
   setGlobalSecretCipher(secretCipher);
   config = loadGlobalConfig(rootDir);

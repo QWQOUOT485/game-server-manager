@@ -37,11 +37,15 @@ class AppUpdaterTest {
     }
 
     @Test
-    fun `compareSemver compares versions accurately`() {
+    fun `compareSemver compares versions and prereleases accurately`() {
         assertTrue(AppUpdater.compareSemver("0.6.5", "0.6.6") < 0)
         assertTrue(AppUpdater.compareSemver("0.6.6", "v0.6.6") == 0)
         assertTrue(AppUpdater.compareSemver("0.6.6", "0.10.0") < 0)
         assertTrue(AppUpdater.compareSemver("1.0.0", "0.9.9") > 0)
+        assertTrue(AppUpdater.compareSemver("0.7.0-beta.1", "0.7.0-beta.2") < 0)
+        assertTrue(AppUpdater.compareSemver("0.7.0-beta.2", "0.7.0") < 0)
+        assertTrue(AppUpdater.compareSemver("0.7.0", "0.7.0-beta.1") > 0)
+        assertTrue(AppUpdater.compareSemver("0.7.0+build.1", "0.7.0+build.2") == 0)
     }
 
     @Test
@@ -80,7 +84,7 @@ class AppUpdaterTest {
     }
 
     @Test(expected = SecurityException::class)
-    fun `downloadAndVerifyApk rejects tampered APK when SHA256 mismatches`() = runTest {
+    fun `downloadAndVerifyApk rejects tampered APK when SHA256 mismatches and cleans part file`() = runTest {
         val apkBytes = "TAMPERED-APK".toByteArray(Charsets.UTF_8)
         val wrongHash = "0".repeat(64)
         val baseUrl = server.url("/").toString().trimEnd('/')
@@ -101,7 +105,55 @@ class AppUpdaterTest {
             sha256SumsUrl = "$baseUrl/dl/SHA256SUMS.txt",
         )
 
-        val result = updater.downloadAndVerifyApk(tempDir, info)
-        assertFalse(result.exists())
+        try {
+            updater.downloadAndVerifyApk(tempDir, info)
+        } finally {
+            assertFalse(File(tempDir, "updates/GSM-Mobile-0.6.6.apk.part").exists())
+        }
+    }
+
+    @Test(expected = SecurityException::class)
+    fun `downloadAndVerifyApk rejects release missing SHA256SUMS`() = runTest {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val updater = AppUpdater()
+        val info = AppUpdateInfo(
+            hasUpdate = true,
+            currentVersion = "0.6.5",
+            latestVersion = "0.6.6",
+            releaseNotes = "",
+            releaseUrl = "",
+            apkAssetName = "GSM-Mobile-0.6.6.apk",
+            apkDownloadUrl = "$baseUrl/dl/GSM-Mobile-0.6.6.apk",
+            apkSizeBytes = 10L,
+            sha256SumsUrl = null,
+        )
+        updater.downloadAndVerifyApk(tempDir, info)
+    }
+
+    @Test(expected = SecurityException::class)
+    fun `downloadAndVerifyApk rejects missing APK entry in SHA256SUMS and cleans part file`() = runTest {
+        val apkBytes = "SOME-APK".toByteArray(Charsets.UTF_8)
+        val baseUrl = server.url("/").toString().trimEnd('/')
+
+        server.enqueue(MockResponse().setBody(String(apkBytes, Charsets.UTF_8)))
+        server.enqueue(MockResponse().setBody("${"a".repeat(64)}  OtherFile.zip\n"))
+
+        val updater = AppUpdater()
+        val info = AppUpdateInfo(
+            hasUpdate = true,
+            currentVersion = "0.6.5",
+            latestVersion = "0.6.6",
+            releaseNotes = "",
+            releaseUrl = "",
+            apkAssetName = "GSM-Mobile-0.6.6.apk",
+            apkDownloadUrl = "$baseUrl/dl/GSM-Mobile-0.6.6.apk",
+            apkSizeBytes = apkBytes.size.toLong(),
+            sha256SumsUrl = "$baseUrl/dl/SHA256SUMS.txt",
+        )
+        try {
+            updater.downloadAndVerifyApk(tempDir, info)
+        } finally {
+            assertFalse(File(tempDir, "updates/GSM-Mobile-0.6.6.apk.part").exists())
+        }
     }
 }

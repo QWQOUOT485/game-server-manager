@@ -45,12 +45,74 @@ function updatePackageLockVersions(lockPath, newVersion) {
 function updateAndroidGradleVersion(gradlePath, newVersion) {
   if (!fs.existsSync(gradlePath)) return false;
   const parts = newVersion.split('-')[0].split('.').map((n) => Number(n) || 0);
-  const code = (parts[0] ?? 0) * 10000 + (parts[1] ?? 0) * 100 + (parts[2] ?? 0);
+  const major = parts[0] ?? 0;
+  const minor = parts[1] ?? 0;
+  const patch = parts[2] ?? 0;
+  if (minor < 0 || minor >= 100 || patch < 0 || patch >= 100) {
+    throw new Error(`Invalid SemVer minor/patch for Android versionCode (<100 required): ${newVersion}`);
+  }
+  const code = Math.max(1, major * 10000 + minor * 100 + patch);
   let src = fs.readFileSync(gradlePath, 'utf-8');
   src = src.replace(/versionCode\s*=\s*\d+/, `versionCode = ${code}`);
   src = src.replace(/versionName\s*=\s*"[^"]+"/, `versionName = "${newVersion}"`);
   fs.writeFileSync(gradlePath, src, 'utf-8');
   return true;
+}
+
+function resolveAndroidBuildEnv() {
+  const env = { ...process.env };
+  if (!env.JAVA_HOME && process.platform === 'win32') {
+    const adoptiumDir = 'C:\\Program Files\\Eclipse Adoptium';
+    if (fs.existsSync(adoptiumDir)) {
+      const jdk = fs
+        .readdirSync(adoptiumDir)
+        .find((d) => /^jdk-17/i.test(d) && fs.existsSync(path.join(adoptiumDir, d, 'bin', 'javac.exe')));
+      if (jdk) env.JAVA_HOME = path.join(adoptiumDir, jdk);
+    }
+  }
+  if (!env.ANDROID_HOME && process.platform === 'win32' && env.LOCALAPPDATA) {
+    const sdk = path.join(env.LOCALAPPDATA, 'Android', 'Sdk');
+    if (fs.existsSync(sdk)) env.ANDROID_HOME = sdk;
+  }
+  return env;
+}
+
+function buildAndroidApk(androidDir) {
+  const hasReleaseSigning =
+    Boolean(process.env.GSM_ANDROID_KEYSTORE_PATH) ||
+    fs.existsSync(path.join(androidDir, 'keystore.properties'));
+  const task = hasReleaseSigning ? 'assembleRelease' : 'assembleDebug';
+  const apkRelPath = hasReleaseSigning
+    ? path.join('app', 'build', 'outputs', 'apk', 'release', 'app-release.apk')
+    : path.join('app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk');
+
+  const isWin = process.platform === 'win32';
+  const gradlew = path.join(androidDir, isWin ? 'gradlew.bat' : 'gradlew');
+  if (!fs.existsSync(gradlew)) {
+    throw new Error(`找不到 Gradle Wrapper：${gradlew}`);
+  }
+
+  console.log(`[Release] 正在建置 Android APK (${task})...`);
+  const res = isWin
+    ? spawnSync('cmd.exe', ['/c', gradlew, task, '--no-daemon'], {
+        cwd: androidDir,
+        env: resolveAndroidBuildEnv(),
+        stdio: 'inherit',
+      })
+    : spawnSync(gradlew, [task, '--no-daemon'], {
+        cwd: androidDir,
+        env: resolveAndroidBuildEnv(),
+        stdio: 'inherit',
+      });
+  if (res.status !== 0) {
+    throw new Error(`Android APK 建置失敗 (${res.status})`);
+  }
+
+  const outApk = path.join(androidDir, apkRelPath);
+  if (!fs.existsSync(outApk)) {
+    throw new Error(`Android 建置完成但找不到輸出檔案：${outApk}`);
+  }
+  return outApk;
 }
 
 function generateChangelog(root) {
@@ -244,8 +306,9 @@ async function main() {
       `${sha(agentZip)}  ${path.basename(agentZip)}`,
     ];
 
-    const builtApk = path.join(rootDir, 'apps', 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk');
-    if (fs.existsSync(builtApk)) {
+    const androidDir = path.join(rootDir, 'apps', 'android');
+    if (fs.existsSync(androidDir)) {
+      const builtApk = buildAndroidApk(androidDir);
       const releaseApk = path.join(tmpDir, `GSM-Mobile-${versionArg}.apk`);
       fs.copyFileSync(builtApk, releaseApk);
       releaseAssets.push(releaseApk);

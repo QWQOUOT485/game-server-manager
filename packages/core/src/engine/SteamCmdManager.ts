@@ -145,12 +145,16 @@ export function buildSteamCmdArgs(cfg: SteamUpdateConfig, targetDir: string): st
 export async function runSteamCmdProcess(
   executablePath: string,
   args: string[],
-  onLine?: (line: string) => void
+  onLine?: (line: string) => void,
+  opts?: { idleTimeoutMs?: number; totalTimeoutMs?: number }
 ): Promise<{ ok: boolean; exitCode: number | null; output: string }> {
+  const idleTimeoutMs = opts?.idleTimeoutMs ?? 5 * 60_000;
+  const totalTimeoutMs = opts?.totalTimeoutMs ?? 30 * 60_000;
+
   return new Promise((resolve, reject) => {
     const isWinBatch = process.platform === 'win32' && /\.(bat|cmd)$/i.test(executablePath);
     const safeEnv = buildSafeChildEnv();
-    let child;
+    let child: ReturnType<typeof spawn>;
     try {
       child = isWinBatch
         ? spawn('cmd.exe', ['/d', '/s', '/c', buildWindowsBatchCommandLine(executablePath, args)], {
@@ -169,6 +173,54 @@ export async function runSteamCmdProcess(
       return;
     }
 
+    let settled = false;
+    let idleTimer: NodeJS.Timeout | null = null;
+    let totalTimer: NodeJS.Timeout | null = null;
+    const clearTimers = () => {
+      if (idleTimer) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+      if (totalTimer) {
+        clearTimeout(totalTimer);
+        totalTimer = null;
+      }
+    };
+    const killAndReject = (reason: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimers();
+      try {
+        if (process.platform === 'win32' && child.pid) {
+          spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+            windowsHide: true,
+            stdio: 'ignore',
+          });
+        } else {
+          child.kill('SIGKILL');
+        }
+      } catch {
+        // ignore kill error
+      }
+      reject(new Error(reason));
+    };
+    const armIdleTimer = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      if (idleTimeoutMs > 0) {
+        idleTimer = setTimeout(() => {
+          killAndReject(`SteamCMD 執行逾時（超過 ${Math.round(idleTimeoutMs / 1000)} 秒無輸出）`);
+        }, idleTimeoutMs);
+        idleTimer.unref?.();
+      }
+    };
+    armIdleTimer();
+    if (totalTimeoutMs > 0) {
+      totalTimer = setTimeout(() => {
+        killAndReject(`SteamCMD 總執行時間逾時（超過 ${Math.round(totalTimeoutMs / 1000)} 秒）`);
+      }, totalTimeoutMs);
+      totalTimer.unref?.();
+    }
+
     const lines: string[] = [];
     const pushLine = (raw: string) => {
       const line = raw.trimEnd();
@@ -183,6 +235,7 @@ export async function runSteamCmdProcess(
       let rem = '';
       return {
         push(chunk: Buffer) {
+          armIdleTimer();
           rem += decoder.write(chunk);
           const parts = rem.split(/\r?\n/);
           rem = parts.pop() ?? '';
@@ -200,8 +253,16 @@ export async function runSteamCmdProcess(
     const errCol = makeCollector();
     child.stdout?.on('data', (c: Buffer) => outCol.push(c));
     child.stderr?.on('data', (c: Buffer) => errCol.push(c));
-    child.on('error', (err) => reject(err));
+    child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimers();
+      reject(err);
+    });
     child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimers();
       outCol.flush();
       errCol.flush();
       resolve({

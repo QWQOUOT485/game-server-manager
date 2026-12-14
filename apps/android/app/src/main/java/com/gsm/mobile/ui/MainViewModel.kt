@@ -1,7 +1,6 @@
 package com.gsm.mobile.ui
 
 import android.app.Application
-import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.gsm.mobile.BuildConfig
@@ -464,11 +463,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(update = it.update.copy(dismissedVersion = ver)) }
     }
 
-    fun downloadAndInstallUpdate(context: Context, permissionNeededMsg: String) {
+    fun downloadAndInstallUpdate(permissionNeededMsg: String) {
+        val appContext = getApplication<Application>()
         val info = _uiState.value.update.updateInfo ?: return
-        if (!AppUpdater.canInstallPackages(context)) {
+        if (!AppUpdater.canInstallPackages(appContext)) {
             _uiState.update { it.copy(update = it.update.copy(error = permissionNeededMsg)) }
-            context.startActivity(AppUpdater.createUnknownSourcesIntent(context))
+            runCatching {
+                appContext.startActivity(AppUpdater.createUnknownSourcesIntent(appContext))
+            }.onFailure { err ->
+                _uiState.update { it.copy(update = it.update.copy(error = err.message ?: permissionNeededMsg)) }
+            }
             return
         }
         if (_uiState.value.update.downloading) return
@@ -476,16 +480,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(update = it.update.copy(downloading = true, downloadProgress = 0f, error = null))
             }
+            var lastPct = -1
+            var lastEmitMs = 0L
             runCatching {
-                appUpdater.downloadAndVerifyApk(context.cacheDir, info) { downloaded, total ->
+                appUpdater.downloadAndVerifyApk(appContext.cacheDir, info) { downloaded, total ->
                     val frac = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
-                    _uiState.update { it.copy(update = it.update.copy(downloadProgress = frac)) }
+                    val pct = (frac * 100f).toInt()
+                    val nowMs = System.currentTimeMillis()
+                    if (pct != lastPct || nowMs - lastEmitMs >= 100L) {
+                        lastPct = pct
+                        lastEmitMs = nowMs
+                        _uiState.update { it.copy(update = it.update.copy(downloadProgress = frac)) }
+                    }
                 }
             }.onSuccess { apkFile ->
                 _uiState.update {
                     it.copy(update = it.update.copy(downloading = false, downloadProgress = 1f, showDialog = false))
                 }
-                context.startActivity(AppUpdater.createInstallIntent(context, apkFile))
+                runCatching {
+                    appContext.startActivity(AppUpdater.createInstallIntent(appContext, apkFile))
+                }.onFailure { err ->
+                    _messages.tryEmit(err.message ?: "Unable to launch installer")
+                }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(

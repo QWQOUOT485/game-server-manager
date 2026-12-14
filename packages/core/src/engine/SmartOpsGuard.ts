@@ -198,8 +198,11 @@ export class SmartOpsGuard {
 
     const now = this.nowFn();
 
-    // 1. 無人自動休眠關服（探測失敗時不累計閒置時間）
-    if (ops.idleShutdownMin > 0 && snap.state === 'online' && snap.managedByApp && !snap.probeError) {
+    // 1. 無人自動休眠關服（探測失敗時不累計閒置時間，保留既有計時不歸零）
+    if (ops.idleShutdownMin > 0 && snap.state === 'online' && snap.managedByApp) {
+      if (snap.probeError) {
+        return;
+      }
       if ((snap.playerCount || 0) === 0) {
         const since = this.idleSince.get(profile.id);
         if (since === undefined) {

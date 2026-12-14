@@ -89,11 +89,11 @@ export class ProcessRunner {
     let child;
     if (isWinBatch) {
       for (const token of [spec.command, ...spec.args]) {
-        if (/[\r\n\0"]/.test(token)) {
-          throw new Error('批次檔啟動路徑或參數包含無效字元');
+        if (/[\r\n\0"%]/.test(token)) {
+          throw new Error('批次檔啟動路徑或參數包含無效字元（禁止換行、雙引號或 % 環境變數展開）');
         }
       }
-      const quoteArg = (v: string) => (/[\s&|<>^()!%]/.test(v) || v === '' ? `"${v}"` : v);
+      const quoteArg = (v: string) => (/[\s&|<>^()!]/.test(v) || v === '' ? `"${v}"` : v);
       const batchCmdLine = `"${[`"${spec.command}"`, ...spec.args.map(quoteArg)].join(' ')}"`;
       child = spawn('cmd.exe', ['/d', '/s', '/c', batchCmdLine], {
         cwd: spec.cwd || undefined,

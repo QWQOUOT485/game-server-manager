@@ -82,16 +82,13 @@ fun ServersScreen(
     onRefresh: () -> Unit,
     onCheckUpdates: (latestToast: String, failedFmt: String) -> Unit,
     onOpenUpdateDialog: () -> Unit,
-    onDismissUpdateDialog: () -> Unit,
     onDismissUpdateBanner: () -> Unit,
-    onDownloadInstallUpdate: (permissionMsg: String) -> Unit,
     onStartServer: (profileId: String, toast: String) -> Unit,
     onStopServer: (profileId: String, toast: String) -> Unit,
     onRestartServer: (profileId: String, toast: String) -> Unit,
     onSaveWorld: (profileId: String, toast: String) -> Unit,
     onOpenConsole: (profileId: String) -> Unit,
 ) {
-    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     var confirmStopTarget by remember { mutableStateOf<ServerProfileDto?>(null) }
     var confirmRestartTarget by remember { mutableStateOf<ServerProfileDto?>(null) }
@@ -108,7 +105,6 @@ fun ServersScreen(
     val saveToast = stringResource(R.string.toast_save_sent)
     val latestToastFmt = stringResource(R.string.update_latest_toast)
     val checkFailedFmt = stringResource(R.string.update_check_failed)
-    val permNeededMsg = stringResource(R.string.update_permission_needed)
 
     Scaffold(
         containerColor = GsmColors.Background,
@@ -366,6 +362,42 @@ fun ServersScreen(
                             )
                         }
                     }
+
+                    // Show offline or 0-server remote nodes from uiState.remoteNodes so Hub PC count matches the list
+                    uiState.remoteNodes
+                        .filter { it.id !in remoteGroups.keys }
+                        .forEach { nodeSummary ->
+                            val nodeKey = nodeSummary.id
+                            val nodeName = nodeSummary.name.ifBlank { nodeKey }
+                            val isOnline = nodeSummary.state == "online"
+                            item(key = "header-remote-empty-$nodeKey") {
+                                HostGroupHeader(
+                                    title = nodeName,
+                                    subtitle = if (nodeSummary.host.isNotBlank()) {
+                                        stringResource(R.string.hub_remote_pc_header, nodeName, nodeSummary.host)
+                                    } else {
+                                        nodeName
+                                    },
+                                    isOnline = isOnline,
+                                )
+                            }
+                            item(key = "empty-remote-card-$nodeKey") {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = CardDefaults.cardColors(containerColor = GsmColors.Surface),
+                                    border = BorderStroke(1.dp, GsmColors.Border),
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (isOnline) R.string.hub_remote_no_servers else R.string.hub_remote_offline
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isOnline) GsmColors.TextMuted else GsmColors.Offline,
+                                        modifier = Modifier.padding(14.dp),
+                                    )
+                                }
+                            }
+                        }
                 }
             }
         }
@@ -420,96 +452,105 @@ fun ServersScreen(
             },
         )
     }
+}
 
-    val upd = uiState.update
-    val updInfo = upd.updateInfo
-    if (upd.showDialog && updInfo != null) {
-        AlertDialog(
-            onDismissRequest = { if (!upd.downloading) onDismissUpdateDialog() },
-            containerColor = GsmColors.Surface,
-            title = { Text(stringResource(R.string.update_dialog_title, updInfo.latestVersion)) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = stringResource(
-                            R.string.update_current_latest,
-                            updInfo.currentVersion,
-                            updInfo.latestVersion,
-                        ),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = GsmColors.Primary,
-                    )
-                    Text(
-                        text = updInfo.releaseNotes.ifBlank { stringResource(R.string.update_notes_empty) },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GsmColors.TextPrimary,
-                    )
-                    if (upd.downloading) {
-                        val pct = (upd.downloadProgress * 100f).toInt().coerceIn(0, 100)
-                        LinearProgressIndicator(
-                            progress = { upd.downloadProgress },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Text(
-                            text = stringResource(R.string.update_downloading, pct),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = GsmColors.TextMuted,
-                        )
-                    }
-                    if (!upd.error.isNullOrBlank()) {
-                        Text(
-                            text = upd.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = GsmColors.Offline,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                if (!updInfo.apkDownloadUrl.isNullOrBlank()) {
-                    Button(
-                        enabled = !upd.downloading,
-                        onClick = { onDownloadInstallUpdate(permNeededMsg) },
-                    ) {
-                        Text(stringResource(R.string.update_download_install))
-                    }
-                } else {
-                    Button(
-                        onClick = {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(updInfo.releaseUrl))
-                            )
-                        },
-                    ) {
-                        Text(stringResource(R.string.update_open_github))
-                    }
-                }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(
-                        enabled = !upd.downloading,
-                        onClick = {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(updInfo.releaseUrl))
-                            )
-                        },
-                    ) {
-                        Text(stringResource(R.string.update_open_github))
-                    }
-                    TextButton(
-                        enabled = !upd.downloading,
-                        onClick = onDismissUpdateDialog,
-                    ) {
-                        Text(stringResource(R.string.btn_close))
-                    }
-                }
-            },
-        )
+@Composable
+fun AppUpdateDialog(
+    updateState: com.gsm.mobile.ui.UpdateUiState,
+    onDismiss: () -> Unit,
+    onDownloadInstall: (permissionMsg: String) -> Unit,
+) {
+    val context = LocalContext.current
+    val permNeededMsg = stringResource(R.string.update_permission_needed)
+    val updInfo = updateState.updateInfo
+    if (!updateState.showDialog || updInfo == null) return
+
+    val openReleasePage = {
+        val rawUrl = updInfo.releaseUrl.trim()
+        if (rawUrl.startsWith("https://", ignoreCase = true) ||
+            rawUrl.startsWith("http://", ignoreCase = true)
+        ) {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl)))
+            }
+        }
     }
+
+    AlertDialog(
+        onDismissRequest = { if (!updateState.downloading) onDismiss() },
+        containerColor = GsmColors.Surface,
+        title = { Text(stringResource(R.string.update_dialog_title, updInfo.latestVersion)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.update_current_latest,
+                        updInfo.currentVersion,
+                        updInfo.latestVersion,
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = GsmColors.Primary,
+                )
+                Text(
+                    text = updInfo.releaseNotes.ifBlank { stringResource(R.string.update_notes_empty) },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GsmColors.TextPrimary,
+                )
+                if (updateState.downloading) {
+                    val pct = (updateState.downloadProgress * 100f).toInt().coerceIn(0, 100)
+                    LinearProgressIndicator(
+                        progress = { updateState.downloadProgress },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = stringResource(R.string.update_downloading, pct),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = GsmColors.TextMuted,
+                    )
+                }
+                if (!updateState.error.isNullOrBlank()) {
+                    Text(
+                        text = updateState.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GsmColors.Offline,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (!updInfo.apkDownloadUrl.isNullOrBlank()) {
+                Button(
+                    enabled = !updateState.downloading,
+                    onClick = { onDownloadInstall(permNeededMsg) },
+                ) {
+                    Text(stringResource(R.string.update_download_install))
+                }
+            } else {
+                Button(onClick = openReleasePage) {
+                    Text(stringResource(R.string.update_open_github))
+                }
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(
+                    enabled = !updateState.downloading,
+                    onClick = openReleasePage,
+                ) {
+                    Text(stringResource(R.string.update_open_github))
+                }
+                TextButton(
+                    enabled = !updateState.downloading,
+                    onClick = onDismiss,
+                ) {
+                    Text(stringResource(R.string.btn_close))
+                }
+            }
+        },
+    )
 }
 
 @Composable

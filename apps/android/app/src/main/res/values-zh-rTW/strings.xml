@@ -120,6 +120,8 @@
     <string name="hub_pill_format">中樞模式 · %1$d 台電腦</string>
     <string name="hub_local_pc_header">主電腦 (本機)</string>
     <string name="hub_remote_pc_header">%1$s · %2$s</string>
+    <string name="hub_remote_offline">節點離線或無法連線</string>
+    <string name="hub_remote_no_servers">此電腦尚未設定任何伺服器</string>
     <string name="btn_check_updates">檢查更新</string>
     <string name="app_version_format">版本 v%1$s</string>
     <string name="update_banner_title">發現新版本 v%1$s</string>

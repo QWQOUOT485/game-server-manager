@@ -1,3 +1,4 @@
+import type { ServerProfile } from '../types/server.js';
 import type { ServerManager } from './ServerManager.js';
 
 const FIELD_BOUNDS: ReadonlyArray<[number, number]> = [
@@ -55,6 +56,7 @@ function parseCronField(token: string, min: number, max: number, isDow = false):
     }
   }
 
+  if (result.size === 0) return null;
   return result;
 }
 
@@ -148,51 +150,70 @@ export class Scheduler {
     }
   }
 
+  private tickInFlight = false;
+
   async tick(overrideDate?: Date): Promise<void> {
-    const current = overrideDate ?? this.now();
-    const minuteKey = formatMinuteKey(current);
-    if (minuteKey === this.lastMinuteKey) return;
-    this.lastMinuteKey = minuteKey;
+    if (this.tickInFlight) return;
+    this.tickInFlight = true;
+    try {
+      const current = overrideDate ?? this.now();
+      const minuteKey = formatMinuteKey(current);
+      if (minuteKey === this.lastMinuteKey) return;
+      this.lastMinuteKey = minuteKey;
 
-    const currentMin = Math.floor(current.getTime() / 60_000);
-    const profiles = this.manager.getProfiles();
+      const currentMin = Math.floor(current.getTime() / 60_000);
+      const profiles = this.manager.getProfiles();
 
-    for (const profile of profiles) {
-      if (!profile.enabled) continue;
-      const snap = this.manager.getSnapshot(profile.id);
-      const state = snap?.state ?? 'offline';
-      const sched = profile.schedules;
+      await Promise.allSettled(
+        profiles.map(async (profile) => {
+          await this.tickProfile(profile, current, currentMin);
+        })
+      );
+    } finally {
+      this.tickInFlight = false;
+    }
+  }
 
-      if (state !== 'online') {
-        this.lastAutoSaveAt.delete(profile.id);
-      }
+  private async tickProfile(
+    profile: ServerProfile,
+    current: Date,
+    currentMin: number
+  ): Promise<void> {
+    if (!profile.enabled) return;
+    const snap = this.manager.getSnapshot(profile.id);
+    const state = snap?.state ?? 'offline';
+    const sched = profile.schedules;
 
-      // 1. 定時自動存檔（僅在運行中執行，以整分鐘計算避免秒數誤差漏觸發）
-      const saveMin = sched?.autoSaveIntervalMin ?? 0;
-      if (saveMin > 0 && state === 'online') {
-        const prev = this.lastAutoSaveAt.get(profile.id);
-        if (prev === undefined) {
-          this.lastAutoSaveAt.set(profile.id, currentMin);
-        } else if (currentMin - prev >= saveMin) {
-          this.lastAutoSaveAt.set(profile.id, currentMin);
-          try {
-            await this.manager.saveWorld(profile.id);
-            this.manager.events.emit('scheduler:taskExecuted', {
-              profileId: profile.id,
-              task: 'auto-save',
-              occurredAt: current.toISOString(),
-            });
-          } catch (err) {
-            this.emitFailure(profile.id, 'auto-save', err, current);
-          }
+    if (state !== 'online') {
+      this.lastAutoSaveAt.delete(profile.id);
+    }
+
+    // 1. 定時自動存檔（僅在運行中執行，以整分鐘計算避免秒數誤差漏觸發）
+    const saveMin = sched?.autoSaveIntervalMin ?? 0;
+    if (saveMin > 0 && state === 'online') {
+      const prev = this.lastAutoSaveAt.get(profile.id);
+      if (prev === undefined) {
+        this.lastAutoSaveAt.set(profile.id, currentMin);
+      } else if (currentMin - prev >= saveMin) {
+        this.lastAutoSaveAt.set(profile.id, currentMin);
+        try {
+          await this.manager.saveWorld(profile.id);
+          this.manager.events.emit('scheduler:taskExecuted', {
+            profileId: profile.id,
+            task: 'auto-save',
+            occurredAt: current.toISOString(),
+          });
+        } catch (err) {
+          this.emitFailure(profile.id, 'auto-save', err, current);
         }
       }
+    }
 
-      const restartCron = sched?.restartCron?.trim();
-      const willRestartThisMinute =
-        state === 'online' && Boolean(restartCron) && matchesCron(restartCron!, current);
+    const restartCron = sched?.restartCron?.trim();
+    const willRestartThisMinute =
+      state === 'online' && Boolean(restartCron) && matchesCron(restartCron!, current);
 
-      // 2. 定時自動備份 (Cron) — 若同一分鐘同時觸發重啟且已啟用「關服前自動備份」，避免重複衝突；否則鏈接在備份完成後重啟
+    // 2. 定時自動備份 (Cron) — 若同一分鐘同時觸發重啟且已啟用「關服前自動備份」，避免重複衝突；否則鏈接在備份完成後重啟
       const backupCron = profile.backup?.cronSchedule?.trim();
       let scheduledBackupPromise: Promise<void> | null = null;
       const skipBackupForPreStop =
@@ -259,7 +280,6 @@ export class Scheduler {
           this.emitFailure(profile.id, 'restart', err, current);
         }
       }
-    }
   }
 
   private emitFailure(

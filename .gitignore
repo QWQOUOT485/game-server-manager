@@ -7,23 +7,23 @@ node_modules/
 .env.*.local
 
 # Local user profiles (only *.example.json templates are tracked)
-profiles/*.json
-!profiles/*.example.json
+/profiles/*.json
+!/profiles/*.example.json
 
 # Build & Dist outputs
 dist/
 out/
-release/
+/release/
 stage/
-build/
+/build/
 *.tsbuildinfo
 
 # Runtime Data, Logs & Backups
-data/
-gsm-data/
-logs/
-crash-logs/
-backups/
+/data/
+/gsm-data/
+/logs/
+/crash-logs/
+/backups/
 *.log
 shutdown-state.json
 
@@ -36,6 +36,7 @@ Thumbs.db
 # Android (apps/android)
 apps/android/.gradle/
 apps/android/local.properties
+apps/android/keystore.properties
 apps/android/build/
 apps/android/app/build/
 apps/android/.idea/

@@ -39,6 +39,10 @@
     <string name="ph_wan_url">https://my-home.ddns.net:3456</string>
     <string name="field_pairing_key">配對金鑰（16 碼）</string>
     <string name="ph_pairing_key">ABCD-1234-EFGH-5678</string>
+    <string name="hint_lan_format">格式：http://IP:3456（例：http://192.168.1.100:3456）</string>
+    <string name="hint_wan_format">格式：https://網域或IP:3456（例：https://home.ddns.net:3456）</string>
+    <string name="hint_key_format">格式：XXXX-XXXX-XXXX-XXXX（大小寫皆可）</string>
+    <string name="hint_resolved_url">將連線至：%1$s</string>
     <string name="pairing_hint">請至少填寫區網或外網位址之一；提示：只要配對「主電腦 (Master)」，就能在手機同時控制主電腦與所有已連線的遠端電腦。外網直連必須使用 HTTPS。</string>
     <string name="btn_test_pair">測試並配對</string>
     <string name="probing_node">正在驗證連線與憑證指紋…</string>

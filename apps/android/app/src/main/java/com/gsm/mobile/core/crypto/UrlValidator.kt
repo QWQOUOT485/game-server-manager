@@ -23,6 +23,44 @@ object UrlValidator {
         return "${parsed.scheme}://${parsed.host}:${parsed.port}"
     }
 
+    fun normalizeUserUrl(
+        raw: String,
+        defaultScheme: String,
+        defaultPort: Int = 3456,
+    ): String {
+        val trimmed = raw.trim().trimEnd('/')
+        require(trimmed.isNotEmpty()) { "URL cannot be empty" }
+        val hasScheme = trimmed.contains("://")
+        val withScheme = if (hasScheme) trimmed else "$defaultScheme://$trimmed"
+        val parsed = withScheme.toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("Invalid URL format: $raw")
+        if (parsed.scheme != "http" && parsed.scheme != "https") {
+            throw IllegalArgumentException("Only http:// or https:// URLs are supported")
+        }
+        validateUrlSecurity(parsed)
+
+        val authority = withScheme.substringAfter("://").substringBefore('/')
+        val hostPart = if (authority.startsWith("[")) {
+            authority.substringAfter("]")
+        } else {
+            authority
+        }
+        val hasExplicitPort = hostPart.contains(':')
+        val finalPort = when {
+            hasExplicitPort -> parsed.port
+            !hasScheme && defaultPort > 0 -> defaultPort
+            else -> parsed.port
+        }
+        val formattedHost = if (parsed.host.contains(':')) "[${parsed.host}]" else parsed.host
+        val isStandardPort = (parsed.scheme == "http" && finalPort == 80) ||
+            (parsed.scheme == "https" && finalPort == 443)
+        return if (hasScheme && !hasExplicitPort && isStandardPort) {
+            "${parsed.scheme}://$formattedHost"
+        } else {
+            "${parsed.scheme}://$formattedHost:$finalPort"
+        }
+    }
+
     fun isPrivateLanHost(rawHost: String): Boolean {
         val host = rawHost.trim().trim('[', ']').lowercase(Locale.US)
         if (host.isEmpty()) return false

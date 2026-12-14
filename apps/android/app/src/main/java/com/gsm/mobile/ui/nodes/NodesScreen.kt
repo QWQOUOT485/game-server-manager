@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import com.gsm.mobile.BuildConfig
 import com.gsm.mobile.R
 import com.gsm.mobile.core.crypto.HmacSigner
+import com.gsm.mobile.core.crypto.UrlValidator
 import com.gsm.mobile.data.EndpointMode
 import com.gsm.mobile.data.PairingProbeOutcome
 import com.gsm.mobile.data.SavedNode
@@ -429,11 +430,23 @@ private fun AddEditNodeDialog(
                 Button(
                     onClick = {
                         val finalName = name.trim().ifBlank { hostname.ifBlank { "PC Node" } }
+                        val savedLan = if (lanUrl.isNotBlank()) {
+                            runCatching { UrlValidator.normalizeUserUrl(lanUrl, "http", 3456) }
+                                .getOrElse { lanUrl.trim().trimEnd('/') }
+                        } else {
+                            ""
+                        }
+                        val savedWan = if (wanUrl.isNotBlank()) {
+                            runCatching { UrlValidator.normalizeUserUrl(wanUrl, "https", 3456) }
+                                .getOrElse { wanUrl.trim().trimEnd('/') }
+                        } else {
+                            ""
+                        }
                         val saved = SavedNode(
                             id = initial?.id ?: UUID.randomUUID().toString(),
                             name = finalName,
-                            lanUrl = lanUrl.trim().trimEnd('/'),
-                            wanUrl = wanUrl.trim().trimEnd('/'),
+                            lanUrl = savedLan,
+                            wanUrl = savedWan,
                             pairingKey = HmacSigner.normalizePairingKey(pairingKey),
                             nodeFingerprint = nodeFp,
                             tlsFingerprint = pinnedTlsFp,
@@ -482,6 +495,25 @@ private fun AddEditNodeDialog(
                     onValueChange = { lanUrl = it },
                     label = { Text(stringResource(R.string.field_lan_url)) },
                     placeholder = { Text(stringResource(R.string.ph_lan_url)) },
+                    supportingText = {
+                        val preview = if (lanUrl.isNotBlank()) {
+                            runCatching { UrlValidator.normalizeUserUrl(lanUrl, "http", 3456) }.getOrNull()
+                        } else {
+                            null
+                        }
+                        Column {
+                            Text(
+                                text = stringResource(R.string.hint_lan_format),
+                                color = GsmColors.TextMuted,
+                            )
+                            if (preview != null) {
+                                Text(
+                                    text = stringResource(R.string.hint_resolved_url, preview),
+                                    color = GsmColors.Primary,
+                                )
+                            }
+                        }
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -490,6 +522,25 @@ private fun AddEditNodeDialog(
                     onValueChange = { wanUrl = it },
                     label = { Text(stringResource(R.string.field_wan_url)) },
                     placeholder = { Text(stringResource(R.string.ph_wan_url)) },
+                    supportingText = {
+                        val preview = if (wanUrl.isNotBlank()) {
+                            runCatching { UrlValidator.normalizeUserUrl(wanUrl, "https", 3456) }.getOrNull()
+                        } else {
+                            null
+                        }
+                        Column {
+                            Text(
+                                text = stringResource(R.string.hint_wan_format),
+                                color = GsmColors.TextMuted,
+                            )
+                            if (preview != null) {
+                                Text(
+                                    text = stringResource(R.string.hint_resolved_url, preview),
+                                    color = GsmColors.Primary,
+                                )
+                            }
+                        }
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -498,6 +549,12 @@ private fun AddEditNodeDialog(
                     onValueChange = { pairingKey = it },
                     label = { Text(stringResource(R.string.field_pairing_key)) },
                     placeholder = { Text(stringResource(R.string.ph_pairing_key)) },
+                    supportingText = {
+                        Text(
+                            text = stringResource(R.string.hint_key_format),
+                            color = GsmColors.TextMuted,
+                        )
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )

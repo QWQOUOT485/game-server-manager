@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('gsmAgent', {
   regenerateKey: () => ipcRenderer.invoke('agent:regenerateKey'),
   setOpenAtLogin: (enabled) => ipcRenderer.invoke('agent:setOpenAtLogin', enabled),
   setSecurityLock: (enabled) => ipcRenderer.invoke('agent:setSecurityLock', enabled),
+  setTlsEnabled: (enabled) => ipcRenderer.invoke('agent:setTlsEnabled', enabled),
+  copyTlsFingerprint: () => ipcRenderer.invoke('agent:copyTlsFingerprint'),
   setLocale: (locale) => ipcRenderer.invoke('agent:setLocale', locale),
   startServer: (id) => ipcRenderer.invoke('agent:startServer', id),
   stopServer: (id) => ipcRenderer.invoke('agent:stopServer', id),

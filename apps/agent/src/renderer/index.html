@@ -30,6 +30,10 @@
           <input type="checkbox" id="chk-security-lock" />
           <span data-i18n="securityLock">安全鎖定</span>
         </label>
+        <label class="toggle-inline" data-i18n-title="tlsEnabledTitle" title="啟用自簽憑證 HTTPS，供手機 App 跨網直連">
+          <input type="checkbox" id="chk-tls-enabled" />
+          <span data-i18n="tlsEnabled">HTTPS</span>
+        </label>
         <button type="button" id="btn-toggle-lang" class="btn btn-secondary">EN</button>
         <button type="button" id="btn-check-update" class="btn btn-secondary" data-i18n="checkUpdate">檢查更新</button>
       </div>
@@ -53,6 +57,11 @@
           <code id="pairing-key" class="pairing-key">---- ----</code>
           <button type="button" id="btn-copy-key" class="btn btn-primary" data-i18n="copyKey">複製金鑰</button>
           <button type="button" id="btn-regen-key" class="btn btn-secondary" data-i18n="regenKey">重設金鑰</button>
+        </div>
+        <div id="tls-fp-row" class="key-row hidden" style="margin-top: 8px;">
+          <span class="muted" data-i18n="tlsFpLabel">TLS SHA-256:</span>
+          <code id="tls-fp-value" class="muted" style="font-size: 11px; word-break: break-all;"></code>
+          <button type="button" id="btn-copy-tls-fp" class="btn btn-secondary" data-i18n="copyTlsFp">複製指紋</button>
         </div>
       </div>
       <div class="pairing-right">

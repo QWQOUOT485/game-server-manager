@@ -108,6 +108,7 @@ if (config.enableAgentServer) {
     activeAppLogPath: appLogger.getCurrentLogPath(),
     fingerprint: nodeIdentity.fingerprint,
     securityLock: config.agentSecurityLock,
+    tlsEnabled: config.agentTlsEnabled,
     onProfilesChanged: () => scheduler.reloadProfiles(),
   });
   try {

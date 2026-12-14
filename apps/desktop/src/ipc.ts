@@ -64,6 +64,7 @@ export interface GlobalSettingsPayload {
   agentHost: string;
   agentPort: number;
   agentPairingKey?: string;
+  agentTlsEnabled?: boolean;
   enableDiscordBot: boolean;
   discordToken: string;
   discordLocale?: LocaleSetting;
@@ -252,6 +253,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       agentHost: fresh.agentHost,
       agentPort: fresh.agentPort,
       agentPairingKey: fresh.agentPairingKey || ensureAgentPairingKey(rootDir, false),
+      agentTlsEnabled: fresh.agentTlsEnabled,
       enableDiscordBot: fresh.enableDiscordBot,
       discordToken: fresh.discordToken,
       discordLocale: fresh.discordLocale,
@@ -460,6 +462,9 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       AGENT_PORT: String(settings.agentPort || 3456),
       ...(settings.agentPairingKey !== undefined
         ? { AGENT_PAIRING_KEY: String(settings.agentPairingKey || '').trim() }
+        : {}),
+      ...(settings.agentTlsEnabled !== undefined
+        ? { AGENT_TLS_ENABLED: settings.agentTlsEnabled ? 'true' : 'false' }
         : {}),
       ENABLE_DISCORD_BOT: settings.enableDiscordBot ? 'true' : 'false',
       DISCORD_TOKEN: settings.discordToken || '',

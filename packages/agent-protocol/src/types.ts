@@ -10,6 +10,8 @@ export interface AgentRuntimeInfo {
   connectedClients: number;
   fingerprint?: string;
   securityLock?: boolean;
+  tlsEnabled?: boolean;
+  tlsFingerprint?: string;
 }
 
 export interface AgentHostInfo {
@@ -27,6 +29,8 @@ export interface AgentHostInfo {
   diskTotalGB?: number;
   fingerprint?: string;
   securityLock?: boolean;
+  tlsEnabled?: boolean;
+  tlsFingerprint?: string;
 }
 
 export interface PairedNodeConfig {

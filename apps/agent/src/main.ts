@@ -152,28 +152,33 @@ function sendToRenderer(channel: string, payload: unknown): void {
   }
 }
 
-const agentServer = new AgentServer(manager, {
-  host: config.agentHost,
-  port: config.agentPort,
-  pairingKey: config.agentPairingKey,
-  role: 'agent',
-  appVersion: currentAppVersion,
-  rootDir,
-  crashLogsDir: config.crashLogsDir,
-  appLogsDir,
-  activeAppLogPath: appLogger.getCurrentLogPath(),
-  fingerprint: nodeIdentity.fingerprint,
-  securityLock: config.agentSecurityLock,
-  onClientsChange: () => {
-    sendToRenderer('agent:stateUpdated', getAgentUiState());
-    refreshTray();
-  },
-  onProfilesChanged: () => {
-    scheduler.reloadProfiles();
-    sendToRenderer('agent:stateUpdated', getAgentUiState());
-    refreshTray();
-  },
-});
+function createAgentServer(tlsEnabled: boolean): AgentServer {
+  return new AgentServer(manager, {
+    host: config.agentHost,
+    port: config.agentPort,
+    pairingKey: config.agentPairingKey,
+    role: 'agent',
+    appVersion: currentAppVersion,
+    rootDir,
+    crashLogsDir: config.crashLogsDir,
+    appLogsDir,
+    activeAppLogPath: appLogger.getCurrentLogPath(),
+    fingerprint: nodeIdentity.fingerprint,
+    securityLock: config.agentSecurityLock,
+    tlsEnabled,
+    onClientsChange: () => {
+      sendToRenderer('agent:stateUpdated', getAgentUiState());
+      refreshTray();
+    },
+    onProfilesChanged: () => {
+      scheduler.reloadProfiles();
+      sendToRenderer('agent:stateUpdated', getAgentUiState());
+      refreshTray();
+    },
+  });
+}
+
+let agentServer = createAgentServer(config.agentTlsEnabled);
 
 const lanDiscovery = new LanDiscoveryService({
   role: 'agent',
@@ -220,6 +225,8 @@ function getAgentUiState() {
     pairingKey: config.agentPairingKey,
     fingerprint: nodeIdentity.fingerprint,
     securityLock: config.agentSecurityLock,
+    tlsEnabled: Boolean(st.tlsEnabled),
+    tlsFingerprint: st.tlsFingerprint || '',
     locale: getAgentLocale(),
     profiles: manager.getProfiles(),
     snapshots: manager.getSnapshots(false),
@@ -514,6 +521,23 @@ function registerIpc(): void {
     agentServer.setSecurityLock(locked);
     sendToRenderer('agent:stateUpdated', getAgentUiState());
     return locked;
+  });
+  ipcMain.handle('agent:setTlsEnabled', async (_evt, enabled: boolean) => {
+    const nextTls = Boolean(enabled);
+    updateEnvValues(rootDir, { AGENT_TLS_ENABLED: nextTls ? 'true' : 'false' });
+    config.agentTlsEnabled = nextTls;
+    await agentServer.stop().catch(() => undefined);
+    agentServer = createAgentServer(nextTls);
+    await agentServer.start();
+    const uiState = getAgentUiState();
+    sendToRenderer('agent:stateUpdated', uiState);
+    refreshTray();
+    return uiState;
+  });
+  ipcMain.handle('agent:copyTlsFingerprint', () => {
+    const fp = agentServer.getStatus().tlsFingerprint || '';
+    if (fp) clipboard.writeText(fp);
+    return Boolean(fp);
   });
   ipcMain.handle('agent:setLocale', (_evt, raw: string) => {
     const setting = normalizeLocaleSetting(raw);

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Allow cleartext at the OS layer so dynamic home LAN IPs (e.g. http://192.168.x.x:3456)
+  work without hardcoding every subnet. Public WAN cleartext HTTP is strictly blocked at the
+  application/OkHttp layer by LanOnlyHttpInterceptor (UrlValidator.kt) before any socket opens.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

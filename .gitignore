@@ -32,3 +32,13 @@ shutdown-state.json
 Thumbs.db
 .vscode/
 .idea/
+
+# Android (apps/android)
+apps/android/.gradle/
+apps/android/local.properties
+apps/android/build/
+apps/android/app/build/
+apps/android/.idea/
+*.jks
+*.keystore
+*.apk

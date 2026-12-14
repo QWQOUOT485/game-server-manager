@@ -240,6 +240,15 @@
     document.getElementById('chk-autostart').checked = Boolean(s.openAtLogin);
     const lockEl = document.getElementById('chk-security-lock');
     if (lockEl) lockEl.checked = Boolean(s.securityLock);
+    const tlsEl = document.getElementById('chk-tls-enabled');
+    if (tlsEl) tlsEl.checked = Boolean(s.tlsEnabled);
+    const tlsRow = document.getElementById('tls-fp-row');
+    const tlsVal = document.getElementById('tls-fp-value');
+    if (tlsRow && tlsVal) {
+      const showTls = Boolean(s.tlsEnabled && s.tlsFingerprint);
+      tlsRow.classList.toggle('hidden', !showTls);
+      tlsVal.textContent = s.tlsFingerprint || '';
+    }
 
     const appLogSummary = document.getElementById('app-logs-summary');
     if (appLogSummary) {
@@ -349,6 +358,21 @@
         e.target.checked = !nextVal;
         showToast(t('failed', { err: err instanceof Error ? err.message : String(err) }));
       }
+    });
+    document.getElementById('chk-tls-enabled')?.addEventListener('change', async (e) => {
+      const nextVal = Boolean(e.target.checked);
+      try {
+        const nextState = await window.gsmAgent.setTlsEnabled(nextVal);
+        render(nextState);
+        showToast(nextVal ? t('toastTlsOn') : t('toastTlsOff'));
+      } catch (err) {
+        e.target.checked = !nextVal;
+        showToast(t('failed', { err: err instanceof Error ? err.message : String(err) }));
+      }
+    });
+    document.getElementById('btn-copy-tls-fp')?.addEventListener('click', async () => {
+      const ok = await window.gsmAgent.copyTlsFingerprint?.();
+      if (ok) showToast(t('toastTlsFpCopied'));
     });
     document.getElementById('btn-open-app-logs')?.addEventListener('click', () => {
       void window.gsmAgent.openAppLogsFolder?.();

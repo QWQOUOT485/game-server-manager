@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
+import { computeCertFingerprint256, ensureSelfSignedTlsCert } from './selfSignedTls.js';
 import { readMinecraftPlayerLists } from '@gsm/adapters';
 import {
   clearAppRuntimeLogs,
@@ -40,6 +42,9 @@ export interface AgentServerOptions {
   fingerprint?: string;
   securityLock?: boolean;
   allowLegacyBearer?: boolean;
+  tlsEnabled?: boolean;
+  tlsCertPem?: string;
+  tlsKeyPem?: string;
   onClientsChange?: (count: number) => void;
   onProfilesChanged?: () => void;
 }
@@ -145,7 +150,9 @@ function collectHostInfo(
   appVersion: string,
   diskPath: string,
   fingerprint?: string,
-  securityLock?: boolean
+  securityLock?: boolean,
+  tlsEnabled?: boolean,
+  tlsFingerprint?: string
 ): AgentHostInfo {
   const totalMem = os.totalmem();
   const freeMem = os.freemem();
@@ -166,6 +173,8 @@ function collectHostInfo(
     diskTotalGB: disk.totalGB,
     ...(fingerprint ? { fingerprint } : {}),
     securityLock: Boolean(securityLock),
+    tlsEnabled: Boolean(tlsEnabled),
+    ...(tlsFingerprint ? { tlsFingerprint } : {}),
   };
 }
 
@@ -196,7 +205,7 @@ function buildPlayerCommand(action: string, playerName: string, reason?: string)
 }
 
 export class AgentServer {
-  private server: http.Server | null = null;
+  private server: http.Server | https.Server | null = null;
   private readonly host: string;
   private readonly port: number;
   private readonly role: NodeRole;
@@ -208,6 +217,8 @@ export class AgentServer {
   private readonly fingerprint: string;
   private securityLock: boolean;
   private readonly allowLegacyBearer: boolean;
+  private readonly tlsEnabled: boolean;
+  private tlsFingerprint?: string;
   private pairingKey: string;
 
   private readonly sseClients = new Set<http.ServerResponse>();
@@ -233,6 +244,7 @@ export class AgentServer {
     this.fingerprint = String(opts.fingerprint || '').trim();
     this.securityLock = Boolean(opts.securityLock);
     this.allowLegacyBearer = opts.allowLegacyBearer !== false;
+    this.tlsEnabled = Boolean(opts.tlsEnabled);
   }
 
   setSecurityLock(locked: boolean): void {
@@ -264,14 +276,15 @@ export class AgentServer {
       connectedClients: this.sseClients.size,
       ...(this.fingerprint ? { fingerprint: this.fingerprint } : {}),
       securityLock: this.securityLock,
+      tlsEnabled: this.tlsEnabled,
+      ...(this.tlsFingerprint ? { tlsFingerprint: this.tlsFingerprint } : {}),
     };
   }
 
   async start(): Promise<void> {
     if (this.server) return;
 
-    this.bindEvents();
-    const srv = http.createServer((req, res) => {
+    const requestHandler = (req: http.IncomingMessage, res: http.ServerResponse) => {
       void this.handleRequest(req, res).catch((err) => {
         const msg = err instanceof Error ? err.message : String(err);
         if (!res.headersSent) {
@@ -280,7 +293,27 @@ export class AgentServer {
           res.end();
         }
       });
-    });
+    };
+
+    let srv: http.Server | https.Server;
+    if (this.tlsEnabled) {
+      let certPem = this.opts.tlsCertPem;
+      let keyPem = this.opts.tlsKeyPem;
+      if (certPem && keyPem) {
+        this.tlsFingerprint = computeCertFingerprint256(certPem);
+      } else {
+        const material = ensureSelfSignedTlsCert(path.join(this.rootDir, 'data'));
+        certPem = material.certPem;
+        keyPem = material.keyPem;
+        this.tlsFingerprint = material.fingerprint256;
+      }
+      srv = https.createServer({ key: keyPem, cert: certPem, minVersion: 'TLSv1.2' }, requestHandler);
+    } else {
+      this.tlsFingerprint = undefined;
+      srv = http.createServer(requestHandler);
+    }
+
+    this.bindEvents();
 
     srv.headersTimeout = 15_000;
     srv.requestTimeout = 0;
@@ -307,7 +340,9 @@ export class AgentServer {
           this.appVersion,
           this.rootDir,
           this.fingerprint,
-          this.securityLock
+          this.securityLock,
+          this.tlsEnabled,
+          this.tlsFingerprint
         ),
       });
     }, 10_000);
@@ -556,6 +591,8 @@ export class AgentServer {
         pairingRequired: Boolean(this.pairingKey),
         ...(this.fingerprint ? { fingerprint: this.fingerprint } : {}),
         securityLock: this.securityLock,
+        tlsEnabled: this.tlsEnabled,
+        ...(this.tlsFingerprint ? { tlsFingerprint: this.tlsFingerprint } : {}),
         serverCount: snaps.length,
         onlineServerCount: snaps.filter((s) => s.state === 'online').length,
       });
@@ -575,8 +612,12 @@ export class AgentServer {
           this.appVersion,
           this.rootDir,
           this.fingerprint,
-          this.securityLock
+          this.securityLock,
+          this.tlsEnabled,
+          this.tlsFingerprint
         ),
+        profiles: this.manager.getProfiles(),
+        snapshots: this.manager.getSnapshots(false),
       });
       return;
     }
@@ -651,7 +692,9 @@ export class AgentServer {
           this.appVersion,
           this.rootDir,
           this.fingerprint,
-          this.securityLock
+          this.securityLock,
+          this.tlsEnabled,
+          this.tlsFingerprint
         ),
         profiles: this.manager.getProfiles(),
         snapshots: this.manager.getSnapshots(false),
@@ -802,7 +845,13 @@ export class AgentServer {
     }
 
     if (method === 'GET' && sub === 'console') {
-      sendJson(res, 200, { ok: true, entries: this.manager.getConsoleHistory(profileId) });
+      const all = this.manager.getConsoleHistory(profileId);
+      const rawLimit = Number(reqUrl.searchParams.get('limit'));
+      const entries =
+        Number.isFinite(rawLimit) && rawLimit > 0
+          ? all.slice(-Math.min(1000, Math.floor(rawLimit)))
+          : all;
+      sendJson(res, 200, { ok: true, entries });
       return;
     }
 

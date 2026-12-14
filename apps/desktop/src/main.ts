@@ -565,6 +565,7 @@ async function syncIntegrations(): Promise<void> {
           activeAppLogPath: appLogger.getCurrentLogPath(),
           fingerprint: nodeIdentity.fingerprint,
           securityLock: config.agentSecurityLock,
+          tlsEnabled: config.agentTlsEnabled,
           onClientsChange: () => {
             sendToRenderer('gsm:serviceStatus', getServiceStatusPayload());
             trayController.refresh();

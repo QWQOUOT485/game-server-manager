@@ -779,6 +779,18 @@
               <button type="button" id="btn-regen-agent-key" class="btn btn-secondary" data-i18n="gl.regenKey">重設金鑰</button>
             </div>
           </label>
+          <div class="field row-checks span-2">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="gl-agent-tls" /> <span data-i18n="gl.agentTls">啟用內建 HTTPS 加密（手機遠端直連用，自簽憑證）</span>
+            </label>
+          </div>
+          <label class="field span-2 hidden" id="gl-agent-tls-fp-row">
+            <span data-i18n="gl.agentTlsFp">HTTPS 憑證 SHA-256 指紋 (TLS Fingerprint)</span>
+            <div class="inline-sync-row">
+              <input type="text" id="gl-agent-tls-fp" readonly style="font-family: Consolas, monospace; font-size: 12px;" />
+              <button type="button" id="btn-copy-tls-fp" class="btn btn-secondary" data-i18n="gl.copyTlsFp">複製指紋</button>
+            </div>
+          </label>
 
           <div class="section-divider span-2" data-i18n="gl.div.discord">Discord 機器人</div>
           <div class="field row-checks">

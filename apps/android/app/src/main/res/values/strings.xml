@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GSM Mobile</string>
+
+    <!-- Navigation & Common -->
+    <string name="nav_nodes">Nodes</string>
+    <string name="nav_servers">Servers</string>
+    <string name="nav_console">Console</string>
+    <string name="btn_back">Back</string>
+    <string name="btn_cancel">Cancel</string>
+    <string name="btn_confirm">Confirm</string>
+    <string name="btn_save">Save</string>
+    <string name="btn_delete">Delete</string>
+    <string name="btn_edit">Edit</string>
+    <string name="btn_refresh">Refresh</string>
+    <string name="btn_close">Close</string>
+
+    <!-- Nodes Screen -->
+    <string name="nodes_title">Paired PC Nodes</string>
+    <string name="nodes_empty_title">No PC nodes paired yet</string>
+    <string name="nodes_empty_sub">Tap "+ Add Node" to pair with a Windows PC running GSM Desktop or GSM Agent.</string>
+    <string name="btn_add_node">Add Node</string>
+    <string name="node_active_badge">Active</string>
+    <string name="node_lan_label">LAN</string>
+    <string name="node_wan_label">WAN</string>
+    <string name="node_tls_pinned">TLS Pinned</string>
+    <string name="node_fp_short">Node ID: %1$s</string>
+    <string name="node_delete_title">Remove Paired Node?</string>
+    <string name="node_delete_msg">Remove "%1$s" from this phone? Your PC servers will not be affected.</string>
+
+    <!-- Add/Edit Node Dialog & TOFU -->
+    <string name="dialog_add_node">Add PC Node</string>
+    <string name="dialog_edit_node">Edit PC Node</string>
+    <string name="field_node_name">Node Name</string>
+    <string name="ph_node_name">e.g. Home Gaming PC</string>
+    <string name="field_lan_url">LAN URL (Optional)</string>
+    <string name="ph_lan_url">http://192.168.1.100:3456</string>
+    <string name="field_wan_url">WAN HTTPS URL (Optional)</string>
+    <string name="ph_wan_url">https://my-home.ddns.net:3456</string>
+    <string name="field_pairing_key">Pairing Key (16 chars)</string>
+    <string name="ph_pairing_key">ABCD-1234-EFGH-5678</string>
+    <string name="pairing_hint">Enter at least one LAN or WAN URL. Public WAN connections require HTTPS.</string>
+    <string name="btn_test_pair">Test &amp; Pair</string>
+    <string name="probing_node">Verifying connection &amp; certificate…</string>
+
+    <string name="tofu_title">Verify Node Identity (TOFU)</string>
+    <string name="tofu_subtitle">Confirm the fingerprints below match your PC GSM window before trusting this host.</string>
+    <string name="tofu_hostname">Hostname</string>
+    <string name="tofu_role">Role</string>
+    <string name="tofu_endpoint">Connected Via</string>
+    <string name="tofu_node_fp">Node Fingerprint</string>
+    <string name="tofu_tls_fp">TLS SHA-256 Fingerprint</string>
+    <string name="tofu_no_tls">Plaintext LAN HTTP (No TLS)</string>
+    <string name="btn_trust_save">Trust &amp; Save</string>
+
+    <!-- Servers Screen -->
+    <string name="servers_title">Servers</string>
+    <string name="no_active_node">No active node selected</string>
+    <string name="go_to_nodes">Manage Nodes</string>
+    <string name="conn_connecting">Connecting…</string>
+    <string name="conn_online_lan">LAN</string>
+    <string name="conn_online_wan">WAN</string>
+    <string name="conn_offline">Offline</string>
+    <string name="conn_auth_failed">Auth Failed</string>
+    <string name="conn_tls_mismatch">TLS Mismatch</string>
+    <string name="auth_failed_banner">Authentication or fingerprint verification failed. Re-check your pairing key or TLS certificate in Nodes.</string>
+    <string name="servers_empty">No managed servers configured on this PC node.</string>
+    <string name="players_format">Players: %1$d / %2$s</string>
+    <string name="players_unknown_max">-</string>
+    <string name="latency_format">%1$d ms</string>
+    <string name="port_format">Port %1$d</string>
+    <string name="metrics_format">CPU %1$.1f%% · RAM %2$.0f MB</string>
+
+    <!-- Server States -->
+    <string name="state_offline">Offline</string>
+    <string name="state_starting">Starting</string>
+    <string name="state_online">Online</string>
+    <string name="state_closing">Closing</string>
+
+    <!-- Server Actions -->
+    <string name="action_start">Start</string>
+    <string name="action_save">Save World</string>
+    <string name="action_restart">Restart</string>
+    <string name="action_stop">Safe Stop</string>
+    <string name="action_console">Console</string>
+
+    <string name="confirm_stop_title">Safe Stop Server?</string>
+    <string name="confirm_stop_msg">Save world and stop "%1$s" safely?</string>
+    <string name="confirm_restart_title">Restart Server?</string>
+    <string name="confirm_restart_msg">Save world and restart "%1$s"?</string>
+
+    <!-- Console Screen -->
+    <string name="console_title">Live Console</string>
+    <string name="console_filter_hint">Filter logs…</string>
+    <string name="console_autoscroll_on">Auto-scroll ON</string>
+    <string name="console_autoscroll_off">Paused</string>
+    <string name="console_empty">Waiting for console output…</string>
+    <string name="console_input_hint">Enter server command…</string>
+    <string name="console_send">Send</string>
+    <string name="console_history_prev">Previous command</string>
+    <string name="console_history_next">Next command</string>
+    <string name="quick_cmd_list">Players (list)</string>
+    <string name="quick_cmd_save">Save (save-all)</string>
+    <string name="quick_cmd_confirm_title">Run Quick Command?</string>
+    <string name="quick_cmd_confirm_msg">Execute "%1$s" on server?</string>
+
+    <!-- Toasts / Errors -->
+    <string name="toast_start_sent">Start command sent</string>
+    <string name="toast_stop_sent">Safe shutdown started</string>
+    <string name="toast_restart_sent">Safe restart started</string>
+    <string name="toast_save_sent">Save world command sent</string>
+    <string name="toast_cmd_sent">Command dispatched</string>
+    <string name="toast_node_saved">Node saved</string>
+</resources>

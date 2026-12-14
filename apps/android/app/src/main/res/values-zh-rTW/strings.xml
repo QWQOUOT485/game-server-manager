@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GSM Mobile</string>
+
+    <!-- Navigation & Common -->
+    <string name="nav_nodes">節點管理</string>
+    <string name="nav_servers">伺服器</string>
+    <string name="nav_console">即時控制台</string>
+    <string name="btn_back">返回</string>
+    <string name="btn_cancel">取消</string>
+    <string name="btn_confirm">確定</string>
+    <string name="btn_save">儲存</string>
+    <string name="btn_delete">刪除</string>
+    <string name="btn_edit">編輯</string>
+    <string name="btn_refresh">重新整理</string>
+    <string name="btn_close">關閉</string>
+
+    <!-- Nodes Screen -->
+    <string name="nodes_title">已配對電腦節點</string>
+    <string name="nodes_empty_title">尚未配對任何電腦節點</string>
+    <string name="nodes_empty_sub">點擊右下角「新增節點」，即可連線至運行 GSM Desktop 或 GSM Agent 的 Windows 電腦。</string>
+    <string name="btn_add_node">新增節點</string>
+    <string name="node_active_badge">使用中</string>
+    <string name="node_lan_label">區網</string>
+    <string name="node_wan_label">外網</string>
+    <string name="node_tls_pinned">已鎖定憑證</string>
+    <string name="node_fp_short">節點指紋：%1$s</string>
+    <string name="node_delete_title">移除配對節點？</string>
+    <string name="node_delete_msg">確定從手機移除「%1$s」嗎？不會影響電腦端伺服器檔案。</string>
+
+    <!-- Add/Edit Node Dialog & TOFU -->
+    <string name="dialog_add_node">新增電腦節點</string>
+    <string name="dialog_edit_node">編輯電腦節點</string>
+    <string name="field_node_name">節點名稱</string>
+    <string name="ph_node_name">例如：家裡遊戲主機</string>
+    <string name="field_lan_url">區網位址 LAN URL（選填）</string>
+    <string name="ph_lan_url">http://192.168.1.100:3456</string>
+    <string name="field_wan_url">外網 HTTPS 位址 WAN URL（選填）</string>
+    <string name="ph_wan_url">https://my-home.ddns.net:3456</string>
+    <string name="field_pairing_key">配對金鑰（16 碼）</string>
+    <string name="ph_pairing_key">ABCD-1234-EFGH-5678</string>
+    <string name="pairing_hint">請至少填寫區網或外網位址之一；外網直連必須使用 HTTPS 加密。</string>
+    <string name="btn_test_pair">測試並配對</string>
+    <string name="probing_node">正在驗證連線與憑證指紋…</string>
+
+    <string name="tofu_title">確認節點身分 (TOFU)</string>
+    <string name="tofu_subtitle">請核對以下指紋是否與電腦端 GSM 視窗顯示一致，確認後再信任此主機。</string>
+    <string name="tofu_hostname">主機名稱</string>
+    <string name="tofu_role">節點角色</string>
+    <string name="tofu_endpoint">連線路徑</string>
+    <string name="tofu_node_fp">節點指紋</string>
+    <string name="tofu_tls_fp">TLS SHA-256 憑證指紋</string>
+    <string name="tofu_no_tls">區網明文 HTTP（未使用 TLS）</string>
+    <string name="btn_trust_save">信任並儲存</string>
+
+    <!-- Servers Screen -->
+    <string name="servers_title">伺服器列表</string>
+    <string name="no_active_node">尚未選擇作用中節點</string>
+    <string name="go_to_nodes">前往節點管理</string>
+    <string name="conn_connecting">連線中…</string>
+    <string name="conn_online_lan">區網直連</string>
+    <string name="conn_online_wan">外網直連</string>
+    <string name="conn_offline">離線</string>
+    <string name="conn_auth_failed">金鑰驗證失敗</string>
+    <string name="conn_tls_mismatch">憑證指紋不符</string>
+    <string name="auth_failed_banner">配對金鑰或憑證指紋驗證失敗，請到「節點管理」檢查設定。</string>
+    <string name="servers_empty">此電腦節點尚未設定任何託管伺服器。</string>
+    <string name="players_format">線上玩家：%1$d / %2$s</string>
+    <string name="players_unknown_max">-</string>
+    <string name="latency_format">%1$d ms</string>
+    <string name="port_format">Port %1$d</string>
+    <string name="metrics_format">CPU %1$.1f%% · 記憶體 %2$.0f MB</string>
+
+    <!-- Server States -->
+    <string name="state_offline">離線</string>
+    <string name="state_starting">啟動中</string>
+    <string name="state_online">運行中</string>
+    <string name="state_closing">關服中</string>
+
+    <!-- Server Actions -->
+    <string name="action_start">開啟</string>
+    <string name="action_save">存檔</string>
+    <string name="action_restart">重啟</string>
+    <string name="action_stop">安全關服</string>
+    <string name="action_console">控制台</string>
+
+    <string name="confirm_stop_title">確定安全關服？</string>
+    <string name="confirm_stop_msg">確定要自動存檔並安全關閉「%1$s」嗎？</string>
+    <string name="confirm_restart_title">確定重啟伺服器？</string>
+    <string name="confirm_restart_msg">確定要存檔並重啟「%1$s」嗎？</string>
+
+    <!-- Console Screen -->
+    <string name="console_title">即時控制台</string>
+    <string name="console_filter_hint">搜尋日誌關鍵字…</string>
+    <string name="console_autoscroll_on">自動捲動</string>
+    <string name="console_autoscroll_off">已暫停捲動</string>
+    <string name="console_empty">尚無日誌輸出，等待伺服器訊息中…</string>
+    <string name="console_input_hint">輸入伺服器指令…</string>
+    <string name="console_send">發送</string>
+    <string name="console_history_prev">上一條指令</string>
+    <string name="console_history_next">下一條指令</string>
+    <string name="quick_cmd_list">玩家列表 (list)</string>
+    <string name="quick_cmd_save">立即存檔 (save-all)</string>
+    <string name="quick_cmd_confirm_title">確定執行快捷指令？</string>
+    <string name="quick_cmd_confirm_msg">確定要對伺服器發送「%1$s」嗎？</string>
+
+    <!-- Toasts / Errors -->
+    <string name="toast_start_sent">已發送啟動指令</string>
+    <string name="toast_stop_sent">已開始安全關服倒數</string>
+    <string name="toast_restart_sent">已開始安全重啟倒數</string>
+    <string name="toast_save_sent">已發送存檔指令</string>
+    <string name="toast_cmd_sent">指令已發送</string>
+    <string name="toast_node_saved">節點已儲存</string>
+</resources>

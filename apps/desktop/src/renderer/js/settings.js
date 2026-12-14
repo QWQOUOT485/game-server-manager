@@ -264,6 +264,11 @@
     if (document.getElementById('gl-agent-key')) {
       document.getElementById('gl-agent-key').value = settings.agentPairingKey || '';
     }
+    const tlsChk = document.getElementById('gl-agent-tls');
+    if (tlsChk) {
+      tlsChk.checked = Boolean(settings.agentTlsEnabled);
+    }
+    updateTlsFingerprintDisplay();
     document.getElementById('gl-dc-enabled').checked = !!settings.enableDiscordBot;
     const dcLocaleEl = document.getElementById('gl-dc-locale');
     if (dcLocaleEl) dcLocaleEl.value = settings.discordLocale || 'auto';
@@ -500,6 +505,17 @@
     }
   }
 
+  function updateTlsFingerprintDisplay() {
+    const row = document.getElementById('gl-agent-tls-fp-row');
+    const input = document.getElementById('gl-agent-tls-fp');
+    const fp = G.state.services?.agent?.tlsFingerprint || '';
+    const tlsOn = Boolean(G.state.services?.agent?.tlsEnabled);
+    if (row && input) {
+      row.classList.toggle('hidden', !tlsOn || !fp);
+      input.value = fp;
+    }
+  }
+
   async function saveGlobalSettingsWithTheme() {
     const autoStart = document.getElementById('gl-autostart').checked;
     await window.gsm.setLoginItemSetting(autoStart);
@@ -509,6 +525,7 @@
       agentHost: G.state.agentHost || '0.0.0.0',
       agentPort: Number(document.getElementById('gl-agent-port')?.value || 3456),
       agentPairingKey: document.getElementById('gl-agent-key')?.value.trim() || undefined,
+      agentTlsEnabled: Boolean(document.getElementById('gl-agent-tls')?.checked),
       enableDiscordBot: document.getElementById('gl-dc-enabled').checked,
       discordLocale: document.getElementById('gl-dc-locale')?.value || 'auto',
       discordToken: document.getElementById('gl-dc-token').value.trim(),
@@ -522,6 +539,7 @@
       githubUpdateToken: document.getElementById('gl-update-token')?.value.trim() || '',
     });
     G.state.services = svc;
+    updateTlsFingerprintDisplay();
     G.renderSidebar();
   }
 
@@ -597,6 +615,17 @@
 
     document.getElementById('dc-app-username')?.addEventListener('input', renderBotAppearancePreview);
     document.getElementById('dc-app-bio')?.addEventListener('input', renderBotAppearancePreview);
+
+    document.getElementById('btn-copy-tls-fp')?.addEventListener('click', async () => {
+      const fp = document.getElementById('gl-agent-tls-fp')?.value || '';
+      if (!fp) return;
+      try {
+        await navigator.clipboard.writeText(fp);
+        G.showToast(G.t('gl.copyTlsFpOk'), 'success');
+      } catch {
+        G.showToast(G.t('gl.copyTlsFpOk'), 'info');
+      }
+    });
 
     document.getElementById('btn-applog-open')?.addEventListener('click', async () => {
       try {

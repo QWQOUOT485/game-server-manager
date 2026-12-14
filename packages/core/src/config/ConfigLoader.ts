@@ -42,6 +42,7 @@ export interface GlobalRuntimeConfig {
   agentPairingKey: string;
   agentSecurityLock: boolean;
   agentTlsEnabled: boolean;
+  agentDiscordStandby: boolean;
   pollIntervalMs: number;
   appLocale: LocaleSetting;
   autoCheckUpdates: boolean;
@@ -342,6 +343,7 @@ export function loadGlobalConfig(rootDir: string): GlobalRuntimeConfig {
     agentPairingKey: (process.env.AGENT_PAIRING_KEY || '').trim(),
     agentSecurityLock: process.env.AGENT_SECURITY_LOCK === 'true',
     agentTlsEnabled: process.env.AGENT_TLS_ENABLED === 'true',
+    agentDiscordStandby: process.env.AGENT_DISCORD_STANDBY !== 'false',
     pollIntervalMs: toFiniteNumber(process.env.STATUS_POLL_INTERVAL_MS, 5000, 3000),
     appLocale: normalizeLocaleSetting(process.env.APP_LOCALE),
     autoCheckUpdates: process.env.AUTO_CHECK_UPDATES !== 'false',

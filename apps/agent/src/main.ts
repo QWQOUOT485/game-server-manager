@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray } from 'electron';
 import { createDefaultAdapters, getLocalIpv4Interfaces, LanDiscoveryService } from '@gsm/adapters';
 import { AgentServer } from '@gsm/agent-protocol';
+import { DiscordBotService } from '@gsm/discord-bot';
+import { AgentDiscordStandbyController } from './discordStandby.js';
 import {
   AppUpdater,
   cleanupStaleUpdateWorkDirs,
@@ -147,6 +149,43 @@ let quitPromptInFlight = false;
 let latestUpdateCheck: UpdateCheckResult | null = null;
 let updateStartupTimer: NodeJS.Timeout | null = null;
 let updateIntervalTimer: NodeJS.Timeout | null = null;
+let discordBot: DiscordBotService | null = null;
+
+const discordController = new AgentDiscordStandbyController({
+  delayMs: 15_000,
+  startBot: async () => {
+    const bot = new DiscordBotService(manager, config, {
+      onStatusChange: () => {
+        discordController.notifyBotStatusChange();
+      },
+    });
+    discordBot = bot;
+    return await bot.start();
+  },
+  stopBot: async () => {
+    const bot = discordBot;
+    discordBot = null;
+    if (bot) {
+      await bot.stop();
+    }
+  },
+  getBotStatus: () => discordBot?.getStatus() ?? null,
+  onStateChange: () => {
+    sendToRenderer('agent:stateUpdated', getAgentUiState());
+    refreshTray();
+  },
+});
+
+function syncAgentDiscord(opts?: { immediate?: boolean; forceRestart?: boolean }) {
+  return discordController.sync({
+    enabled: config.enableDiscordBot,
+    hasToken: Boolean(config.discordToken.trim()),
+    standbyEnabled: config.agentDiscordStandby,
+    connectedClients: agentServer.getStatus().connectedClients,
+    immediate: opts?.immediate,
+    forceRestart: opts?.forceRestart,
+  });
+}
 
 function sendToRenderer(channel: string, payload: unknown): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -169,6 +208,7 @@ function createAgentServer(tlsEnabled: boolean): AgentServer {
     securityLock: config.agentSecurityLock,
     tlsEnabled,
     onClientsChange: () => {
+      void syncAgentDiscord();
       sendToRenderer('agent:stateUpdated', getAgentUiState());
       refreshTray();
     },
@@ -234,6 +274,15 @@ function getAgentUiState() {
     snapshots: manager.getSnapshots(false),
     openAtLogin: app.getLoginItemSettings().openAtLogin,
     updateCheck: latestUpdateCheck,
+    discord: discordController.getState(),
+    discordSettings: {
+      enabled: config.enableDiscordBot,
+      token: config.discordToken,
+      locale: config.discordLocale,
+      adminUserIds: config.discordAdminUserIds.join(','),
+      adminRoleIds: config.discordAdminRoleIds.join(','),
+      standby: config.agentDiscordStandby,
+    },
     appLogs: {
       count: appLogFiles.length,
       totalBytes: appLogsTotalBytes,
@@ -294,10 +343,21 @@ function refreshTray(): void {
   const st = agentServer.getStatus();
   const snaps = manager.getSnapshots(false);
   const onlineCount = snaps.filter((s) => s.state === 'online').length;
+  const discordState = discordController.getState();
+  const discordSuffix =
+    discordState.mode === 'online'
+      ? isEn
+        ? ' · Discord Online'
+        : ' · Discord 在線'
+      : discordState.mode === 'standby' || discordState.mode === 'countdown'
+        ? isEn
+          ? ' · Discord Standby'
+          : ' · Discord 待機中'
+        : '';
   tray.setToolTip(
     isEn
-      ? `GSM Agent (${onlineCount}/${snaps.length} running · ${st.connectedClients} client(s))`
-      : `GSM 接收器節點 (${onlineCount}/${snaps.length} 運行中 · ${st.connectedClients} 個主控連線)`
+      ? `GSM Agent (${onlineCount}/${snaps.length} running · ${st.connectedClients} client(s)${discordSuffix})`
+      : `GSM 接收器節點 (${onlineCount}/${snaps.length} 運行中 · ${st.connectedClients} 個主控連線${discordSuffix})`
   );
 
   const menu = Menu.buildFromTemplate([
@@ -385,6 +445,7 @@ async function handleSafeQuit(): Promise<void> {
   scheduler.stop();
   lanDiscovery.stop();
   manager.stopMonitoring();
+  await discordController.stopAll().catch(() => undefined);
   await agentServer.stop();
   tray?.destroy();
   app.quit();
@@ -461,6 +522,7 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
     });
     writeNodeLog(`Background updater verified started via launcher=${launcher}`);
 
+    await withTimeout(discordController.stopAll(), 3000);
     await withTimeout(agentServer.stop(), 3000);
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.destroy();
@@ -488,6 +550,7 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
       scheduler.start();
       smartOpsGuard.start();
       lanDiscovery.start();
+      void syncAgentDiscord();
     }
     sendToRenderer('agent:updateProgress', {
       stage: 'error',
@@ -532,6 +595,7 @@ function registerIpc(): void {
     await agentServer.stop().catch(() => undefined);
     agentServer = createAgentServer(nextTls);
     await agentServer.start();
+    void syncAgentDiscord();
     const uiState = getAgentUiState();
     sendToRenderer('agent:stateUpdated', uiState);
     refreshTray();
@@ -596,6 +660,30 @@ function registerIpc(): void {
             maxKeep: 10,
             backupBeforeShutdown: false,
           };
+    const nextStatusChannelId =
+      partial.discord?.statusChannelId !== undefined
+        ? String(partial.discord.statusChannelId || '').trim()
+        : existing?.discord?.statusChannelId || '';
+    const nextAnnounceChannelId =
+      partial.discord?.announceChannelId !== undefined
+        ? String(partial.discord.announceChannelId || '').trim()
+        : existing?.discord?.announceChannelId || '';
+    const nextDiscord =
+      existing?.discord || nextStatusChannelId || nextAnnounceChannelId
+        ? {
+            statusChannelId: nextStatusChannelId,
+            announceChannelId: nextAnnounceChannelId,
+            channelNames: existing?.discord?.channelNames || {
+              online: `🟢開-${id}`,
+              starting: `🟠啟動中-${id}`,
+              closing: `🟡關閉中-${id}`,
+              offline: `🔴關-${id}`,
+            },
+            notifyOnStart: existing?.discord?.notifyOnStart ?? true,
+            notifyOnShutdown: existing?.discord?.notifyOnShutdown ?? true,
+            notifyOnCrash: existing?.discord?.notifyOnCrash ?? true,
+          }
+        : undefined;
     const saved = manager.upsertProfile({
       id,
       name: String(partial.name || id).trim(),
@@ -619,7 +707,7 @@ function registerIpc(): void {
       },
       adapterOptions: existing?.adapterOptions || {},
       backup: nextBackup,
-      discord: existing?.discord,
+      discord: nextDiscord,
       publicInfo: existing?.publicInfo,
       schedules: existing?.schedules,
       quickCommands: existing?.quickCommands,
@@ -628,6 +716,7 @@ function registerIpc(): void {
     });
     scheduler.reloadProfiles();
     agentServer.notifyProfilesChanged();
+    void discordBot?.syncProfileChannel(saved.id, false);
     sendToRenderer('agent:stateUpdated', getAgentUiState());
     refreshTray();
     return saved;
@@ -640,6 +729,37 @@ function registerIpc(): void {
     refreshTray();
     return ok;
   });
+  ipcMain.handle(
+    'agent:updateDiscordSettings',
+    async (
+      _evt,
+      payload: {
+        enabled?: boolean;
+        token?: string;
+        locale?: string;
+        adminUserIds?: string;
+        adminRoleIds?: string;
+        standby?: boolean;
+      }
+    ) => {
+      const pairingKey = config.agentPairingKey;
+      updateEnvValues(rootDir, {
+        ENABLE_DISCORD_BOT: payload?.enabled ? 'true' : 'false',
+        DISCORD_TOKEN: String(payload?.token ?? '').trim(),
+        DISCORD_LOCALE: normalizeLocaleSetting(payload?.locale),
+        DISCORD_ADMIN_USER_IDS: String(payload?.adminUserIds ?? '').trim(),
+        DISCORD_ADMIN_ROLE_IDS: String(payload?.adminRoleIds ?? '').trim(),
+        AGENT_DISCORD_STANDBY: payload?.standby !== false ? 'true' : 'false',
+      });
+      config = loadGlobalConfig(rootDir);
+      config.agentPairingKey = pairingKey;
+      await syncAgentDiscord({ forceRestart: true, immediate: true });
+      const uiState = getAgentUiState();
+      sendToRenderer('agent:stateUpdated', uiState);
+      refreshTray();
+      return uiState;
+    }
+  );
   ipcMain.handle('agent:getUpdateState', () => ({
     currentVersion: currentAppVersion,
     installMode: app.isPackaged ? 'unpacked' : 'dev',
@@ -784,6 +904,7 @@ void app.whenReady().then(async () => {
     );
   }
   lanDiscovery.start();
+  void syncAgentDiscord({ immediate: !config.agentDiscordStandby });
   sendToRenderer('agent:stateUpdated', getAgentUiState());
   refreshTray();
 

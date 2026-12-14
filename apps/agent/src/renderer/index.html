@@ -78,6 +78,54 @@
       <div id="server-list" class="server-list"></div>
     </section>
 
+    <section class="card" id="discord-card">
+      <div class="section-head">
+        <div>
+          <div class="badge-row">
+            <h2 data-i18n="discordTitle">Discord 機器人</h2>
+            <span class="pill pill-muted" id="discord-status-pill" data-i18n="discordStatusDisabled">● 已停用</span>
+          </div>
+          <p class="muted" id="discord-status-detail" style="margin-top: 4px;" data-i18n="discordDetailEmpty">尚未設定 Bot Token</p>
+        </div>
+        <button type="button" id="btn-toggle-discord-config" class="btn btn-secondary" data-i18n="discordConfigure">設定</button>
+      </div>
+      <div id="discord-config-panel" class="discord-config-panel hidden">
+        <form id="discord-form" class="form-grid">
+          <label class="toggle-inline">
+            <input type="checkbox" id="chk-discord-enabled" />
+            <span data-i18n="discordEnable">啟用 Discord 機器人</span>
+          </label>
+          <label class="toggle-inline" data-i18n-title="discordStandbyHint" title="當主控電腦連線時自動待機讓出，主控離線 15 秒後自動接管（避免與主控端使用相同 Token 時重複回覆）">
+            <input type="checkbox" id="chk-discord-standby" checked />
+            <span data-i18n="discordStandby">主控連線時自動待機 (Standby)</span>
+          </label>
+          <label class="field">
+            <span data-i18n="discordTokenLabel">Bot Token</span>
+            <input id="d-token" type="password" autocomplete="off" data-i18n-placeholder="phDiscordToken" placeholder="貼上 Discord Bot Token" />
+          </label>
+          <label class="field">
+            <span data-i18n="discordLocaleLabel">機器人語言</span>
+            <select id="d-locale">
+              <option value="auto" data-i18n="discordLocaleAuto">自動 (Auto)</option>
+              <option value="zh-TW">繁體中文 (zh-TW)</option>
+              <option value="en">English (en)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span data-i18n="discordAdminUsersLabel">管理員 User IDs（逗號分隔）</span>
+            <input id="d-admin-users" data-i18n-placeholder="phDiscordAdminUsers" placeholder="例如 123456789012345678" />
+          </label>
+          <label class="field">
+            <span data-i18n="discordAdminRolesLabel">管理員 Role IDs（逗號分隔）</span>
+            <input id="d-admin-roles" data-i18n-placeholder="phDiscordAdminRoles" placeholder="選填" />
+          </label>
+          <div class="form-actions span-2">
+            <button type="submit" class="btn btn-primary" data-i18n="discordSave">儲存並套用 Discord 設定</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
     <section class="card">
       <div class="section-head">
         <div>
@@ -139,6 +187,14 @@
         <label class="field span-2">
           <span data-i18n="fieldArgs">啟動參數 (Args)</span>
           <input id="f-args" data-i18n-placeholder="phArgs" placeholder="-Xms4G -Xmx8G -jar server.jar nogui" />
+        </label>
+        <label class="field">
+          <span data-i18n="fieldDiscordStatusCh">Discord 狀態頻道 ID（選填）</span>
+          <input id="f-discord-status-ch" data-i18n-placeholder="phDiscordChannelId" placeholder="例如 123456789012345678" />
+        </label>
+        <label class="field">
+          <span data-i18n="fieldDiscordAnnounceCh">Discord 公告頻道 ID（選填）</span>
+          <input id="f-discord-announce-ch" data-i18n-placeholder="phDiscordChannelId" placeholder="例如 123456789012345678" />
         </label>
         <div class="form-actions span-2">
           <button type="button" id="btn-delete-srv" class="btn btn-danger hidden" data-i18n="delete">刪除</button>

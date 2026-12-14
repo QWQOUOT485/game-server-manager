@@ -259,7 +259,7 @@ async function main() {
       appDir: path.join(rootDir, 'apps', 'agent'),
       outDir: path.join(releaseDir, 'agent'),
       variant: 'agent',
-      includeDiscord: false,
+      includeDiscord: true,
     });
 
     // Restore backed-up user data AFTER packaging (prioritize new master dir over legacy-master)

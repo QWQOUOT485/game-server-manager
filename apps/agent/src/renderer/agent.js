@@ -8,6 +8,9 @@
   let lastUpdateHasRunningServers = false;
   let isUpdating = false;
   let editingProfile = null;
+  let discordFormHydrated = false;
+  let discordFormDirty = false;
+  let discordCountdownTimer = null;
 
   function getModeLabel(mode) {
     if (mode === 'unpacked') return t('updModeUnpacked');
@@ -219,6 +222,8 @@
     document.getElementById('f-workdir').value = profile?.launch?.workingDir || '';
     document.getElementById('f-exe').value = profile?.launch?.executable || '';
     document.getElementById('f-args').value = formatLaunchArgs(profile?.launch?.args || defaultArgsForAdapter(adapter));
+    document.getElementById('f-discord-status-ch').value = profile?.discord?.statusChannelId || '';
+    document.getElementById('f-discord-announce-ch').value = profile?.discord?.announceChannelId || '';
     document.getElementById('btn-delete-srv').classList.toggle('hidden', !isEdit);
     card.classList.remove('hidden');
   }
@@ -258,6 +263,8 @@
         size: formatBytes(s.appLogs?.totalBytes || 0),
       });
     }
+
+    renderDiscordSection(s);
 
     const listEl = document.getElementById('server-list');
     listEl.innerHTML = '';
@@ -304,6 +311,73 @@
         mkBtn(t('btnStop'), 'btn-danger', st === 'offline' || st === 'closing', () => void act(() => window.gsmAgent.stopServer(p.id), t('toastStop')))
       );
       listEl.appendChild(row);
+    }
+  }
+
+  function renderDiscordSection(s) {
+    const pill = document.getElementById('discord-status-pill');
+    const detail = document.getElementById('discord-status-detail');
+    const d = s?.discord || { mode: 'disabled', running: false, standby: false };
+    const ds = s?.discordSettings || {};
+
+    if (discordCountdownTimer) {
+      clearInterval(discordCountdownTimer);
+      discordCountdownTimer = null;
+    }
+
+    if (pill && detail) {
+      pill.className = 'pill';
+      if (d.mode === 'online') {
+        pill.textContent = t('discordStatusOnline');
+        detail.textContent = t('discordDetailOnline', { tag: d.tag || 'Discord Bot' });
+      } else if (d.mode === 'starting') {
+        pill.classList.add('pill-warn');
+        pill.textContent = t('discordStatusStarting');
+        detail.textContent = t('discordDetailStarting');
+      } else if (d.mode === 'standby') {
+        pill.classList.add('pill-warn');
+        pill.textContent = t('discordStatusStandby');
+        detail.textContent = t('discordDetailStandby');
+      } else if (d.mode === 'countdown') {
+        pill.classList.add('pill-warn');
+        const updateCountdownText = () => {
+          const sec = Math.max(0, Math.ceil(((d.takeoverAtMs || Date.now()) - Date.now()) / 1000));
+          pill.textContent = t('discordStatusCountdown', { sec });
+          detail.textContent = t('discordDetailCountdown', { sec });
+        };
+        updateCountdownText();
+        discordCountdownTimer = setInterval(updateCountdownText, 1000);
+      } else if (d.mode === 'error') {
+        pill.classList.add('pill-danger');
+        pill.textContent = t('discordStatusError');
+        detail.textContent = t('discordDetailError', { err: d.error || t('unknownErr') });
+      } else {
+        pill.classList.add('pill-muted');
+        pill.textContent = t('discordStatusDisabled');
+        detail.textContent = ds.token ? t('discordDetailDisabled') : t('discordDetailEmpty');
+      }
+    }
+
+    const toggleBtn = document.getElementById('btn-toggle-discord-config');
+    const panel = document.getElementById('discord-config-panel');
+    if (toggleBtn && panel) {
+      toggleBtn.textContent = panel.classList.contains('hidden') ? t('discordConfigure') : t('discordCloseConfig');
+    }
+
+    if (!discordFormHydrated || !discordFormDirty) {
+      const chkEn = document.getElementById('chk-discord-enabled');
+      const chkSb = document.getElementById('chk-discord-standby');
+      const inpToken = document.getElementById('d-token');
+      const selLoc = document.getElementById('d-locale');
+      const inpUsers = document.getElementById('d-admin-users');
+      const inpRoles = document.getElementById('d-admin-roles');
+      if (chkEn) chkEn.checked = Boolean(ds.enabled);
+      if (chkSb) chkSb.checked = ds.standby !== false;
+      if (inpToken) inpToken.value = ds.token || '';
+      if (selLoc) selLoc.value = ds.locale || 'auto';
+      if (inpUsers) inpUsers.value = ds.adminUserIds || '';
+      if (inpRoles) inpRoles.value = ds.adminRoleIds || '';
+      discordFormHydrated = true;
     }
   }
 
@@ -386,6 +460,41 @@
         showToast(t('failed', { err: err instanceof Error ? err.message : String(err) }));
       }
     });
+    document.getElementById('btn-toggle-discord-config')?.addEventListener('click', (e) => {
+      const panel = document.getElementById('discord-config-panel');
+      if (!panel) return;
+      const willShow = panel.classList.contains('hidden');
+      panel.classList.toggle('hidden', !willShow);
+      e.currentTarget.textContent = willShow ? t('discordCloseConfig') : t('discordConfigure');
+    });
+    ['chk-discord-enabled', 'chk-discord-standby', 'd-token', 'd-locale', 'd-admin-users', 'd-admin-roles'].forEach(
+      (id) => {
+        document.getElementById(id)?.addEventListener('input', () => {
+          discordFormDirty = true;
+        });
+        document.getElementById(id)?.addEventListener('change', () => {
+          discordFormDirty = true;
+        });
+      }
+    );
+    document.getElementById('discord-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const nextState = await window.gsmAgent.updateDiscordSettings({
+          enabled: Boolean(document.getElementById('chk-discord-enabled')?.checked),
+          standby: Boolean(document.getElementById('chk-discord-standby')?.checked),
+          token: document.getElementById('d-token')?.value || '',
+          locale: document.getElementById('d-locale')?.value || 'auto',
+          adminUserIds: document.getElementById('d-admin-users')?.value || '',
+          adminRoleIds: document.getElementById('d-admin-roles')?.value || '',
+        });
+        discordFormDirty = false;
+        render(nextState);
+        showToast(t('toastDiscordSaved'));
+      } catch (err) {
+        showToast(t('failed', { err: err instanceof Error ? err.message : String(err) }));
+      }
+    });
     document.getElementById('btn-add-server').addEventListener('click', () => openEditor(null));
     document.getElementById('btn-close-editor').addEventListener('click', () => {
       document.getElementById('editor-card').classList.add('hidden');
@@ -414,6 +523,8 @@
         existing?.adapter === adapter && existing?.network?.protocol
           ? existing.network.protocol
           : defaultProtocolForAdapter(adapter);
+      const statusChannelId = (document.getElementById('f-discord-status-ch')?.value || '').trim();
+      const announceChannelId = (document.getElementById('f-discord-announce-ch')?.value || '').trim();
       const ok = await act(
         () =>
           window.gsmAgent.upsertProfile({
@@ -430,6 +541,14 @@
               executable: document.getElementById('f-exe').value.trim(),
               args,
             },
+            ...(statusChannelId || announceChannelId || existing?.discord
+              ? {
+                  discord: {
+                    statusChannelId,
+                    announceChannelId,
+                  },
+                }
+              : {}),
           }),
         t('toastPathSaved')
       );

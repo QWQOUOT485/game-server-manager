@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('gsmAgent', {
   pickFile: () => ipcRenderer.invoke('agent:pickFile'),
   upsertProfile: (profile) => ipcRenderer.invoke('agent:upsertProfile', profile),
   deleteProfile: (id) => ipcRenderer.invoke('agent:deleteProfile', id),
+  updateDiscordSettings: (payload) => ipcRenderer.invoke('agent:updateDiscordSettings', payload),
   getUpdateState: () => ipcRenderer.invoke('agent:getUpdateState'),
   checkUpdate: () => ipcRenderer.invoke('agent:checkUpdate'),
   skipUpdate: (version) => ipcRenderer.invoke('agent:skipUpdate', version),

@@ -8,7 +8,7 @@
 
 一套**不綁定特定遊戲**的通用伺服器管理平台，提供 **Electron 主控端 App、輕量接收器節點版（GSM Agent）、安全開關服/存檔/熱備份、自動排程、玩家管理、跨電腦原生遠端操控，以及通用 Discord 狀態機器人**。
 
-> **設計核心**：核心引擎與遊戲邏輯完全解耦。透過 **Profile 設定檔 + Game Adapter（遊戲適配器）**，同一套工具與機器人可以無縫管理 **Minecraft（Vanilla / Fabric / Forge / Cobblemon 等整合包）**、**Palworld**、**Terraria**、**Valheim**、**Satisfactory**、**7 Days to Die**、**Factorio**，以及任意自訂遊戲伺服器。
+> **設計核心**：核心引擎與遊戲邏輯完全解耦。透過 **Profile 設定檔 + Game Adapter（遊戲適配器）**，同一套工具與機器人可以無縫管理 **Minecraft（Vanilla / Fabric / Forge / NeoForge / Paper 與各式模組整合包）**、**Palworld**、**Terraria**、**Valheim**、**Satisfactory**、**7 Days to Die**、**Factorio**，以及任意自訂遊戲伺服器。
 
 ---
 
@@ -49,7 +49,7 @@
    ```
    > 若使用的是較新版 npm 且阻擋 `electron` 安裝腳本，請補跑一次 `node node_modules/electron/install.js`。
 2. 複製 [`.env.example`](./.env.example) 為 `.env`（或啟動 App 後於「全域整合設定」填入 Discord Token 等設定）。
-3. 複製 [`profiles/minecraft-cobblemon.example.json`](./profiles/minecraft-cobblemon.example.json)（或其它範例）為 `profiles/<你的id>.json`，或啟動 App 後於介面「＋ 新增」。
+3. 複製 [`profiles/minecraft.example.json`](./profiles/minecraft.example.json)（或其它範例）為 `profiles/<你的id>.json`，或啟動 App 後於介面「＋ 新增」。
 4. 雙擊專案根目錄的 [`啟動桌面管理中心.bat`](./啟動桌面管理中心.bat) 即可開啟桌面 App（或執行 `npm run dev:headless` 以無介面模式啟動）。
 5. 打包成 Windows 綠色免安裝版（免裝 Node.js 即可在其他電腦執行）：
    ```powershell
@@ -94,7 +94,7 @@ game-server-manager/
 - Android 原生遠端控制 App 架構（規劃中）：[docs/ANDROID_APP_ARCHITECTURE.zh-TW.md](./docs/ANDROID_APP_ARCHITECTURE.zh-TW.md) | [English](./docs/ANDROID_APP_ARCHITECTURE.md)
 - 開發里程碑與進度：[docs/ROADMAP.zh-TW.md](./docs/ROADMAP.zh-TW.md) | [English](./docs/ROADMAP.md)
 - 伺服器設定檔範本：
-  - [Minecraft 範例（含 Cobblemon 整合包參數）](./profiles/minecraft-cobblemon.example.json)
+  - [Minecraft 範例（含 Java / Fabric / Forge 模組服參數）](./profiles/minecraft.example.json)
   - [Palworld 範例](./profiles/palworld.example.json)
   - [通用自訂遊戲範例](./profiles/generic.example.json)
 

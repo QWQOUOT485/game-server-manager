@@ -21,8 +21,11 @@
 
     const activeId = profile.id;
     const snap = G.getActiveSnapshot();
+    const st = snap?.state || 'offline';
     if (createNowBtn) {
-      createNowBtn.disabled = !profile.backup?.enabled || Boolean(snap?.backingUp);
+      createNowBtn.disabled =
+        !profile.backup?.enabled || Boolean(snap?.backingUp) || st === 'starting' || st === 'closing';
+      createNowBtn.textContent = snap?.backingUp ? G.t('btn.backupBusy') : G.t('backups.createNow');
     }
 
     const isRemote = G.isRemoteServerId(activeId);

@@ -12,6 +12,7 @@ import {
   listMods,
   parseValidPort,
   readLogFile,
+  readRawLogFileBytes,
   readServerProperties,
   sleep,
   writeServerProperties,
@@ -272,6 +273,7 @@ export class AgentServer {
     });
 
     srv.headersTimeout = 15_000;
+    srv.requestTimeout = 0;
     try {
       await new Promise<void>((resolve, reject) => {
         srv.once('error', reject);
@@ -649,7 +651,7 @@ export class AgentServer {
           incomingSteamCmd !== String(existing.steamUpdate?.steamCmdPath || '').trim() ||
           incomingSteamInstall !== String(existing.steamUpdate?.installDir || '').trim() ||
           JSON.stringify(incomingBackupSources ?? []) !== JSON.stringify(existing.backup?.sourceDirs ?? []) ||
-          incomingBackupDir !== String(existing.backup?.outputDir || '').trim()
+          (incomingBackupDir !== '' && incomingBackupDir !== String(existing.backup?.outputDir || '').trim())
         ) {
           sendJson(res, 403, {
             ok: false,
@@ -936,6 +938,29 @@ export class AgentServer {
         maxLines: body.maxLines ? Number(body.maxLines) : undefined,
       });
       sendJson(res, 200, { ok: true, ...result });
+      return;
+    }
+
+    if (method === 'POST' && sub === 'logs/download') {
+      const profile = this.manager.getProfile(profileId);
+      if (!profile) {
+        sendJson(res, 404, { ok: false, error: '找不到伺服器設定檔' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const allowedDirs = [
+        path.join(profile.launch.workingDir, 'logs'),
+        path.join(profile.launch.workingDir, 'crash-reports'),
+        this.crashLogsDir,
+      ].filter(Boolean);
+      const raw = readRawLogFileBytes(String(body.filePath || ''), allowedDirs);
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': String(raw.buffer.byteLength),
+        'X-GSM-Filename': encodeURIComponent(raw.fileName),
+        'Cache-Control': 'no-store',
+      });
+      res.end(raw.buffer);
       return;
     }
 

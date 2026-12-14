@@ -21,7 +21,7 @@ flowchart LR
 
   subgraph NodeA["開服電腦 A（Agent）"]
     AgentA["apps/agent\n輕量閹割節點版\n(Port 3456)"]
-    MC1["Minecraft / Cobblemon"]
+    MC1["Minecraft (Java / Fabric / Forge)"]
     AgentA --> MC1
   end
 

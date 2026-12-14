@@ -77,7 +77,7 @@ function normalizeProbeHost(host: string): string {
 
 /**
  * 原生 Minecraft Server List Ping (TCP)，免外部依賴。
- * 適用於 Minecraft 1.7 ~ 1.21.x（含 Vanilla / Fabric / Forge / Paper / Cobblemon）。
+ * 適用於 Minecraft 1.7 ~ 1.21.x（含 Vanilla / Fabric / Forge / NeoForge / Paper（含各式模組整合包））。
  * 若 TCP 連線已建立但 SLP JSON 逾時或異常（如 enable-status=false 或模組服高負載），
  * 自動退回 TCP 連線延遲 (RTT) 作為備援。
  */

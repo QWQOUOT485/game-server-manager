@@ -500,3 +500,42 @@ export function readLogFile(
     errorSummary: extractErrorSummary(text),
   };
 }
+
+export const MAX_LOG_DOWNLOAD_BYTES = 20 * 1024 * 1024;
+
+export interface RawLogFilePayload {
+  fileName: string;
+  filePath: string;
+  buffer: Buffer;
+  sizeBytes: number;
+}
+
+export function readRawLogFileBytes(
+  filePath: string,
+  allowedDirs: string[],
+  maxBytes = MAX_LOG_DOWNLOAD_BYTES
+): RawLogFilePayload {
+  const resolved = path.resolve(filePath);
+  const validAllowedDirs = allowedDirs.filter((dir) => typeof dir === 'string' && dir.trim().length > 0);
+  const allowed = validAllowedDirs.some((dir) => isPathInside(resolved, dir));
+  if (!allowed) {
+    throw new Error('拒絕存取：日誌檔案不在允許的伺服器目錄中');
+  }
+  if (!fs.existsSync(resolved)) {
+    throw new Error(`找不到日誌檔案：${path.basename(resolved)}`);
+  }
+  const stat = fs.statSync(resolved);
+  if (!stat.isFile()) {
+    throw new Error(`目標不是有效的日誌檔案：${path.basename(resolved)}`);
+  }
+  if (stat.size > maxBytes) {
+    throw new Error('日誌檔案過大（超過 20 MB 傳輸上限）');
+  }
+  const buffer = fs.readFileSync(resolved);
+  return {
+    fileName: path.basename(resolved),
+    filePath: resolved,
+    buffer,
+    sizeBytes: buffer.byteLength,
+  };
+}

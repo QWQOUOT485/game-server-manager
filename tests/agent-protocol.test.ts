@@ -422,13 +422,79 @@ describe('agent-protocol (AgentServer + RemoteNodeManager)', () => {
           'X-GSM-Auth-Sig': signAgentRequest('HMAC-AAAA-BBBB-CCCC', 'POST', '/api/v1/profiles', argsUpTs, argsUpNonce),
         },
         body: JSON.stringify({
-          id: 'ok-srv',
+          id: 'locked-srv',
           name: 'Safe Rename',
           adapter: 'minecraft',
-          launch: { workingDir: agentRoot, executable: process.execPath, args: ['-e', 'bad()'] },
+          launch: { workingDir: agentRoot, executable: 'java', args: ['-e', 'bad()'] },
         }),
       });
       expect(argsUpRes.status).toBe(403);
+
+      // securityLock blocks changing backup.outputDir to another non-empty path (403)
+      const badBakTs = String(Date.now());
+      const badBakNonce = 'nonce-lock-bakdir';
+      const badBakRes = await fetch(`http://127.0.0.1:${port}/api/v1/profiles`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-GSM-Auth-Ts': badBakTs,
+          'X-GSM-Auth-Nonce': badBakNonce,
+          'X-GSM-Auth-Sig': signAgentRequest('HMAC-AAAA-BBBB-CCCC', 'POST', '/api/v1/profiles', badBakTs, badBakNonce),
+        },
+        body: JSON.stringify({
+          id: 'locked-srv',
+          name: 'Locked Server',
+          adapter: 'minecraft',
+          launch: { workingDir: agentRoot, executable: 'java', args: ['-Xmx2G'] },
+          backup: { enabled: true, outputDir: 'Z:\\evil\\path', maxKeep: 5 },
+        }),
+      });
+      expect(badBakRes.status).toBe(403);
+
+      // securityLock allows resetting backup.outputDir to empty "" (200)
+      const clrBakTs = String(Date.now());
+      const clrBakNonce = 'nonce-clr-bakdir';
+      const clrBakRes = await fetch(`http://127.0.0.1:${port}/api/v1/profiles`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-GSM-Auth-Ts': clrBakTs,
+          'X-GSM-Auth-Nonce': clrBakNonce,
+          'X-GSM-Auth-Sig': signAgentRequest('HMAC-AAAA-BBBB-CCCC', 'POST', '/api/v1/profiles', clrBakTs, clrBakNonce),
+        },
+        body: JSON.stringify({
+          id: 'locked-srv',
+          name: 'Locked Server',
+          adapter: 'minecraft',
+          launch: { workingDir: agentRoot, executable: 'java', args: ['-Xmx2G'] },
+          backup: { enabled: true, outputDir: '', maxKeep: 5 },
+        }),
+      });
+      expect(clrBakRes.status).toBe(200);
+
+      // RemoteNodeManager.downloadLogFile pulls allowed logs and rejects disallowed paths
+      fs.mkdirSync(path.join(agentRoot, 'logs'), { recursive: true });
+      const sampleLog = path.join(agentRoot, 'logs', 'latest.log');
+      fs.writeFileSync(sampleLog, '[INFO] remote log line 1\n[ERROR] sample boom\n', 'utf-8');
+      const outsideLog = path.join(agentRoot, 'secret.log');
+      fs.writeFileSync(outsideLog, 'forbidden', 'utf-8');
+
+      const dlNodesPath = path.join(masterRoot, 'nodes-dl.json');
+      const dlMgr = new RemoteNodeManager(dlNodesPath);
+      try {
+        const added = await dlMgr.addNode({
+          name: 'DL Agent',
+          host: '127.0.0.1',
+          port,
+          pairingKey: 'HMAC-AAAA-BBBB-CCCC',
+        });
+        const dl = await dlMgr.downloadLogFile(added.id, 'locked-srv', sampleLog);
+        expect(dl.fileName).toBe('latest.log');
+        expect(dl.buffer.toString('utf-8')).toContain('[ERROR] sample boom');
+        await expect(dlMgr.downloadLogFile(added.id, 'locked-srv', outsideLog)).rejects.toThrow();
+      } finally {
+        dlMgr.stop();
+      }
 
       // Malformed %ZZ in backup delete returns 400 instead of crashing
       const badDelTs = String(Date.now());

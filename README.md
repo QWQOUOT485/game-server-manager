@@ -9,7 +9,7 @@
 
 A **game-agnostic** universal server management platform featuring an **Electron Master Control App**, a lightweight **GSM Agent** receiver node, safe start/stop/save/hot-backup workflows, cron automation, player management, native cross-PC remote control, and a bilingual **Discord status bot**.
 
-> **Core Architecture**: The engine is completely decoupled from game-specific logic through **Profiles (`profiles/*.json`) + Game Adapters**. Manage **Minecraft (Vanilla / Fabric / Forge / Cobblemon)**, **Palworld**, **Terraria**, **Valheim**, **Satisfactory**, **7 Days to Die**, **Factorio**, and custom executables from one unified interface.
+> **Core Architecture**: The engine is completely decoupled from game-specific logic through **Profiles (`profiles/*.json`) + Game Adapters**. Manage **Minecraft (Vanilla / Fabric / Forge / NeoForge / Paper & Modpacks)**, **Palworld**, **Terraria**, **Valheim**, **Satisfactory**, **7 Days to Die**, **Factorio**, and custom executables from one unified interface.
 
 ---
 

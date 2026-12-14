@@ -628,11 +628,20 @@ export class ServerManager {
     trigger: BackupRecord['trigger'] = 'manual'
   ): Promise<BackupRecord> {
     const rt = this.requireRuntime(profileId);
+    if (rt.state === 'starting') {
+      throw new Error('伺服器正在啟動中，請等待開服完成或離線後再執行備份');
+    }
+    if (rt.state === 'closing' && trigger !== 'pre-shutdown') {
+      throw new Error('伺服器正在關閉倒數中，無法同時手動備份');
+    }
+
     const adapter = this.getAdapter(rt.profile.adapter);
     const channel = this.makeCommandChannel(rt);
     const isLive = rt.state === 'online' || rt.state === 'closing';
 
     this.pushSystemLog(rt, `開始建立世界備份 (${trigger})...`);
+    this.updateSnapshot(rt, { backingUp: true });
+    this.events.emit('server:snapshotUpdated', rt.snapshot);
     try {
       const record = await this.backups.createBackup(rt.profile, {
         trigger,
@@ -654,6 +663,9 @@ export class ServerManager {
         occurredAt: new Date().toISOString(),
       });
       throw err;
+    } finally {
+      this.updateSnapshot(rt, { backingUp: false });
+      this.events.emit('server:snapshotUpdated', rt.snapshot);
     }
   }
 

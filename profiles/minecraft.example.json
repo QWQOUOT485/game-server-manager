@@ -1,12 +1,12 @@
 {
-  "id": "cobblemon-602",
-  "name": "Cobblemon 6.0.2fix 科技服",
+  "id": "mc-survival",
+  "name": "Minecraft Java / Fabric Server",
   "adapter": "minecraft",
   "enabled": false,
   "publicVisible": true,
   "launch": {
-    "workingDir": "C:\\GameServers\\minecraft-cobblemon",
-    "executable": "C:\\GameServers\\minecraft-cobblemon\\jre\\bin\\java.exe",
+    "workingDir": "C:\\GameServers\\minecraft",
+    "executable": "C:\\GameServers\\minecraft\\jre\\bin\\java.exe",
     "args": [
       "-Xms4G",
       "-Xmx10G",
@@ -52,10 +52,10 @@
     "statusChannelId": "",
     "announceChannelId": "",
     "channelNames": {
-      "online": "🟢開-cobblemon",
-      "starting": "🟠啟動中-cobblemon",
-      "closing": "🟡關閉中-cobblemon",
-      "offline": "🔴關-cobblemon"
+      "online": "🟢開-mc",
+      "starting": "🟠啟動中-mc",
+      "closing": "🟡關閉中-mc",
+      "offline": "🔴關-mc"
     },
     "notifyOnStart": true,
     "notifyOnShutdown": true,

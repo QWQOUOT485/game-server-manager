@@ -34,6 +34,11 @@
     [/^拒絕存取：日誌檔案不在允許的伺服器目錄中$/, 'Access denied: log file is outside allowed directories.'],
     [/^找不到日誌檔案[:：]\s*(.*)$/, 'Log file not found: $1'],
     [/^偵測到伺服器「(.+)」正在外部運行中.*$/, 'Server "$1" is running externally. Stop it first before SteamCMD update.'],
+    [/^伺服器正在啟動中，請等待開服完成或離線後再執行備份$/, 'Server is starting up. Please wait until online or offline before backing up.'],
+    [/^伺服器正在關閉倒數中，無法同時手動備份$/, 'Server is shutting down. Manual backup is disabled during countdown.'],
+    [/^備份壓縮長時間無回應.*$/, 'Backup compression stalled (locked files suspected) and was aborted.'],
+    [/^日誌檔案過大（超過 (?:20|25) MB 傳輸上限）$/, 'Log file exceeds the transfer size limit.'],
+    [/^目前尚無可拉回的日誌檔案或主控台紀錄$/, 'No log files or console history available to pull yet.'],
   ];
 
   function t(key, params) {

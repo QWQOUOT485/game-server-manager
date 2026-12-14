@@ -494,6 +494,74 @@ describe('ServerManager 4-state lifecycle', () => {
       })
     ).rejects.toThrow('save-all flush failed');
     expect(afterCalled).toBe(true);
+
+    // BackupManager falls back to defaultBackupRoot/<profileId> when configured drive does not exist (win32)
+    if (process.platform === 'win32') {
+      const missingDrive = 'ZYXWVUTSRQPONMLKJIHG'
+        .split('')
+        .find((l) => !fs.existsSync(`${l}:\\`));
+      if (missingDrive) {
+        const defaultRoot = path.join(dir, 'default-backups');
+        const fallbackBm = new BackupManager(defaultRoot);
+        const crossPcProf = validateProfile({
+          ...prof,
+          backup: {
+            enabled: true,
+            sourceDirs: ['world'],
+            outputDir: `${missingDrive}:\\NonExistent\\backups\\bak-hook`,
+            maxKeep: 3,
+          },
+        });
+        const rec = await fallbackBm.createBackup(crossPcProf, { trigger: 'manual' });
+        expect(rec.filePath.startsWith(path.join(defaultRoot, 'bak-hook'))).toBe(true);
+        expect(fs.existsSync(rec.filePath)).toBe(true);
+      }
+    }
+
+    // ServerManager.createBackup rejects while starting and emits backingUp: true -> false
+    const smDir = makeTempDir('gsm-bak-guard-');
+    const smWorld = path.join(smDir, 'world');
+    fs.mkdirSync(smWorld, { recursive: true });
+    fs.writeFileSync(path.join(smWorld, 'level.dat'), 'world-bytes');
+    const hangScript = path.join(smDir, 'hang.cjs');
+    fs.writeFileSync(hangScript, 'setTimeout(() => {}, 10000);');
+
+    const sm = new ServerManager(loadGlobalConfig(smDir));
+    const backingStates: Array<boolean | undefined> = [];
+    sm.events.on('server:snapshotUpdated', (s) => {
+      if (s.profileId === 'bak-state' && s.backingUp !== undefined) {
+        backingStates.push(s.backingUp);
+      }
+    });
+    sm.registerAdapter({
+      kind: 'generic',
+      buildLaunchSpec: (p) => ({ command: process.execPath, args: [hangScript], cwd: p.launch.workingDir }),
+      parseConsoleLine: () => ({ type: 'none' }),
+      probeStatus: async () => ({ reachable: false }),
+      saveWorld: async () => {},
+      gracefulShutdown: async () => {},
+    });
+    sm.upsertProfile(
+      validateProfile({
+        id: 'bak-state',
+        name: 'Backup State Guard',
+        adapter: 'generic',
+        launch: { workingDir: smDir, executable: process.execPath, args: [hangScript] },
+        backup: { enabled: true, sourceDirs: ['world'], outputDir: '', maxKeep: 3 },
+      })
+    );
+
+    const recOk = await sm.createBackup('bak-state', 'manual');
+    expect(fs.existsSync(recOk.filePath)).toBe(true);
+    expect(backingStates).toEqual(expect.arrayContaining([true, false]));
+
+    await sm.startServer('bak-state');
+    try {
+      expect(sm.getSnapshot('bak-state')?.state).toBe('starting');
+      await expect(sm.createBackup('bak-state', 'manual')).rejects.toThrow('啟動中');
+    } finally {
+      await sm.stopServer('bak-state', { countdownSec: 0, message: 'cleanup' });
+    }
   });
 });
 

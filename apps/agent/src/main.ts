@@ -523,10 +523,16 @@ function registerIpc(): void {
     const existing = manager.getProfile(id);
     const defaultBackupDir = path.join(rootDir, 'backups', id);
     const targetAdapter = partial.adapter || existing?.adapter || 'minecraft';
+    const rawOutDir = existing?.backup?.outputDir?.trim() || '';
+    const outDirValid =
+      Boolean(rawOutDir) &&
+      (process.platform !== 'win32' ||
+        !/^[a-zA-Z]:[\\/]/.test(path.resolve(rawOutDir)) ||
+        fs.existsSync(path.parse(path.resolve(rawOutDir)).root));
     const nextBackup = existing?.backup
       ? {
           ...existing.backup,
-          outputDir: existing.backup.outputDir?.trim() || defaultBackupDir,
+          outputDir: outDirValid ? rawOutDir : defaultBackupDir,
         }
       : targetAdapter === 'minecraft'
         ? {

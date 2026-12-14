@@ -50,6 +50,7 @@ export interface ServerSnapshot {
   port?: number;
   metrics?: ServerMetrics;
   closing?: ClosingInfo;
+  backingUp?: boolean;
   checkedAt: string; // ISO-8601 timestamp
 }
 

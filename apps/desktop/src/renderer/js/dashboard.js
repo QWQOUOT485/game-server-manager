@@ -539,11 +539,19 @@
       : `${profile.adapter.toUpperCase()} · ${profile.network.host}:${activePort} (${profile.network.protocol.toUpperCase()}) · ${profile.launch.workingDir || G.t('topbar.noPath')}`;
 
     const isMonitorOnly = !profile._remoteNode && !(profile.launch?.workingDir || '').trim() && !(profile.launch?.executable || '').trim();
+    const isBackupBlocked =
+      !profile.backup?.enabled || Boolean(snap?.backingUp) || st === 'starting' || st === 'closing';
     btnStart.disabled = st !== 'offline' || isMonitorOnly;
     btnSave.disabled = st === 'offline';
-    btnBackup.disabled = !profile.backup?.enabled || Boolean(snap?.backingUp);
+    btnBackup.disabled = isBackupBlocked;
+    btnBackup.textContent = snap?.backingUp ? G.t('btn.backupBusy') : G.t('btn.backup');
     btnRestart.disabled = st === 'offline' || st === 'closing';
     btnStop.disabled = st === 'offline' || st === 'closing';
+    const backupNowBtn = document.getElementById('btn-backup-now');
+    if (backupNowBtn) {
+      backupNowBtn.disabled = isBackupBlocked;
+      backupNowBtn.textContent = snap?.backingUp ? G.t('btn.backupBusy') : G.t('backups.createNow');
+    }
 
     document.getElementById('metric-state').textContent = stateDisplay;
     document.getElementById('metric-state-sub').textContent =
@@ -700,7 +708,15 @@
       const id = G.state.activeProfileId;
       if (!id) return;
       const btn = document.getElementById('btn-backup');
-      if (btn) btn.disabled = true;
+      const nowBtn = document.getElementById('btn-backup-now');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = G.t('btn.backupBusy');
+      }
+      if (nowBtn) {
+        nowBtn.disabled = true;
+        nowBtn.textContent = G.t('btn.backupBusy');
+      }
       try {
         G.showToast(G.t('toast.backupStarted'));
         const rec = await window.gsm.createBackup(id);
@@ -710,9 +726,26 @@
         G.showToast(G.translateError(err), 'error');
       } finally {
         G.renderHeaderAndMetrics();
-        const nowBtn = document.getElementById('btn-backup-now');
-        const mainBtn = document.getElementById('btn-backup');
-        if (nowBtn && mainBtn) nowBtn.disabled = mainBtn.disabled;
+        await G.refreshBackups();
+      }
+    });
+
+    document.getElementById('btn-console-pull-log')?.addEventListener('click', async () => {
+      const id = G.state.activeProfileId;
+      if (!id) {
+        G.showToast(G.t('common.selectServer'), 'info');
+        return;
+      }
+      const pullBtn = document.getElementById('btn-console-pull-log');
+      if (pullBtn) pullBtn.disabled = true;
+      try {
+        G.showToast(G.t('files.logPulling'));
+        const res = await window.gsm.pullLatestLog(id);
+        G.showToast(G.t('files.logPulled', { name: res.fileName, dir: res.dirPath }), 'success');
+      } catch (err) {
+        G.showToast(G.t('files.logPullFail', { err: G.translateError(err) }), 'error');
+      } finally {
+        if (pullBtn) pullBtn.disabled = false;
       }
     });
 

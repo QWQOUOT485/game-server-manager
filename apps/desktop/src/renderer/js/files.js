@@ -488,6 +488,44 @@
         G.showToast(G.t('files.logsCopyFail', { err: G.translateError(err) }), 'error');
       }
     });
+
+    const handleLogDownload = async (mode, triggerBtn) => {
+      const id = G.state.activeProfileId;
+      const select = document.getElementById('logs-file-select');
+      const filePath = select?.value || '';
+      if (!id || !filePath) {
+        G.showToast(G.t('files.logSelectFirst'), 'info');
+        return;
+      }
+      if (triggerBtn) triggerBtn.disabled = true;
+      try {
+        if (mode === 'auto') G.showToast(G.t('files.logPulling'));
+        const res = await window.gsm.downloadLogFile(id, filePath, mode);
+        if (res?.canceled) return;
+        G.showToast(
+          mode === 'saveAs'
+            ? G.t('files.logSavedAs', { path: res.savedPath })
+            : G.t('files.logPulled', { name: res.fileName, dir: res.dirPath }),
+          'success'
+        );
+      } catch (err) {
+        G.showToast(G.t('files.logPullFail', { err: G.translateError(err) }), 'error');
+      } finally {
+        if (triggerBtn) triggerBtn.disabled = false;
+      }
+    };
+
+    const logsPullBtn = document.getElementById('btn-logs-pull');
+    logsPullBtn?.addEventListener('click', () => void handleLogDownload('auto', logsPullBtn));
+    const logsSaveAsBtn = document.getElementById('btn-logs-save-as');
+    logsSaveAsBtn?.addEventListener('click', () => void handleLogDownload('saveAs', logsSaveAsBtn));
+    document.getElementById('btn-logs-open-pulled')?.addEventListener('click', async () => {
+      try {
+        await window.gsm.openFolder({ kind: 'remoteLogs', profileId: G.state.activeProfileId || undefined });
+      } catch (err) {
+        G.showToast(G.translateError(err), 'error');
+      }
+    });
   }
 
   Object.assign(G, { refreshFilesTab, wireFilesEvents });

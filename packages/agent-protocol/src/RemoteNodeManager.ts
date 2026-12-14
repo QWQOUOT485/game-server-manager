@@ -506,6 +506,52 @@ export class RemoteNodeManager {
     );
   }
 
+  async downloadLogFile(
+    nodeId: string,
+    profileId: string,
+    filePath: string
+  ): Promise<{ fileName: string; buffer: Buffer }> {
+    const rt = this.nodes.get(nodeId);
+    if (!rt) throw new Error(`找不到遠端機台: ${nodeId}`);
+    if (rt.state === 'auth_failed') {
+      throw new Error(rt.lastError || '配對金鑰驗證失敗，請重新配對');
+    }
+    const urlPath = `/api/v1/servers/${encodeURIComponent(profileId)}/logs/download`;
+    const body = { filePath };
+    const start = Date.now();
+    const res = await fetch(`http://${formatHostForUrl(rt.config.host)}:${rt.config.port}${urlPath}`, {
+      method: 'POST',
+      headers: {
+        ...this.buildAuthHeaders(rt.config.pairingKey, 'POST', urlPath),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(60_000),
+    });
+    rt.latencyMs = Math.max(1, Date.now() - start);
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(data.error || `遠端機台回應錯誤 (HTTP ${res.status})`);
+    }
+    const arrBuf = await res.arrayBuffer();
+    if (arrBuf.byteLength > 25 * 1024 * 1024) {
+      throw new Error('日誌檔案過大（超過 25 MB 傳輸上限）');
+    }
+    let fileName = '';
+    const hdr = res.headers.get('x-gsm-filename') || '';
+    if (hdr) {
+      try {
+        fileName = path.basename(decodeURIComponent(hdr));
+      } catch {
+        fileName = '';
+      }
+    }
+    if (!fileName) {
+      fileName = path.basename(filePath) || 'server.log';
+    }
+    return { fileName, buffer: Buffer.from(arrBuf) };
+  }
+
   async getTelemetry(
     nodeId: string,
     profileId: string,

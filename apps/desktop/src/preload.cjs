@@ -61,6 +61,9 @@ contextBridge.exposeInMainWorld('gsm', {
   listLogFiles: (profileId) => ipcRenderer.invoke('gsm:listLogFiles', profileId),
   readLogFile: (profileId, filePath, opts) =>
     ipcRenderer.invoke('gsm:readLogFile', profileId, filePath, opts),
+  downloadLogFile: (profileId, filePath, mode) =>
+    ipcRenderer.invoke('gsm:downloadLogFile', profileId, filePath, mode),
+  pullLatestLog: (profileId) => ipcRenderer.invoke('gsm:pullLatestLog', profileId),
 
   // Telemetry & SteamCMD
   getMetricsHistory: (profileId, rangeHours) =>

@@ -19,6 +19,7 @@ import {
   loadGlobalConfig,
   normalizeLocaleSetting,
   readLogFile,
+  readRawLogFileBytes,
   readServerProperties,
   resolveLocale,
   sanitizeDiscordEmbedTheme,
@@ -137,6 +138,49 @@ function buildPlayerCommand(action: PlayerActionKind, playerName: string, reason
     default:
       throw new Error(`不支援的操作: ${String(action)}`);
   }
+}
+
+function sanitizePathSegment(raw: string, fallback: string): string {
+  const cleaned = String(raw || '')
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/^\.+|\.+$/g, '')
+    .slice(0, 80);
+  if (!cleaned || cleaned === '.' || cleaned === '..') return fallback;
+  return cleaned;
+}
+
+function formatLocalLogStamp(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
+}
+
+function resolvePulledLogsDir(
+  rootDir: string,
+  remoteNodes: RemoteNodeManager,
+  profileId?: string
+): string {
+  const base = path.join(rootDir, 'remote-logs');
+  if (!profileId) return base;
+  const remote = parseRemoteServerId(profileId);
+  if (remote) {
+    const nodeLabel =
+      remoteNodes.getNodeStatuses().find((n) => n.id === remote.nodeId)?.name || remote.nodeId;
+    return path.join(
+      base,
+      sanitizePathSegment(nodeLabel, remote.nodeId),
+      sanitizePathSegment(remote.profileId, 'server')
+    );
+  }
+  return path.join(base, 'local', sanitizePathSegment(profileId, 'server'));
+}
+
+function buildPulledLogFilename(rawName: string): string {
+  const safe = sanitizePathSegment(path.basename(rawName || 'server.log'), 'server.log');
+  if (safe.toLowerCase() === 'latest.log') {
+    return `latest_${formatLocalLogStamp()}.log`;
+  }
+  return safe;
 }
 
 export function registerIpcHandlers(deps: IpcDeps): void {
@@ -300,7 +344,10 @@ export function registerIpcHandlers(deps: IpcDeps): void {
 
   ipcMain.handle(
     'gsm:openFolder',
-    async (_evt, target: { kind: 'root' | 'backups' | 'mods'; profileId?: string } | string) => {
+    async (
+      _evt,
+      target: { kind: 'root' | 'backups' | 'mods' | 'remoteLogs'; profileId?: string } | string
+    ) => {
       let resolved = '';
       if (target && typeof target === 'object') {
         if (target.kind === 'root') {
@@ -310,13 +357,16 @@ export function registerIpcHandlers(deps: IpcDeps): void {
           const profile = manager.getProfile(target.profileId);
           if (!profile) return false;
           resolved =
-            profile.backup?.outputDir?.trim() || path.join(rootDir, 'backups', profile.id);
+            manager.backups.resolveOutputDir(profile) || path.join(rootDir, 'backups', profile.id);
           fs.mkdirSync(resolved, { recursive: true });
         } else if (target.kind === 'mods' && target.profileId) {
           if (parseRemoteServerId(target.profileId)) return false;
           const profile = manager.getProfile(target.profileId);
           if (!profile?.launch?.workingDir) return false;
           resolved = path.join(profile.launch.workingDir, 'mods');
+          fs.mkdirSync(resolved, { recursive: true });
+        } else if (target.kind === 'remoteLogs') {
+          resolved = resolvePulledLogsDir(rootDir, remoteNodes, target.profileId);
           fs.mkdirSync(resolved, { recursive: true });
         }
       }
@@ -647,6 +697,149 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       return readLogFile(filePath, allowedDirs, opts);
     }
   );
+
+  ipcMain.handle(
+    'gsm:downloadLogFile',
+    async (
+      _evt,
+      profileId: string,
+      filePath: string,
+      mode: 'auto' | 'saveAs' = 'auto'
+    ) => {
+      const remote = parseRemoteServerId(profileId);
+      let fileName = '';
+      let buffer: Buffer;
+      if (remote) {
+        const res = await remoteNodes.downloadLogFile(remote.nodeId, remote.profileId, filePath);
+        fileName = res.fileName;
+        buffer = res.buffer;
+      } else {
+        const profile = manager.getProfile(profileId);
+        if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
+        const crashLogsDir = loadGlobalConfig(rootDir).crashLogsDir;
+        const allowedDirs = [
+          path.join(profile.launch.workingDir, 'logs'),
+          path.join(profile.launch.workingDir, 'crash-reports'),
+          crashLogsDir,
+        ].filter(Boolean);
+        const raw = readRawLogFileBytes(filePath, allowedDirs);
+        fileName = raw.fileName;
+        buffer = raw.buffer;
+      }
+
+      const safeName = sanitizePathSegment(path.basename(fileName || 'server.log'), 'server.log');
+      if (mode === 'saveAs') {
+        const res = await dialog.showSaveDialog({
+          title:
+            deps.getActiveLocale?.() === 'en' ? 'Save Log File' : '另存伺服器日誌檔案',
+          defaultPath: path.join(resolvePulledLogsDir(rootDir, remoteNodes, profileId), safeName),
+        });
+        if (res.canceled || !res.filePath) {
+          return { canceled: true };
+        }
+        fs.mkdirSync(path.dirname(res.filePath), { recursive: true });
+        fs.writeFileSync(res.filePath, buffer);
+        return {
+          canceled: false,
+          savedPath: res.filePath,
+          dirPath: path.dirname(res.filePath),
+          fileName: path.basename(res.filePath),
+          sizeBytes: buffer.byteLength,
+        };
+      }
+
+      const dirPath = resolvePulledLogsDir(rootDir, remoteNodes, profileId);
+      fs.mkdirSync(dirPath, { recursive: true });
+      const outName = buildPulledLogFilename(safeName);
+      const savedPath = path.join(dirPath, outName);
+      fs.writeFileSync(savedPath, buffer);
+      return {
+        canceled: false,
+        savedPath,
+        dirPath,
+        fileName: outName,
+        sizeBytes: buffer.byteLength,
+      };
+    }
+  );
+
+  ipcMain.handle('gsm:pullLatestLog', async (_evt, profileId: string) => {
+    const remote = parseRemoteServerId(profileId);
+    let files: Array<{ name: string; filePath: string }> = [];
+    if (remote) {
+      files = (await remoteNodes.listLogFiles(remote.nodeId, remote.profileId)) as Array<{
+        name: string;
+        filePath: string;
+      }>;
+    } else {
+      const profile = manager.getProfile(profileId);
+      if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
+      const crashLogsDir = loadGlobalConfig(rootDir).crashLogsDir;
+      files = listLogFiles(profile.launch.workingDir, crashLogsDir);
+    }
+
+    const dirPath = resolvePulledLogsDir(rootDir, remoteNodes, profileId);
+    fs.mkdirSync(dirPath, { recursive: true });
+
+    const preferred =
+      files.find((f) => String(f.name || '').toLowerCase() === 'latest.log') ||
+      files.find((f) => /\.(log|txt)$/i.test(String(f.name || ''))) ||
+      files[0];
+
+    if (preferred?.filePath) {
+      let fileName = '';
+      let buffer: Buffer;
+      if (remote) {
+        const res = await remoteNodes.downloadLogFile(
+          remote.nodeId,
+          remote.profileId,
+          preferred.filePath
+        );
+        fileName = res.fileName;
+        buffer = res.buffer;
+      } else {
+        const profile = manager.getProfile(profileId)!;
+        const crashLogsDir = loadGlobalConfig(rootDir).crashLogsDir;
+        const allowedDirs = [
+          path.join(profile.launch.workingDir, 'logs'),
+          path.join(profile.launch.workingDir, 'crash-reports'),
+          crashLogsDir,
+        ].filter(Boolean);
+        const raw = readRawLogFileBytes(preferred.filePath, allowedDirs);
+        fileName = raw.fileName;
+        buffer = raw.buffer;
+      }
+      const outName = buildPulledLogFilename(fileName || preferred.name);
+      const savedPath = path.join(dirPath, outName);
+      fs.writeFileSync(savedPath, buffer);
+      return {
+        savedPath,
+        dirPath,
+        fileName: outName,
+        sizeBytes: buffer.byteLength,
+        source: 'file' as const,
+      };
+    }
+
+    const history = remote
+      ? await remoteNodes.getConsoleHistory(remote.nodeId, remote.profileId)
+      : manager.getConsoleHistory(profileId);
+    if (!history || history.length === 0) {
+      throw new Error('目前尚無可拉回的日誌檔案或主控台紀錄');
+    }
+    const text = history.map((e) => `[${e.timestamp}] [${e.level}] ${e.line}`).join('\n') + '\n';
+    const buffer = Buffer.from(text, 'utf-8');
+    const outName = `console_${formatLocalLogStamp()}.log`;
+    const savedPath = path.join(dirPath, outName);
+    fs.writeFileSync(savedPath, buffer);
+    return {
+      savedPath,
+      dirPath,
+      fileName: outName,
+      sizeBytes: buffer.byteLength,
+      source: 'console' as const,
+    };
+  });
 
   // ---- Telemetry & Player Stats ----
   ipcMain.handle('gsm:getMetricsHistory', async (_evt, profileId: string, rangeHours: 1 | 24 = 1) => {

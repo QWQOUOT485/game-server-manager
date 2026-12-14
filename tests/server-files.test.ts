@@ -9,6 +9,7 @@ import {
   listLogFiles,
   listMods,
   readLogFile,
+  readRawLogFileBytes,
   readServerProperties,
   toggleMod,
   writeServerProperties,
@@ -140,6 +141,15 @@ describe('ServerFilesManager', () => {
     const gzView = readLogFile(gzLog, allowedDirs, { search: 'NullPointer' });
     expect(gzView.content).toContain('Exception: NullPointer');
 
+    const rawPlain = readRawLogFileBytes(latestLog, allowedDirs);
+    expect(rawPlain.fileName).toBe('latest.log');
+    expect(rawPlain.buffer.toString('utf-8')).toContain('Failed to bind to port');
+
+    const rawGz = readRawLogFileBytes(gzLog, allowedDirs);
+    expect(rawGz.fileName).toBe('2026-12-12.log.gz');
+    expect(zlib.gunzipSync(rawGz.buffer).toString('utf-8')).toContain('NullPointer');
+
     expect(() => readLogFile(outsideSecret, allowedDirs)).toThrow();
+    expect(() => readRawLogFileBytes(outsideSecret, allowedDirs)).toThrow();
   });
 });

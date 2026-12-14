@@ -20,6 +20,16 @@ function makeBackupFileRegex(profileId: string): RegExp {
   );
 }
 
+function isDriveRootAvailable(targetPath: string): boolean {
+  if (process.platform !== 'win32') return true;
+  const abs = path.resolve(targetPath);
+  if (/^[a-zA-Z]:[\\/]/.test(abs)) {
+    const root = path.parse(abs).root;
+    return Boolean(root) && fs.existsSync(root);
+  }
+  return true;
+}
+
 export class BackupManager {
   private readonly activeBackups = new Set<string>();
 
@@ -27,7 +37,16 @@ export class BackupManager {
 
   resolveOutputDir(profile: ServerProfile): string {
     const configured = profile.backup.outputDir?.trim();
-    if (configured) return configured;
+    if (configured) {
+      if (!this.defaultBackupRoot || isDriveRootAvailable(configured)) {
+        return configured;
+      }
+      const fallback = path.join(this.defaultBackupRoot, profile.id);
+      console.warn(
+        `[BackupManager] Configured outputDir "${configured}" references an unavailable drive on this host; falling back to "${fallback}".`
+      );
+      return fallback;
+    }
     if (this.defaultBackupRoot) {
       return path.join(this.defaultBackupRoot, profile.id);
     }
@@ -190,12 +209,22 @@ function zipSources(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const output = fs.createWriteStream(outputZipPath);
-    const archive = archiver('zip', { zlib: { level: 5 } });
+    const archive = archiver('zip', { zlib: { level: 1 } });
     let failed = false;
+    const STALL_TIMEOUT_MS = 120_000;
+    let stallTimer: NodeJS.Timeout | null = null;
+
+    const clearStallTimer = () => {
+      if (stallTimer) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+    };
 
     const fail = (err: unknown) => {
       if (failed) return;
       failed = true;
+      clearStallTimer();
       try {
         archive.abort();
       } catch {
@@ -210,7 +239,21 @@ function zipSources(
       }
     };
 
+    const resetStallTimer = () => {
+      clearStallTimer();
+      stallTimer = setTimeout(() => {
+        fail(new Error('備份壓縮長時間無回應，可能因檔案被鎖定，已中止備份'));
+      }, STALL_TIMEOUT_MS);
+      stallTimer.unref?.();
+    };
+
+    resetStallTimer();
+    archive.on('progress', resetStallTimer);
+    archive.on('entry', resetStallTimer);
+    output.on('drain', resetStallTimer);
+
     output.on('close', () => {
+      clearStallTimer();
       if (!failed) resolve();
     });
     output.on('error', fail);
@@ -226,13 +269,13 @@ function zipSources(
     try {
       for (const src of sources) {
         if (src.isDir) {
-          // 忽略 session.lock 避免 Windows 鎖檔造成備份中斷
+          // 忽略 lock 鎖檔避免 Windows 鎖檔造成備份中斷或卡死
           archive.glob(
             '**/*',
             {
               cwd: src.absPath,
               dot: true,
-              ignore: ['**/session.lock', 'session.lock'],
+              ignore: ['**/session.lock', 'session.lock', '**/*.lock', '**/*.lck'],
             },
             { prefix: src.archiveName }
           );

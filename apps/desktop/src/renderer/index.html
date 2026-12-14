@@ -138,6 +138,7 @@
               <label class="checkbox-inline">
                 <input type="checkbox" id="console-autoscroll" checked /> <span data-i18n="console.autoscroll">自動捲動</span>
               </label>
+              <button type="button" id="btn-console-pull-log" class="btn-ghost-sm" data-i18n="console.pullLog">傳回主電腦 Log</button>
               <button id="btn-console-clear" class="btn-ghost-sm" data-i18n="console.clear">清空畫面</button>
             </div>
           </div>
@@ -377,6 +378,9 @@
               </label>
               <button type="button" id="btn-logs-refresh" class="btn btn-secondary" data-i18n="files.reread">重讀</button>
               <button type="button" id="btn-logs-copy-errors" class="btn btn-info" data-i18n="files.copyErrors">複製錯誤摘要</button>
+              <button type="button" id="btn-logs-pull" class="btn btn-primary" data-i18n="files.pullLog">傳回主電腦</button>
+              <button type="button" id="btn-logs-save-as" class="btn btn-secondary" data-i18n="files.saveLogAs">另存日誌</button>
+              <button type="button" id="btn-logs-open-pulled" class="btn btn-secondary" data-i18n="files.openPulledLogs">已收日誌夾</button>
             </div>
             <div class="muted" id="logs-meta" data-i18n="files.logsSelectHint">請選擇日誌檔案</div>
             <pre id="logs-viewer" class="logs-viewer"></pre>
@@ -398,6 +402,8 @@
                 <button type="button" class="subtab" data-range="24" data-i18n="tel.range24h">近 24 小時</button>
               </div>
               <button type="button" id="btn-telemetry-refresh" class="btn btn-secondary" data-i18n="tel.refresh">重新整理</button>
+              <button type="button" id="btn-telemetry-pull-log" class="btn btn-info" data-i18n="tel.pullLog">拉回最新 Log</button>
+              <button type="button" id="btn-telemetry-open-logs" class="btn btn-secondary" data-i18n="tel.openPulledLogs">已收日誌夾</button>
             </div>
           </div>
 
@@ -568,7 +574,7 @@
           <label class="field">
             <span data-i18n="pf.adapter">遊戲適配器 (Adapter)</span>
             <select id="pf-adapter">
-              <option value="minecraft">Minecraft (Java / Fabric / Forge / Cobblemon)</option>
+              <option value="minecraft">Minecraft (Java / Fabric / Forge / NeoForge / Paper)</option>
               <option value="palworld">Palworld</option>
               <option value="terraria">Terraria</option>
               <option value="valheim">Valheim</option>

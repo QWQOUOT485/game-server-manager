@@ -163,6 +163,33 @@
     document.getElementById('btn-telemetry-refresh')?.addEventListener('click', () => {
       void refreshTelemetryTab();
     });
+
+    const pullLogBtn = document.getElementById('btn-telemetry-pull-log');
+    pullLogBtn?.addEventListener('click', async () => {
+      const id = G.state.activeProfileId;
+      if (!id) {
+        G.showToast(G.t('common.selectServer'), 'info');
+        return;
+      }
+      pullLogBtn.disabled = true;
+      try {
+        G.showToast(G.t('files.logPulling'));
+        const res = await window.gsm.pullLatestLog(id);
+        G.showToast(G.t('files.logPulled', { name: res.fileName, dir: res.dirPath }), 'success');
+      } catch (err) {
+        G.showToast(G.t('files.logPullFail', { err: G.translateError(err) }), 'error');
+      } finally {
+        pullLogBtn.disabled = false;
+      }
+    });
+
+    document.getElementById('btn-telemetry-open-logs')?.addEventListener('click', async () => {
+      try {
+        await window.gsm.openFolder({ kind: 'remoteLogs', profileId: G.state.activeProfileId || undefined });
+      } catch (err) {
+        G.showToast(G.translateError(err), 'error');
+      }
+    });
   }
 
   Object.assign(G, { refreshTelemetryTab, wireTelemetryEvents });

@@ -39,12 +39,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +68,7 @@ import com.gsm.mobile.data.EndpointMode
 import com.gsm.mobile.data.PairingProbeOutcome
 import com.gsm.mobile.data.SavedNode
 import com.gsm.mobile.ui.theme.GsmColors
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -74,6 +78,7 @@ fun NodesScreen(
     nodes: List<SavedNode>,
     activeNodeId: String?,
     canGoBack: Boolean,
+    messages: SharedFlow<String>,
     onBack: () -> Unit,
     onSelectNode: (String) -> Unit,
     onDeleteNode: (String) -> Unit,
@@ -81,12 +86,20 @@ fun NodesScreen(
     onSaveNode: (SavedNode) -> Unit,
     onCheckUpdates: () -> Unit,
 ) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(messages) {
+        messages.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
     var editingNode by remember { mutableStateOf<SavedNode?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<SavedNode?>(null) }
 
     Scaffold(
         containerColor = GsmColors.Background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(

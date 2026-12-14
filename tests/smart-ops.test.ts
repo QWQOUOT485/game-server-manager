@@ -194,4 +194,51 @@ describe('SmartOpsGuard & Discord alerts', () => {
       guard.stop();
     }
   });
+
+  it('BUG-19: emits memory alert even when probeError occurs with idleShutdownMin > 0', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsm-ops-probe-mem-'));
+    tempDirs.push(dir);
+    const manager = new ServerManager(loadGlobalConfig(dir));
+    manager.upsertProfile(
+      validateProfile({
+        id: 'cobble-mem',
+        name: 'Cobblemon Mem',
+        adapter: 'minecraft',
+        launch: { workingDir: dir, executable: 'java', args: [] },
+        smartOps: {
+          autoRestartOnCrash: false,
+          maxCrashRestarts: 3,
+          crashWindowMin: 10,
+          idleShutdownMin: 5,
+          allowDiscordWakeStart: false,
+          alertMemoryThresholdMB: 8000,
+          alertLatencyThresholdMs: 0,
+          alertDiskMinFreeGB: 0,
+        },
+      })
+    );
+
+    const alerts: ServerAlertEvent[] = [];
+    manager.events.on('server:alert', (a) => alerts.push(a));
+    const guard = new SmartOpsGuard(manager, { nowFn: () => 2_000_000 });
+    guard.start();
+
+    try {
+      manager.events.emit('server:snapshotUpdated', {
+        profileId: 'cobble-mem',
+        name: 'Cobblemon Mem',
+        adapter: 'minecraft',
+        state: 'online',
+        managedByApp: true,
+        players: [],
+        playerCount: 0,
+        metrics: { memoryMB: 9000 },
+        probeError: 'temporary timeout',
+        checkedAt: new Date(2_000_000).toISOString(),
+      });
+      expect(alerts.some((a) => a.kind === 'memory')).toBe(true);
+    } finally {
+      guard.stop();
+    }
+  });
 });

@@ -200,37 +200,36 @@ export class SmartOpsGuard {
 
     // 1. 無人自動休眠關服（探測失敗時不累計閒置時間，保留既有計時不歸零）
     if (ops.idleShutdownMin > 0 && snap.state === 'online' && snap.managedByApp) {
-      if (snap.probeError) {
-        return;
-      }
-      if ((snap.playerCount || 0) === 0) {
-        const since = this.idleSince.get(profile.id);
-        if (since === undefined) {
-          this.idleSince.set(profile.id, now);
+      if (!snap.probeError) {
+        if ((snap.playerCount || 0) === 0) {
+          const since = this.idleSince.get(profile.id);
+          if (since === undefined) {
+            this.idleSince.set(profile.id, now);
+            this.idleTriggered.delete(profile.id);
+          } else if (!this.idleTriggered.has(profile.id) && now - since >= ops.idleShutdownMin * 60_000) {
+            this.idleTriggered.add(profile.id);
+            this.emitAlert(
+              profile,
+              'idle-shutdown',
+              'info',
+              `已連續 ${ops.idleShutdownMin} 分鐘無人上線，正在執行自動存檔與休眠關服。`,
+              false
+            );
+            void this.manager
+              .stopServer(profile.id, {
+                countdownSec: 30,
+                message: '連續無人上線，伺服器即將自動休眠關服',
+                isRestart: false,
+              })
+              .catch(() => {
+                this.idleTriggered.delete(profile.id);
+                this.idleSince.set(profile.id, this.nowFn());
+              });
+          }
+        } else {
+          this.idleSince.delete(profile.id);
           this.idleTriggered.delete(profile.id);
-        } else if (!this.idleTriggered.has(profile.id) && now - since >= ops.idleShutdownMin * 60_000) {
-          this.idleTriggered.add(profile.id);
-          this.emitAlert(
-            profile,
-            'idle-shutdown',
-            'info',
-            `已連續 ${ops.idleShutdownMin} 分鐘無人上線，正在執行自動存檔與休眠關服。`,
-            false
-          );
-          void this.manager
-            .stopServer(profile.id, {
-              countdownSec: 30,
-              message: '連續無人上線，伺服器即將自動休眠關服',
-              isRestart: false,
-            })
-            .catch(() => {
-              this.idleTriggered.delete(profile.id);
-              this.idleSince.set(profile.id, this.nowFn());
-            });
         }
-      } else {
-        this.idleSince.delete(profile.id);
-        this.idleTriggered.delete(profile.id);
       }
     } else {
       this.idleSince.delete(profile.id);

@@ -34,6 +34,7 @@ import {
 } from '@gsm/core';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const AGENT_UPDATE_LOG_FILE = 'gsm-last-update-agent.log';
 
 function isDirWritable(dir: string): boolean {
   try {
@@ -393,7 +394,7 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
   if (isQuitting) return;
   isQuitting = true;
 
-  const logFile = path.join(app.getPath('temp'), 'gsm-last-update.log');
+  const logFile = path.join(app.getPath('temp'), AGENT_UPDATE_LOG_FILE);
   const writeNodeLog = (msg: string) => {
     try {
       fs.appendFileSync(logFile, `[${new Date().toISOString()}] [Node] ${msg}\r\n`, 'utf-8');
@@ -456,7 +457,7 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
       relaunchExe: exePath,
       runningExeDir: targetPath,
       workDir: path.dirname(downloaded.filePath),
-      logFileName: 'gsm-last-update-agent.log',
+      logFileName: AGENT_UPDATE_LOG_FILE,
     });
     writeNodeLog(`Background updater verified started via launcher=${launcher}`);
 
@@ -644,7 +645,7 @@ function registerIpc(): void {
     installMode: app.isPackaged ? 'unpacked' : 'dev',
     lastCheck: latestUpdateCheck,
     hasRunningServers: manager.hasRunningManagedServers(),
-    logPath: path.join(app.getPath('temp'), 'gsm-last-update.log'),
+    logPath: path.join(app.getPath('temp'), AGENT_UPDATE_LOG_FILE),
   }));
   ipcMain.handle('agent:checkUpdate', async () => {
     try {
@@ -684,14 +685,9 @@ function registerIpc(): void {
     return true;
   });
   ipcMain.handle('agent:openUpdateLog', async () => {
-    const agentLogPath = path.join(app.getPath('temp'), 'gsm-last-update-agent.log');
+    const agentLogPath = path.join(app.getPath('temp'), AGENT_UPDATE_LOG_FILE);
     if (fs.existsSync(agentLogPath)) {
       await shell.openPath(agentLogPath);
-      return true;
-    }
-    const logPath = path.join(app.getPath('temp'), 'gsm-last-update.log');
-    if (fs.existsSync(logPath)) {
-      await shell.openPath(logPath);
       return true;
     }
     await shell.openPath(app.getPath('temp'));

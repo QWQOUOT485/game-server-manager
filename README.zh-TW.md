@@ -100,6 +100,23 @@ game-server-manager/
 
 ---
 
+## 隱私與資料安全聲明
+
+Game Server Manager 是一套**自架（Self-hosted）工具**，開發者**沒有**架設任何雲端後台、帳號系統或中轉伺服器。
+
+- **不收集任何使用資料**：程式不包含任何統計或遙測回傳，你的伺服器資訊、後台日誌、指令、玩家名單與各種金鑰都**不會**傳送給開發者。
+- **只在你自己的裝置之間直連**：主控端 ↔ Agent（以及規劃中的 Android App）都是透過你的區網或你自己的路由器**直接連線**，流量不會經過本專案的任何第三方伺服器。
+- **機密資料只存在你的電腦**：配對金鑰、節點指紋（以及規劃中的 TLS 憑證）皆於本機生成；Windows 上 `.env` 內的敏感值（`DISCORD_TOKEN`、`AGENT_PAIRING_KEY`、RCON/REST 密碼）會以 DPAPI 加密保存。
+- **程式僅有的對外連線**：
+  - `api.github.com` / `github.com`：從本 Repo 的 GitHub Releases 檢查與下載更新（下載後以 `SHA256SUMS.txt` 校驗；可用 `AUTO_CHECK_UPDATES=false` 關閉自動檢查）。
+  - `discord.com`：**僅在你自行啟用** Discord 機器人並填入自己的 Bot Token 時才會連線。
+  - 你自己設定的遊戲伺服器（狀態探測、RCON、Palworld REST API）與 SteamCMD。
+- **完全可稽核**：全部原始碼都公開在本 Repo，你可以自行檢查，或不使用預先打包的版本、直接從原始碼自行編譯。
+
+> **使用者須自行留意**：請妥善保管配對金鑰，且切勿將未加密的 HTTP Port `3456` 直接對公網開放。
+
+---
+
 ## AI 協作與開發聲明
 
 本專案於開發過程中**搭配 AI 協作生成與輔助維護**：

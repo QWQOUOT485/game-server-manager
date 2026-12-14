@@ -85,6 +85,23 @@ game-server-manager/
 
 ---
 
+## Privacy & Data Security
+
+Game Server Manager is a **self-hosted tool**. The maintainer runs no cloud backend, account system, or relay server.
+
+- **No telemetry or analytics**: The apps do not collect usage data and never send your server info, console logs, commands, players, or credentials to the maintainer.
+- **Direct connections only**: Master ↔ Agent (and the planned Android app) connect directly between **your own devices** over your LAN or your own router. No traffic passes through any third-party server operated by this project.
+- **Secrets stay on your machine**: Pairing keys, node fingerprints, and (planned) TLS certificates are generated locally. On Windows, sensitive `.env` values (`DISCORD_TOKEN`, `AGENT_PAIRING_KEY`, RCON/REST passwords) are encrypted with DPAPI.
+- **The only outbound connections** are:
+  - `api.github.com` / `github.com` — checking for and downloading app updates from this repository's GitHub Releases (verified against `SHA256SUMS.txt`; can be disabled with `AUTO_CHECK_UPDATES=false`).
+  - `discord.com` — only if **you** enable the Discord bot with your own bot token.
+  - Your own game servers (status probes, RCON, Palworld REST API) and SteamCMD, when you configure them.
+- **Fully auditable**: The entire source code is public in this repository. You can review it or build it yourself instead of using the prebuilt releases.
+
+> **Your responsibility**: Keep your pairing key private, and never expose plaintext HTTP port `3456` directly to the internet.
+
+---
+
 ## AI Collaboration Disclosure
 
 This project is developed and maintained in collaboration with AI:

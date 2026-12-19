@@ -168,4 +168,21 @@
 - [ ] **Stage 10.4：雙語完善、配對體驗優化與 APK 打包（Polish & Release APK）**
   - [ ] 補齊繁中／英文雙語介面（已完成 `values/` 與 `values-zh-rTW/` 資源及 Debug APK 建置），評估加入配對 QR Code（與桌面／Agent 連動）與可選區網自動探索，建立簽章 Release APK 發布流程。
 
+---
+
+## Phase 11：通用遠端模組上傳與視覺化玩家模組同步（規劃中）
+**目標**：補齊主控端（Master）直接上傳與管理遠端 Agent 電腦跨遊戲模組的能力，並內建權限隔離的唯讀模組同步通道（Modrinth 官方 CDN 優先 + GSM 主機／Hub 串流兜底），搭配極簡視覺化「玩家同步小視窗」（`apps/mod-sync`），避免誤刪玩家自裝模組且大幅節省服主上傳頻寬。完整架構請見 [MOD_SYNC_ARCHITECTURE.zh-TW.md](./MOD_SYNC_ARCHITECTURE.zh-TW.md)。
+
+- [ ] **Stage 11.1：跨遊戲通用模組管理與 Master → Agent 遠端上傳**
+  - [ ] 擴充 `ServerFilesManager` 支援各遊戲預設目錄／副檔名與 `modSettings` 自訂、`SHA-256` 雜湊與元資料解析（`fabric.mod.json` / `mods.toml` / `info.json`）。
+  - [ ] 新增 `POST /api/v1/servers/:id/mods/upload`（HMAC、大小上限、暫存檔原子寫入、`securityLock` 防護），解除桌面端遠端上傳限制。
+- [ ] **Stage 11.2：唯讀同步端點、三態標籤與 Modrinth CDN 反查快取**
+  - [ ] 實作各伺服器獨立唯讀 `syncToken`、三態分發標籤（`required` / `server-only` / `optional` 與自動偵測提示）、`/sync/v1/:profileId/*` 端點與權限隔離。
+  - [ ] 加入 Modrinth `SHA-512` 批次反查快取、Master Hub 透明串流代理，以及桌面端一鍵複製 `GSM-SYNC:` 邀請碼。
+- [ ] **Stage 11.3：視覺化玩家同步小視窗（`apps/mod-sync`）**
+  - [ ] 建立雙語免安裝獨立 GUI，支援多伺服器記憶、TOFU 憑證指紋鎖定與視覺化差異預覽（新增／更新／移除／選裝／保留）。
+  - [ ] 實作 `.gsm-sync-state.json` 非破壞性狀態追蹤、雙軌下載器（CDN 優先 + 主機兜底 + SHA-256 校驗 + 檔案鎖定提示）與 `--headless` CLI 預留介面。
+- [ ] **Stage 11.4：Discord 模組更新公告、測試與封裝整合**
+  - [ ] 選配一鍵發送「📦 模組更新清單」Embed 至 Discord 公告頻道，補齊 Vitest 測試與 `GSM-ModSync-<ver>-win-x64.zip` 打包整合。
+
 > **備註**：AI 客服模組目前不列入實作排程，架構層已保留事件匯流排與介面擴充點，未來若有需要可作為獨立套件外掛加入。

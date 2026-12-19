@@ -56,3 +56,11 @@ This project is delivered incrementally so every phase remains independently run
 - [x] **Stage 10.2**: Node Pairing & Multi-Host UI (LAN + WAN Public IP/DDNS dual-address fallback + TOFU cert/node fingerprint check) and Server Control Cards (4-state status, latency/players, Start, Safe Stop confirmation, Restart, Save)
 - [x] **Stage 10.3**: Live Console & Command Bar UI (history load, real-time SSE stream, auto-scroll/pause, level coloring, command input, recent command history, and quick-command chips)
 - [ ] **Stage 10.4**: Bilingual (`en` / `zh-TW`) polish (completed in `values/` & `values-zh-rTW/` + Debug APK), optional QR code pairing / LAN discovery, and signed Release APK build pipeline
+
+## Phase 11: Universal Remote Mod Upload & Visual Player Mod Sync (Planned)
+**Goal**: Enable direct Master → Agent cross-game mod uploads and provide a built-in, read-only, dual-track (Modrinth CDN first + GSM Host fallback) mod sync channel paired with a standalone visual Player Mod Sync window (`apps/mod-sync`). Full architecture in [MOD_SYNC_ARCHITECTURE.md](./MOD_SYNC_ARCHITECTURE.md).
+
+- [ ] **Stage 11.1**: Cross-game `ServerFilesManager` defaults + custom `modSettings`, metadata parser (`fabric.mod.json` / `mods.toml` / `info.json`) + `SHA-256` hashing, `POST /api/v1/servers/:id/mods/upload` (HMAC, size limit, atomic rename, `securityLock`), and Desktop remote upload UI
+- [ ] **Stage 11.2**: Per-server read-only `syncToken`, 3-state distribution tags (`required` / `server-only` / `optional` with auto-detection hints), `/sync/v1/:profileId/*` endpoints, cached Modrinth `SHA-512` batch lookup, Master Hub stream proxy, and `GSM-SYNC:` invite code export
+- [ ] **Stage 11.3**: Standalone bilingual visual Player Mod Sync window (`apps/mod-sync`) with diff preview (add/update/remove/optional/keep), `.gsm-sync-state.json` non-destructive tracking, dual-track downloads with TOFU TLS pinning, file-lock warnings, and `--headless` CLI hook
+- [ ] **Stage 11.4**: Optional one-click Discord mod-update announcement Embed, comprehensive Vitest coverage, and `GSM-ModSync-<ver>-win-x64.zip` packaging integration

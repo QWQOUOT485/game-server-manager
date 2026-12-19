@@ -120,6 +120,22 @@ describe('i18n engine & bilingual parity', () => {
     const aEn = Object.keys(agentCtx.window.GSM_AGENT_I18N?.DICTS.en ?? {}).sort();
     expect(aZh.length).toBeGreaterThan(50);
     expect(aEn).toEqual(aZh);
+
+    const modSyncCode = fs.readFileSync(
+      path.join(root, 'apps', 'mod-sync', 'src', 'renderer', 'i18n.js'),
+      'utf-8'
+    );
+    const modSyncCtx = {
+      window: {} as { GSM_SYNC_I18N?: { DICTS: Record<string, Record<string, string>> } },
+      localStorage: { getItem: () => null, setItem: () => {} },
+      navigator: { language: 'en-US' },
+      document: { documentElement: { lang: '' }, title: '', querySelectorAll: () => [], getElementById: () => null },
+    };
+    vm.runInNewContext(modSyncCode, modSyncCtx);
+    const sZh = Object.keys(modSyncCtx.window.GSM_SYNC_I18N?.DICTS['zh-TW'] ?? {}).sort();
+    const sEn = Object.keys(modSyncCtx.window.GSM_SYNC_I18N?.DICTS.en ?? {}).sort();
+    expect(sZh.length).toBeGreaterThan(25);
+    expect(sEn).toEqual(sZh);
   });
 
   it('guarantees zero missing data-i18n keys and zero CJK leaks in English HTML & renderer JS', () => {
@@ -226,6 +242,25 @@ describe('i18n engine & bilingual parity', () => {
       'Agent index.html'
     );
 
+    const modSyncCode = fs.readFileSync(
+      path.join(root, 'apps', 'mod-sync', 'src', 'renderer', 'i18n.js'),
+      'utf-8'
+    );
+    const modSyncCtx = {
+      window: {} as { GSM_SYNC_I18N?: { DICTS: Record<string, Record<string, string>> } },
+      localStorage: { getItem: () => null, setItem: () => {} },
+      navigator: { language: 'en-US' },
+      document: { documentElement: { lang: '' }, title: '', querySelectorAll: () => [], getElementById: () => null },
+    };
+    vm.runInNewContext(modSyncCode, modSyncCtx);
+    const modSyncDicts = modSyncCtx.window.GSM_SYNC_I18N!.DICTS;
+    checkHtml(
+      path.join(root, 'apps', 'mod-sync', 'src', 'renderer', 'index.html'),
+      modSyncDicts['zh-TW'],
+      modSyncDicts.en,
+      'ModSync index.html'
+    );
+
     // 3. Zero hardcoded CJK in non-locale renderer JS files
     const desktopJsDir = path.join(root, 'apps', 'desktop', 'src', 'renderer', 'js');
     const jsFiles = fs
@@ -233,6 +268,7 @@ describe('i18n engine & bilingual parity', () => {
       .filter((f) => f.endsWith('.js') && f !== 'i18n.js')
       .map((f) => path.join(desktopJsDir, f));
     jsFiles.push(path.join(root, 'apps', 'agent', 'src', 'renderer', 'agent.js'));
+    jsFiles.push(path.join(root, 'apps', 'mod-sync', 'src', 'renderer', 'app.js'));
 
     const jsLeaks: string[] = [];
     for (const file of jsFiles) {

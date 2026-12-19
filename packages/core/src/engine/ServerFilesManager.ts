@@ -1,7 +1,10 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import type { AdapterKind, ModDistributionTag, ModSyncProfileConfig } from '../types/server.js';
 import { isPathInside, normalizePathForCompare } from '../utils/path.js';
+import { inspectModArchive } from './ModSyncManager.js';
 
 export interface ServerPropertySchema {
   key: string;
@@ -36,13 +39,36 @@ export interface WritePropertiesResult {
   requiresRestartKeys: string[];
 }
 
+export interface ModLocationOptions {
+  adapter?: AdapterKind;
+  modSync?: ModSyncProfileConfig;
+}
+
 export interface ModItemInfo {
   fileName: string;
   displayName: string;
   enabled: boolean;
   sizeBytes: number;
   modifiedAt: string;
+  modId?: string;
+  modName?: string;
+  modVersion?: string;
+  suggestedTag?: ModDistributionTag;
+  distributionTag?: ModDistributionTag;
 }
+
+export const MAX_MOD_UPLOAD_BYTES = 256 * 1024 * 1024;
+
+export const DEFAULT_MOD_LOCATIONS: Record<AdapterKind, { relativeDir: string; allowedExtensions: string[] }> = {
+  minecraft: { relativeDir: 'mods', allowedExtensions: ['.jar'] },
+  palworld: { relativeDir: 'Pal/Content/Paks', allowedExtensions: ['.pak'] },
+  valheim: { relativeDir: 'BepInEx/plugins', allowedExtensions: ['.dll'] },
+  factorio: { relativeDir: 'mods', allowedExtensions: ['.zip'] },
+  '7dtd': { relativeDir: 'Mods', allowedExtensions: ['.zip', '.xml', '.dll'] },
+  terraria: { relativeDir: 'Mods', allowedExtensions: ['.tmod'] },
+  satisfactory: { relativeDir: 'FactoryGame/Mods', allowedExtensions: ['.smod', '.pak', '.zip'] },
+  generic: { relativeDir: 'mods', allowedExtensions: ['*'] },
+};
 
 export interface LogFileInfo {
   id: string;
@@ -237,21 +263,69 @@ export function writeServerProperties(
   };
 }
 
-function getModsDir(workingDir: string): string {
+export function getDefaultModLocation(adapter?: AdapterKind): { relativeDir: string; allowedExtensions: string[] } {
+  return DEFAULT_MOD_LOCATIONS[adapter || 'minecraft'] || DEFAULT_MOD_LOCATIONS.generic;
+}
+
+export function stripDisabledSuffix(fileName: string): string {
+  return fileName.toLowerCase().endsWith('.disabled')
+    ? fileName.slice(0, fileName.length - '.disabled'.length)
+    : fileName;
+}
+
+export function resolveAllowedModExtensions(opts?: ModLocationOptions): string[] {
+  const custom = opts?.modSync?.allowedExtensions;
+  if (Array.isArray(custom) && custom.length > 0) {
+    const cleaned = custom
+      .map((e) => String(e || '').trim().toLowerCase())
+      .filter(Boolean)
+      .map((e) => (e === '*' ? '*' : e.startsWith('.') ? e : `.${e}`));
+    if (cleaned.length > 0) return Array.from(new Set(cleaned));
+  }
+  return [...getDefaultModLocation(opts?.adapter).allowedExtensions];
+}
+
+export function isAllowedModFileName(fileName: string, allowedExtensions: string[]): boolean {
+  const clean = stripDisabledSuffix(fileName).toLowerCase();
+  if (!clean || clean.startsWith('.')) return false;
+  if (allowedExtensions.includes('*')) return true;
+  return allowedExtensions.some((ext) => clean.endsWith(ext));
+}
+
+export function resolveModsDir(workingDir: string, opts?: ModLocationOptions): string {
   if (!workingDir) {
     throw new Error('尚未設定伺服器工作目錄');
   }
-  return path.join(workingDir, 'mods');
+  const baseRoot = path.resolve(workingDir);
+  const relRaw = String(opts?.modSync?.relativeDir || getDefaultModLocation(opts?.adapter).relativeDir)
+    .trim()
+    .replace(/\\/g, '/');
+  if (!relRaw || path.isAbsolute(relRaw) || /^[a-zA-Z]:/.test(relRaw)) {
+    throw new Error('模組目錄必須是位於伺服器工作目錄內的相對路徑');
+  }
+  const parts = relRaw.split('/').filter(Boolean);
+  if (parts.some((seg) => seg === '..')) {
+    throw new Error('模組目錄路徑不可包含 ..');
+  }
+  const resolved = path.resolve(baseRoot, ...parts);
+  if (!isPathInside(resolved, baseRoot, true)) {
+    throw new Error('模組目錄路徑超出伺服器工作目錄範圍');
+  }
+  return resolved;
 }
 
-function assertSafeModFileName(modsDir: string, fileName: string): string {
+export function assertSafeModFileName(
+  modsDir: string,
+  fileName: string,
+  allowedExtensions: string[] = ['.jar']
+): string {
   const clean = String(fileName || '').trim();
-  if (!clean || path.basename(clean) !== clean) {
+  if (!clean || path.basename(clean) !== clean || clean.startsWith('.') || /[\\/]/.test(clean)) {
     throw new Error('非法的模組檔名');
   }
-  const lower = clean.toLowerCase();
-  if (!lower.endsWith('.jar') && !lower.endsWith('.jar.disabled')) {
-    throw new Error('只支援 .jar 或 .jar.disabled 模組檔案');
+  if (!isAllowedModFileName(clean, allowedExtensions)) {
+    const label = allowedExtensions.includes('*') ? '任意一般檔案' : allowedExtensions.join(' / ');
+    throw new Error(`只支援 ${label}（或 .disabled）模組檔案`);
   }
   const fullPath = path.join(modsDir, clean);
   if (!isPathInside(fullPath, modsDir, true)) {
@@ -260,20 +334,33 @@ function assertSafeModFileName(modsDir: string, fileName: string): string {
   return fullPath;
 }
 
-export function listMods(workingDir: string): { modsDir: string; exists: boolean; mods: ModItemInfo[] } {
+export function listMods(
+  workingDir: string,
+  opts?: ModLocationOptions
+): {
+  modsDir: string;
+  relativeDir: string;
+  allowedExtensions: string[];
+  exists: boolean;
+  mods: ModItemInfo[];
+} {
+  const defaults = getDefaultModLocation(opts?.adapter);
+  const relativeDir = opts?.modSync?.relativeDir?.trim() || defaults.relativeDir;
+  const allowedExtensions = resolveAllowedModExtensions(opts);
   if (!workingDir) {
-    return { modsDir: '', exists: false, mods: [] };
+    return { modsDir: '', relativeDir, allowedExtensions, exists: false, mods: [] };
   }
-  const modsDir = getModsDir(workingDir);
+  const modsDir = resolveModsDir(workingDir, opts);
   if (!fs.existsSync(modsDir)) {
-    return { modsDir, exists: false, mods: [] };
+    return { modsDir, relativeDir, allowedExtensions, exists: false, mods: [] };
   }
 
+  const fileTags = opts?.modSync?.fileTags || {};
   const mods: ModItemInfo[] = [];
   for (const entry of fs.readdirSync(modsDir, { withFileTypes: true })) {
     if (!entry.isFile()) continue;
-    const lower = entry.name.toLowerCase();
-    if (!lower.endsWith('.jar') && !lower.endsWith('.jar.disabled')) continue;
+    if (entry.name.startsWith('.')) continue;
+    if (!isAllowedModFileName(entry.name, allowedExtensions)) continue;
     const fullPath = path.join(modsDir, entry.name);
     let stat: fs.Stats;
     try {
@@ -281,10 +368,10 @@ export function listMods(workingDir: string): { modsDir: string; exists: boolean
     } catch {
       continue;
     }
-    const enabled = lower.endsWith('.jar');
-    const displayName = enabled
-      ? entry.name
-      : entry.name.slice(0, entry.name.length - '.disabled'.length);
+    const enabled = !entry.name.toLowerCase().endsWith('.disabled');
+    const displayName = enabled ? entry.name : stripDisabledSuffix(entry.name);
+    const meta = inspectModArchive(fullPath, opts?.adapter);
+    const distributionTag: ModDistributionTag = fileTags[displayName] || 'required';
 
     mods.push({
       fileName: entry.name,
@@ -292,29 +379,40 @@ export function listMods(workingDir: string): { modsDir: string; exists: boolean
       enabled,
       sizeBytes: stat.size,
       modifiedAt: stat.mtime.toISOString(),
+      ...(meta.modId ? { modId: meta.modId } : {}),
+      ...(meta.modName ? { modName: meta.modName } : {}),
+      ...(meta.modVersion ? { modVersion: meta.modVersion } : {}),
+      ...(meta.suggestedTag ? { suggestedTag: meta.suggestedTag } : {}),
+      distributionTag,
     });
   }
 
-  mods.sort((a, b) => a.displayName.localeCompare(b.displayName, 'en'));
-  return { modsDir, exists: true, mods };
+  mods.sort((a, b) => (a.modName || a.displayName).localeCompare(b.modName || b.displayName, 'en'));
+  return { modsDir, relativeDir, allowedExtensions, exists: true, mods };
 }
 
-export function toggleMod(workingDir: string, fileName: string, enable: boolean): ModItemInfo {
-  const modsDir = getModsDir(workingDir);
-  const srcPath = assertSafeModFileName(modsDir, fileName);
+export function toggleMod(
+  workingDir: string,
+  fileName: string,
+  enable: boolean,
+  opts?: ModLocationOptions
+): ModItemInfo {
+  const modsDir = resolveModsDir(workingDir, opts);
+  const allowedExtensions = resolveAllowedModExtensions(opts);
+  const srcPath = assertSafeModFileName(modsDir, fileName, allowedExtensions);
   if (!fs.existsSync(srcPath)) {
     throw new Error(`找不到模組檔案：${fileName}`);
   }
 
-  const isCurrentlyEnabled = fileName.toLowerCase().endsWith('.jar');
+  const isCurrentlyEnabled = !fileName.toLowerCase().endsWith('.disabled');
   let nextName = fileName;
   if (enable && !isCurrentlyEnabled) {
-    nextName = fileName.slice(0, fileName.length - '.disabled'.length);
+    nextName = stripDisabledSuffix(fileName);
   } else if (!enable && isCurrentlyEnabled) {
     nextName = `${fileName}.disabled`;
   }
 
-  const dstPath = assertSafeModFileName(modsDir, nextName);
+  const dstPath = assertSafeModFileName(modsDir, nextName, allowedExtensions);
   if (srcPath !== dstPath) {
     if (fs.existsSync(dstPath)) {
       throw new Error(`目標檔名已存在：${nextName}`);
@@ -323,21 +421,30 @@ export function toggleMod(workingDir: string, fileName: string, enable: boolean)
   }
 
   const stat = fs.statSync(dstPath);
-  const enabled = nextName.toLowerCase().endsWith('.jar');
+  const enabled = !nextName.toLowerCase().endsWith('.disabled');
+  const displayName = enabled ? nextName : stripDisabledSuffix(nextName);
+  const meta = inspectModArchive(dstPath, opts?.adapter);
   return {
     fileName: nextName,
-    displayName: enabled ? nextName : nextName.slice(0, nextName.length - '.disabled'.length),
+    displayName,
     enabled,
     sizeBytes: stat.size,
     modifiedAt: stat.mtime.toISOString(),
+    ...(meta.modId ? { modId: meta.modId } : {}),
+    ...(meta.modName ? { modName: meta.modName } : {}),
+    ...(meta.modVersion ? { modVersion: meta.modVersion } : {}),
+    ...(meta.suggestedTag ? { suggestedTag: meta.suggestedTag } : {}),
+    distributionTag: opts?.modSync?.fileTags?.[displayName] || 'required',
   };
 }
 
 export function importMods(
   workingDir: string,
-  sourcePaths: string[]
+  sourcePaths: string[],
+  opts?: ModLocationOptions
 ): { imported: string[]; skipped: string[] } {
-  const modsDir = getModsDir(workingDir);
+  const modsDir = resolveModsDir(workingDir, opts);
+  const allowedExtensions = resolveAllowedModExtensions(opts);
   fs.mkdirSync(modsDir, { recursive: true });
 
   const imported: string[] = [];
@@ -350,7 +457,7 @@ export function importMods(
       continue;
     }
     const baseName = path.basename(cleanSrc);
-    if (!baseName.toLowerCase().endsWith('.jar')) {
+    if (!isAllowedModFileName(baseName, allowedExtensions) || baseName.toLowerCase().endsWith('.disabled')) {
       skipped.push(baseName);
       continue;
     }
@@ -363,7 +470,7 @@ export function importMods(
       skipped.push(baseName);
       continue;
     }
-    const dstPath = assertSafeModFileName(modsDir, baseName);
+    const dstPath = assertSafeModFileName(modsDir, baseName, allowedExtensions);
     if (normalizePathForCompare(cleanSrc) === normalizePathForCompare(dstPath)) {
       skipped.push(baseName);
       continue;
@@ -375,12 +482,50 @@ export function importMods(
   return { imported, skipped };
 }
 
-export function deleteMod(workingDir: string, fileName: string): boolean {
-  const modsDir = getModsDir(workingDir);
-  const fullPath = assertSafeModFileName(modsDir, fileName);
+export function deleteMod(workingDir: string, fileName: string, opts?: ModLocationOptions): boolean {
+  const modsDir = resolveModsDir(workingDir, opts);
+  const allowedExtensions = resolveAllowedModExtensions(opts);
+  const fullPath = assertSafeModFileName(modsDir, fileName, allowedExtensions);
   if (!fs.existsSync(fullPath)) return false;
   fs.unlinkSync(fullPath);
   return true;
+}
+
+export function saveUploadedModBuffer(
+  workingDir: string,
+  fileName: string,
+  data: Buffer,
+  expectedSha256?: string,
+  opts?: ModLocationOptions
+): { fileName: string; sizeBytes: number; sha256: string } {
+  const modsDir = resolveModsDir(workingDir, opts);
+  const allowedExtensions = resolveAllowedModExtensions(opts);
+  fs.mkdirSync(modsDir, { recursive: true });
+  const cleanName = path.basename(String(fileName || '').trim());
+  if (cleanName.toLowerCase().endsWith('.disabled')) {
+    throw new Error('上傳模組檔案不可為 .disabled 副檔名');
+  }
+  const dstPath = assertSafeModFileName(modsDir, cleanName, allowedExtensions);
+  if (data.byteLength > MAX_MOD_UPLOAD_BYTES) {
+    throw new Error(`模組檔案超過上限（${Math.round(MAX_MOD_UPLOAD_BYTES / 1024 / 1024)} MB）`);
+  }
+  const actualSha256 = crypto.createHash('sha256').update(data).digest('hex');
+  if (expectedSha256 && expectedSha256.trim().toLowerCase() !== actualSha256) {
+    throw new Error('模組 SHA-256 校驗失敗');
+  }
+  const tmpPath = path.join(modsDir, `.gsm-upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}.tmp`);
+  try {
+    fs.writeFileSync(tmpPath, data);
+    fs.renameSync(tmpPath, dstPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
+  return { fileName: cleanName, sizeBytes: data.byteLength, sha256: actualSha256 };
 }
 
 export function listLogFiles(workingDir: string, crashLogsDir?: string): LogFileInfo[] {

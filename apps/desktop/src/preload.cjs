@@ -58,6 +58,13 @@ contextBridge.exposeInMainWorld('gsm', {
   importMods: (profileId, sourcePaths) => ipcRenderer.invoke('gsm:importMods', profileId, sourcePaths),
   pickModFiles: (profileId) => ipcRenderer.invoke('gsm:pickModFiles', profileId),
   deleteMod: (profileId, fileName) => ipcRenderer.invoke('gsm:deleteMod', profileId, fileName),
+  setModDistributionTag: (profileId, fileName, tag) =>
+    ipcRenderer.invoke('gsm:setModDistributionTag', profileId, fileName, tag),
+  getModSyncInfo: (profileId) => ipcRenderer.invoke('gsm:getModSyncInfo', profileId),
+  updateModSyncConfig: (profileId, patch) =>
+    ipcRenderer.invoke('gsm:updateModSyncConfig', profileId, patch),
+  announceModUpdate: (profileId, note) =>
+    ipcRenderer.invoke('gsm:announceModUpdate', profileId, note),
   listLogFiles: (profileId) => ipcRenderer.invoke('gsm:listLogFiles', profileId),
   readLogFile: (profileId, filePath, opts) =>
     ipcRenderer.invoke('gsm:readLogFile', profileId, filePath, opts),

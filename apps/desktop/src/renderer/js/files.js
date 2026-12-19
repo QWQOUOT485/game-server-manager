@@ -4,6 +4,7 @@
   let cachedProps = [];
   let cachedMods = [];
   let cachedLogs = [];
+  let cachedModSyncInfo = null;
   let currentErrorSummary = '';
   let logSearchTimer = null;
   let logReadSeq = 0;
@@ -11,6 +12,7 @@
   let modsLoadSeq = 0;
   let logsListSeq = 0;
   let loadedModsProfileId = null;
+  let modsUploading = false;
 
   function formatBytes(bytes) {
     if (!Number.isFinite(bytes)) return '0 B';
@@ -191,7 +193,12 @@
     if (!listEl || !countEl) return;
 
     const filtered = search
-      ? cachedMods.filter((m) => m.displayName.toLowerCase().includes(search))
+      ? cachedMods.filter(
+          (m) =>
+            m.displayName.toLowerCase().includes(search) ||
+            String(m.modName || '').toLowerCase().includes(search) ||
+            String(m.modId || '').toLowerCase().includes(search)
+        )
       : cachedMods;
     const enabledCount = cachedMods.filter((m) => m.enabled).length;
     countEl.textContent = G.t('files.modsCount', {
@@ -214,16 +221,63 @@
       info.className = 'mod-info';
       const name = document.createElement('div');
       name.className = 'mod-name';
-      name.textContent = mod.displayName;
+      const titleText = mod.modName && mod.modVersion
+        ? `${mod.modName} v${mod.modVersion}`
+        : mod.modName || mod.displayName;
+      name.textContent = titleText;
+      if (mod.suggestedTag === 'server-only' && (mod.distributionTag || 'required') !== 'server-only') {
+        const hintBadge = document.createElement('span');
+        hintBadge.className = 'muted';
+        hintBadge.style.marginLeft = '8px';
+        hintBadge.style.fontSize = '11px';
+        hintBadge.textContent = G.t('files.syncServerOnlyHint');
+        name.appendChild(hintBadge);
+      }
       const meta = document.createElement('div');
       meta.className = 'mod-meta';
-      meta.textContent = `${G.t(mod.enabled ? 'files.modEnabled' : 'files.modDisabled')} · ${formatBytes(mod.sizeBytes)}`;
+      const filePart = titleText !== mod.displayName ? `${mod.displayName} · ` : '';
+      meta.textContent = `${filePart}${G.t(mod.enabled ? 'files.modEnabled' : 'files.modDisabled')} · ${formatBytes(mod.sizeBytes)}`;
       info.append(name, meta);
 
       const actions = document.createElement('div');
       actions.className = 'btn-group';
 
       const targetModProfileId = loadedModsProfileId || G.state.activeProfileId;
+
+      const tagSelect = document.createElement('select');
+      tagSelect.className = 'input-sm';
+      tagSelect.style.width = 'auto';
+      tagSelect.style.minWidth = '118px';
+      tagSelect.title = G.t('files.syncTagTitle');
+      const tagOpts = [
+        { val: 'required', label: G.t('files.tagRequired') },
+        { val: 'server-only', label: G.t('files.tagServerOnly') },
+        { val: 'optional', label: G.t('files.tagOptional') },
+      ];
+      for (const o of tagOpts) {
+        const opt = document.createElement('option');
+        opt.value = o.val;
+        opt.textContent = o.label;
+        tagSelect.appendChild(opt);
+      }
+      tagSelect.value = mod.distributionTag || 'required';
+      tagSelect.addEventListener('change', async () => {
+        if (!targetModProfileId) return;
+        const nextTag = tagSelect.value;
+        try {
+          await window.gsm.setModDistributionTag(targetModProfileId, mod.displayName, nextTag);
+          mod.distributionTag = nextTag;
+          G.showToast(G.t('files.tagSaved', { name: mod.displayName }), 'success');
+          if (targetModProfileId === G.state.activeProfileId) {
+            renderModsList();
+            void refreshModSyncInfo();
+          }
+        } catch (err) {
+          G.showToast(G.t('common.saveFailed', { err: G.translateError(err) }), 'error');
+          tagSelect.value = mod.distributionTag || 'required';
+        }
+      });
+
       const toggleBtn = document.createElement('button');
       toggleBtn.type = 'button';
       toggleBtn.className = mod.enabled ? 'btn btn-secondary' : 'btn btn-info';
@@ -265,9 +319,57 @@
         }
       });
 
-      actions.append(toggleBtn, delBtn);
+      actions.append(tagSelect, toggleBtn, delBtn);
       row.append(info, actions);
       listEl.appendChild(row);
+    }
+  }
+
+  function applyModSyncInfoUi(info) {
+    cachedModSyncInfo = info;
+    const statusEl = document.getElementById('mod-sync-status');
+    const copyBtn = document.getElementById('btn-sync-copy-invite');
+    const chkEn = document.getElementById('ms-enabled');
+    const chkMr = document.getElementById('ms-modrinth');
+    const urlInp = document.getElementById('ms-public-url');
+    const dirInp = document.getElementById('ms-rel-dir');
+    const extInp = document.getElementById('ms-exts');
+
+    const ms = info?.modSync || {};
+    if (statusEl) {
+      statusEl.textContent = ms.enabled
+        ? G.t('files.syncEnabled', { dir: ms.relativeDir || info?.defaultDir || 'mods' })
+        : G.t('files.syncDisabled');
+    }
+    if (copyBtn) copyBtn.disabled = !info?.inviteCode;
+    if (chkEn) chkEn.checked = Boolean(ms.enabled);
+    if (chkMr) chkMr.checked = ms.enableModrinthLookup !== false;
+    if (urlInp) {
+      urlInp.value = ms.publicBaseUrl || '';
+      urlInp.placeholder = info?.suggestedBaseUrl || 'https://your.ddns.net:3456';
+    }
+    if (dirInp) {
+      dirInp.value = ms.relativeDir || '';
+      dirInp.placeholder = info?.defaultDir || 'mods';
+    }
+    if (extInp) {
+      extInp.value = Array.isArray(ms.allowedExtensions) ? ms.allowedExtensions.join(', ') : '';
+      extInp.placeholder = Array.isArray(info?.defaultExtensions) ? info.defaultExtensions.join(', ') : '.jar';
+    }
+  }
+
+  async function refreshModSyncInfo() {
+    const id = G.state.activeProfileId;
+    if (!id) {
+      applyModSyncInfoUi(null);
+      return;
+    }
+    try {
+      const info = await window.gsm.getModSyncInfo(id);
+      if (id !== G.state.activeProfileId) return;
+      applyModSyncInfoUi(info);
+    } catch {
+      // ignore if offline
     }
   }
 
@@ -279,20 +381,21 @@
     const openBtn = document.getElementById('btn-mods-open');
     const dropzone = document.getElementById('mods-dropzone');
     if (pickBtn) {
-      pickBtn.disabled = !id || isRemote;
-      pickBtn.title = isRemote ? G.t('files.modRemotePickTip') : '';
+      pickBtn.disabled = !id || modsUploading;
+      pickBtn.title = isRemote ? G.t('files.modRemoteUploadTip') : '';
     }
     if (openBtn) {
       openBtn.disabled = !id || isRemote;
       openBtn.title = isRemote ? G.t('files.modRemoteOpenTip') : '';
     }
     if (dropzone) {
-      dropzone.classList.toggle('disabled', isRemote);
+      dropzone.classList.toggle('disabled', !id || modsUploading);
     }
     if (!id) {
       loadedModsProfileId = null;
       cachedMods = [];
       renderModsList();
+      applyModSyncInfoUi(null);
       return;
     }
     try {
@@ -301,6 +404,7 @@
       loadedModsProfileId = id;
       cachedMods = res.mods || [];
       renderModsList();
+      void refreshModSyncInfo();
     } catch (err) {
       if (seq !== modsLoadSeq || id !== G.state.activeProfileId) return;
       G.showToast(G.t('files.modsLoadFail', { err: G.translateError(err) }), 'error');
@@ -403,21 +507,28 @@
     document.getElementById('btn-mods-refresh')?.addEventListener('click', () => void refreshMods());
     document.getElementById('btn-mods-pick')?.addEventListener('click', async () => {
       const id = G.state.activeProfileId;
-      if (!id) return;
-      if (G.isRemoteServerId(id)) {
-        G.showToast(G.t('files.modRemoteNoInstall'), 'info');
-        return;
-      }
+      if (!id || modsUploading) return;
+      const isRemote = G.isRemoteServerId(id);
+      const pickBtn = document.getElementById('btn-mods-pick');
+      modsUploading = true;
+      if (pickBtn) pickBtn.disabled = true;
       try {
+        if (isRemote) G.showToast(G.t('files.modUploadingRemote'), 'info');
         const res = await window.gsm.pickModFiles(id);
         if (res?.canceled) return;
         G.showToast(
-          G.t('files.modImported', { count: res.imported.length, skipped: res.skipped.length }),
+          G.t(res.remote ? 'files.modUploadedRemote' : 'files.modImported', {
+            count: res.imported.length,
+            skipped: res.skipped.length,
+          }),
           'success'
         );
         await refreshMods();
       } catch (err) {
         G.showToast(G.t('files.modInstallFail', { err: G.translateError(err) }), 'error');
+      } finally {
+        modsUploading = false;
+        if (pickBtn) pickBtn.disabled = !G.state.activeProfileId;
       }
     });
     document.getElementById('btn-mods-open')?.addEventListener('click', async () => {
@@ -435,11 +546,71 @@
       }
     });
 
+    document.getElementById('btn-sync-toggle-panel')?.addEventListener('click', () => {
+      document.getElementById('mod-sync-panel')?.classList.toggle('hidden');
+    });
+    document.getElementById('btn-sync-save')?.addEventListener('click', async () => {
+      const id = G.state.activeProfileId;
+      if (!id) return;
+      try {
+        const rawExts = (document.getElementById('ms-exts')?.value || '').trim();
+        const allowedExtensions = rawExts
+          ? rawExts.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)
+          : [];
+        const info = await window.gsm.updateModSyncConfig(id, {
+          enabled: Boolean(document.getElementById('ms-enabled')?.checked),
+          enableModrinthLookup: Boolean(document.getElementById('ms-modrinth')?.checked),
+          publicBaseUrl: (document.getElementById('ms-public-url')?.value || '').trim(),
+          relativeDir: (document.getElementById('ms-rel-dir')?.value || '').trim(),
+          allowedExtensions,
+        });
+        applyModSyncInfoUi(info);
+        G.showToast(G.t('files.syncSaved'), 'success');
+      } catch (err) {
+        G.showToast(G.t('common.saveFailed', { err: G.translateError(err) }), 'error');
+      }
+    });
+    document.getElementById('btn-sync-regen-token')?.addEventListener('click', async () => {
+      const id = G.state.activeProfileId;
+      if (!id || !confirm(G.t('files.syncConfirmRegen'))) return;
+      try {
+        const info = await window.gsm.updateModSyncConfig(id, { regenerateToken: true });
+        applyModSyncInfoUi(info);
+        G.showToast(G.t('files.syncTokenRegened'), 'success');
+      } catch (err) {
+        G.showToast(G.t('common.saveFailed', { err: G.translateError(err) }), 'error');
+      }
+    });
+    document.getElementById('btn-sync-copy-invite')?.addEventListener('click', async () => {
+      if (!cachedModSyncInfo?.inviteCode) return;
+      try {
+        await navigator.clipboard.writeText(cachedModSyncInfo.inviteCode);
+        G.showToast(G.t('files.syncInviteCopied'), 'success');
+      } catch (err) {
+        G.showToast(G.translateError(err), 'error');
+      }
+    });
+    document.getElementById('btn-sync-announce')?.addEventListener('click', async () => {
+      const id = G.state.activeProfileId;
+      if (!id) return;
+      try {
+        const note = (document.getElementById('ms-announce-note')?.value || '').trim();
+        const res = await window.gsm.announceModUpdate(id, note);
+        if (!res?.ok) {
+          G.showToast(res?.error || G.t('files.syncAnnounceFail'), 'error');
+          return;
+        }
+        G.showToast(G.t('files.syncAnnounced'), 'success');
+      } catch (err) {
+        G.showToast(G.translateError(err), 'error');
+      }
+    });
+
     const dropzone = document.getElementById('mods-dropzone');
     if (dropzone) {
       dropzone.addEventListener('dragover', (e) => {
         e.preventDefault();
-        if (G.isRemoteServerId(G.state.activeProfileId)) return;
+        if (!G.state.activeProfileId || modsUploading) return;
         dropzone.classList.add('dragover');
       });
       dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
@@ -447,11 +618,7 @@
         e.preventDefault();
         dropzone.classList.remove('dragover');
         const id = G.state.activeProfileId;
-        if (!id || !e.dataTransfer?.files?.length) return;
-        if (G.isRemoteServerId(id)) {
-          G.showToast(G.t('files.modRemoteNoDrop'), 'info');
-          return;
-        }
+        if (!id || !e.dataTransfer?.files?.length || modsUploading) return;
         const paths = Array.from(e.dataTransfer.files)
           .map((f) => window.gsm.getPathForFile(f))
           .filter(Boolean);
@@ -459,12 +626,24 @@
           G.showToast(G.t('files.modDropNoPath'), 'error');
           return;
         }
+        modsUploading = true;
+        dropzone.classList.add('disabled');
         try {
+          if (G.isRemoteServerId(id)) G.showToast(G.t('files.modUploadingRemote'), 'info');
           const res = await window.gsm.importMods(id, paths);
-          G.showToast(G.t('files.modDropped', { count: res.imported.length }), 'success');
+          G.showToast(
+            G.t(res.remote ? 'files.modUploadedRemote' : 'files.modDropped', {
+              count: res.imported.length,
+              skipped: res.skipped.length,
+            }),
+            'success'
+          );
           await refreshMods();
         } catch (err) {
           G.showToast(G.t('files.modDropFail', { err: G.translateError(err) }), 'error');
+        } finally {
+          modsUploading = false;
+          dropzone.classList.remove('disabled');
         }
       });
     }

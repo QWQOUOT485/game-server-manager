@@ -1,3 +1,4 @@
+import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,6 +12,9 @@ import {
   type ClearAppLogsResult,
   type ConsoleLogEvent,
   type MetricsPoint,
+  type ModDistributionTag,
+  type ModSyncManifest,
+  type ModSyncProfileConfig,
   type PlayerPlaytimeStats,
   type SecretCipher,
   type ServerAlertEvent,
@@ -455,17 +459,187 @@ export class RemoteNodeManager {
     );
   }
 
+  getRemoteProfile(nodeId: string, profileId: string): ServerProfile | undefined {
+    return this.nodes.get(nodeId)?.profiles.get(profileId);
+  }
+
   async listMods(nodeId: string, profileId: string) {
-    const res = await this.request<{ modsDir?: string; exists?: boolean; mods?: unknown[] }>(
-      nodeId,
-      'GET',
-      `/api/v1/servers/${encodeURIComponent(profileId)}/mods`
-    );
+    const res = await this.request<{
+      modsDir?: string;
+      relativeDir?: string;
+      allowedExtensions?: string[];
+      exists?: boolean;
+      mods?: unknown[];
+    }>(nodeId, 'GET', `/api/v1/servers/${encodeURIComponent(profileId)}/mods`);
     return {
       modsDir: res.modsDir || '',
+      relativeDir: res.relativeDir || 'mods',
+      allowedExtensions: Array.isArray(res.allowedExtensions) ? res.allowedExtensions : ['.jar'],
       exists: Boolean(res.exists),
       mods: Array.isArray(res.mods) ? res.mods : [],
     };
+  }
+
+  async uploadMod(
+    nodeId: string,
+    profileId: string,
+    localFilePath: string
+  ): Promise<{ fileName: string; sizeBytes: number; sha256: string }> {
+    const rt = this.nodes.get(nodeId);
+    if (!rt) throw new Error(`找不到遠端機台: ${nodeId}`);
+    if (rt.state === 'auth_failed') {
+      throw new Error(rt.lastError || '配對金鑰驗證失敗，請重新配對');
+    }
+    const cleanPath = String(localFilePath || '').trim();
+    if (!cleanPath || !fs.existsSync(cleanPath)) {
+      throw new Error(`找不到本機模組檔案: ${cleanPath}`);
+    }
+    const fileName = path.basename(cleanPath);
+    const data = fs.readFileSync(cleanPath);
+    const sha256 = crypto.createHash('sha256').update(data).digest('hex');
+    const urlPath = `/api/v1/servers/${encodeURIComponent(profileId)}/mods/upload`;
+    const res = await fetch(`http://${formatHostForUrl(rt.config.host)}:${rt.config.port}${urlPath}`, {
+      method: 'POST',
+      headers: {
+        ...this.buildAuthHeaders(rt.config.pairingKey, 'POST', urlPath),
+        'Content-Type': 'application/octet-stream',
+        'X-GSM-Filename': encodeURIComponent(fileName),
+        'X-GSM-SHA256': sha256,
+      },
+      body: data,
+      signal: AbortSignal.timeout(120_000),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      fileName?: string;
+      sizeBytes?: number;
+      sha256?: string;
+    };
+    if (!res.ok || !json.ok) {
+      throw new Error(json.error || `遠端上傳失敗 (HTTP ${res.status})`);
+    }
+    return {
+      fileName: json.fileName || fileName,
+      sizeBytes: json.sizeBytes ?? data.byteLength,
+      sha256: json.sha256 || sha256,
+    };
+  }
+
+  async setModDistributionTag(
+    nodeId: string,
+    profileId: string,
+    fileName: string,
+    tag: ModDistributionTag
+  ): Promise<ModSyncProfileConfig | undefined> {
+    const res = await this.request<{ ok: boolean; modSync?: ModSyncProfileConfig }>(
+      nodeId,
+      'POST',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/mods/tag`,
+      { fileName, tag }
+    );
+    const rt = this.nodes.get(nodeId);
+    const prof = rt?.profiles.get(profileId);
+    if (prof && res.modSync) {
+      rt!.profiles.set(profileId, { ...prof, modSync: res.modSync });
+      this.emitNodesChanged();
+    }
+    return res.modSync;
+  }
+
+  async updateModSyncConfig(
+    nodeId: string,
+    profileId: string,
+    patch: Partial<ModSyncProfileConfig> & { regenerateToken?: boolean }
+  ): Promise<ModSyncProfileConfig | undefined> {
+    const res = await this.request<{ ok: boolean; modSync?: ModSyncProfileConfig }>(
+      nodeId,
+      'POST',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/mods/sync-config`,
+      patch
+    );
+    const rt = this.nodes.get(nodeId);
+    const prof = rt?.profiles.get(profileId);
+    if (prof && res.modSync) {
+      rt!.profiles.set(profileId, { ...prof, modSync: res.modSync });
+      this.emitNodesChanged();
+    }
+    return res.modSync;
+  }
+
+  async getModSyncManifest(nodeId: string, profileId: string): Promise<ModSyncManifest> {
+    const res = await this.request<{ ok: boolean; manifest: ModSyncManifest }>(
+      nodeId,
+      'GET',
+      `/api/v1/servers/${encodeURIComponent(profileId)}/mods/manifest`,
+      undefined,
+      30_000
+    );
+    return res.manifest;
+  }
+
+  async streamRemoteModFile(
+    nodeId: string,
+    profileId: string,
+    sha256: string,
+    targetRes: http.ServerResponse
+  ): Promise<void> {
+    const rt = this.nodes.get(nodeId);
+    if (!rt) {
+      targetRes.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+      targetRes.end(JSON.stringify({ ok: false, error: '找不到遠端機台' }));
+      return;
+    }
+    const urlPath = `/api/v1/servers/${encodeURIComponent(profileId)}/mods/file/${encodeURIComponent(sha256)}`;
+    const headers = this.buildAuthHeaders(rt.config.pairingKey, 'GET', urlPath);
+    await new Promise<void>((resolve) => {
+      const upstream = http.request(
+        {
+          hostname: rt.config.host,
+          port: rt.config.port,
+          path: urlPath,
+          method: 'GET',
+          headers,
+          timeout: 120_000,
+        },
+        (upRes) => {
+          const status = upRes.statusCode || 502;
+          if (status !== 200) {
+            targetRes.writeHead(status, {
+              'Content-Type': upRes.headers['content-type'] || 'application/json; charset=utf-8',
+              'Cache-Control': 'no-store',
+            });
+            upRes.pipe(targetRes);
+            upRes.on('end', () => resolve());
+            return;
+          }
+          const outHeaders: http.OutgoingHttpHeaders = {
+            'Content-Type': 'application/octet-stream',
+            'Cache-Control': 'no-store',
+          };
+          if (upRes.headers['content-length']) outHeaders['Content-Length'] = upRes.headers['content-length'];
+          if (upRes.headers['x-gsm-filename']) outHeaders['X-GSM-Filename'] = upRes.headers['x-gsm-filename'];
+          if (upRes.headers['x-gsm-sha256']) outHeaders['X-GSM-SHA256'] = upRes.headers['x-gsm-sha256'];
+          targetRes.writeHead(200, outHeaders);
+          upRes.pipe(targetRes);
+          upRes.on('end', () => resolve());
+          upRes.on('error', () => {
+            targetRes.destroy();
+            resolve();
+          });
+        }
+      );
+      upstream.on('error', (err) => {
+        if (!targetRes.headersSent) {
+          targetRes.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+          targetRes.end(JSON.stringify({ ok: false, error: err.message }));
+        } else {
+          targetRes.destroy();
+        }
+        resolve();
+      });
+      upstream.end();
+    });
   }
 
   async toggleMod(nodeId: string, profileId: string, fileName: string, enable: boolean) {

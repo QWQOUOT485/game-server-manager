@@ -33,7 +33,7 @@ function updatePackageLockVersions(lockPath, newVersion) {
   const lock = JSON.parse(fs.readFileSync(lockPath, 'utf-8'));
   lock.version = newVersion;
   if (lock.packages && typeof lock.packages === 'object') {
-    for (const key of ['', 'apps/desktop', 'apps/agent']) {
+    for (const key of ['', 'apps/desktop', 'apps/agent', 'apps/mod-sync']) {
       if (lock.packages[key] && typeof lock.packages[key] === 'object') {
         lock.packages[key].version = newVersion;
       }
@@ -235,6 +235,10 @@ async function main() {
   updateJsonVersion(path.join(rootDir, 'package.json'), versionArg);
   updateJsonVersion(path.join(rootDir, 'apps', 'desktop', 'package.json'), versionArg);
   updateJsonVersion(path.join(rootDir, 'apps', 'agent', 'package.json'), versionArg);
+  const modSyncPkgPath = path.join(rootDir, 'apps', 'mod-sync', 'package.json');
+  if (fs.existsSync(modSyncPkgPath)) {
+    updateJsonVersion(modSyncPkgPath, versionArg);
+  }
 
   const indexHtmlPath = path.join(rootDir, 'apps', 'desktop', 'src', 'renderer', 'index.html');
   const html = fs.readFileSync(indexHtmlPath, 'utf-8');
@@ -258,6 +262,7 @@ async function main() {
       'package.json',
       'apps/desktop/package.json',
       'apps/agent/package.json',
+      ...(fs.existsSync(modSyncPkgPath) ? ['apps/mod-sync/package.json'] : []),
       'apps/desktop/src/renderer/index.html',
     ];
     if (fs.existsSync(path.join(rootDir, 'package-lock.json'))) {
@@ -294,7 +299,7 @@ async function main() {
     // Exclude any local gsm-data directory when creating release archives
     const escPs = (s) => String(s).replace(/'/g, "''");
     const zipCmd = (srcDir, outZip) =>
-      `Add-Type -AssemblyName System.IO.Compression.FileSystem; $tmpStage = Join-Path ([System.IO.Path]::GetTempPath()) ('gsm-zip-' + [guid]::NewGuid().ToString('N')); try { robocopy '${escPs(srcDir)}' $tmpStage /E /NP /NFL /NDL /XD gsm-data profiles backups data logs crash-logs /XF .env | Out-Null; if ($LASTEXITCODE -ge 8) { exit $LASTEXITCODE }; [System.IO.Compression.ZipFile]::CreateFromDirectory($tmpStage, '${escPs(outZip)}') } finally { if (Test-Path -LiteralPath $tmpStage) { Remove-Item -LiteralPath $tmpStage -Recurse -Force -ErrorAction SilentlyContinue } }`;
+      `Add-Type -AssemblyName System.IO.Compression.FileSystem; $tmpStage = Join-Path ([System.IO.Path]::GetTempPath()) ('gsm-zip-' + [guid]::NewGuid().ToString('N')); try { robocopy '${escPs(srcDir)}' $tmpStage /E /NP /NFL /NDL /XD gsm-data gsm-sync-data profiles backups data logs crash-logs /XF .env | Out-Null; if ($LASTEXITCODE -ge 8) { exit $LASTEXITCODE }; [System.IO.Compression.ZipFile]::CreateFromDirectory($tmpStage, '${escPs(outZip)}') } finally { if (Test-Path -LiteralPath $tmpStage) { Remove-Item -LiteralPath $tmpStage -Recurse -Force -ErrorAction SilentlyContinue } }`;
 
     runCmd('powershell.exe', ['-NoProfile', '-Command', zipCmd(masterDir, masterZip)]);
     runCmd('powershell.exe', ['-NoProfile', '-Command', zipCmd(agentDir, agentZip)]);
@@ -305,6 +310,14 @@ async function main() {
       `${sha(masterZip)}  ${path.basename(masterZip)}`,
       `${sha(agentZip)}  ${path.basename(agentZip)}`,
     ];
+
+    const modSyncDir = path.join(releaseDir, 'mod-sync', 'win-unpacked');
+    if (fs.existsSync(modSyncDir)) {
+      const modSyncZip = path.join(tmpDir, `GSM-ModSync-${versionArg}-win-x64.zip`);
+      runCmd('powershell.exe', ['-NoProfile', '-Command', zipCmd(modSyncDir, modSyncZip)]);
+      releaseAssets.push(modSyncZip);
+      sumsLines.push(`${sha(modSyncZip)}  ${path.basename(modSyncZip)}`);
+    }
 
     const androidDir = path.join(rootDir, 'apps', 'android');
     if (fs.existsSync(androidDir)) {

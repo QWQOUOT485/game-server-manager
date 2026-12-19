@@ -393,3 +393,58 @@ export function buildAlertEmbed(
     .setDescription(alert.message)
     .setTimestamp(new Date(alert.occurredAt));
 }
+
+export interface ModUpdateSummary {
+  totalEnabled: number;
+  note?: string;
+  added?: string[];
+  updated?: string[];
+  removed?: string[];
+  syncEnabled?: boolean;
+}
+
+export function buildModUpdateEmbed(
+  serverName: string,
+  summary: ModUpdateSummary,
+  theme?: Partial<DiscordEmbedTheme>,
+  locale: Locale = 'zh-TW'
+): EmbedBuilder {
+  const palette = resolveEmbedPalette(theme);
+  const isEn = locale === 'en';
+  const lines: string[] = [];
+  if (summary.note?.trim()) {
+    lines.push(summary.note.trim());
+    lines.push('');
+  }
+  lines.push(
+    isEn
+      ? `Total active mods: **${summary.totalEnabled}**`
+      : `目前啟用模組數：**${summary.totalEnabled}**`
+  );
+  if (summary.syncEnabled) {
+    lines.push(
+      isEn
+        ? 'Run **GSM ModSync** to download the latest changes automatically.'
+        : '請打開 **GSM ModSync** 小視窗一鍵同步最新模組。'
+    );
+  }
+  const embed = new EmbedBuilder()
+    .setColor(palette.players)
+    .setAuthor({ name: isEn ? 'Mod Update Notice' : '模組更新公告' })
+    .setTitle(`📦 ${serverName}`)
+    .setDescription(truncate(lines.join('\n'), 3900))
+    .setTimestamp();
+
+  const fmtList = (items?: string[]) =>
+    items && items.length > 0 ? truncate(items.slice(0, 15).map((x) => `• \`${x}\``).join('\n'), 1000) : '';
+  if (fmtList(summary.added)) {
+    embed.addFields({ name: isEn ? 'Added' : '新增', value: fmtList(summary.added), inline: false });
+  }
+  if (fmtList(summary.updated)) {
+    embed.addFields({ name: isEn ? 'Updated' : '更新', value: fmtList(summary.updated), inline: false });
+  }
+  if (fmtList(summary.removed)) {
+    embed.addFields({ name: isEn ? 'Removed' : '移除', value: fmtList(summary.removed), inline: false });
+  }
+  return embed;
+}

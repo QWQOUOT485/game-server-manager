@@ -354,13 +354,60 @@
           <!-- Subtab 2: mods manager -->
           <div class="subtab-panel" id="files-sub-mods">
             <div class="mods-dropzone" id="mods-dropzone">
-              <div>📦 <span data-i18n="files.dropHint">將 .jar 模組拖曳到此處即可安裝到 mods/</span></div>
+              <div>📦 <span id="mods-drop-hint" data-i18n="files.dropHint">將模組檔案拖曳到此處即可安裝或上傳至遠端機台</span></div>
               <div class="btn-group">
-                <button type="button" id="btn-mods-pick" class="btn btn-info" data-i18n="files.pickMods">挑選 .jar 安裝</button>
+                <button type="button" id="btn-mods-pick" class="btn btn-info" data-i18n="files.pickMods">挑選模組安裝／上傳</button>
                 <button type="button" id="btn-mods-open" class="btn btn-secondary" data-i18n="files.openMods">開啟 mods 資料夾</button>
                 <button type="button" id="btn-mods-refresh" class="btn btn-secondary" data-i18n="files.refresh">重新整理</button>
               </div>
             </div>
+
+            <div class="panel-card" id="mod-sync-card" style="margin-bottom: 12px; padding: 12px 14px; background: rgba(15, 23, 42, 0.45);">
+              <div class="files-toolbar" style="margin-bottom: 6px;">
+                <div>
+                  <strong data-i18n="files.syncTitle">玩家模組同步 (GSM ModSync)</strong>
+                  <span class="muted" id="mod-sync-status" style="margin-left: 8px;" data-i18n="files.syncDisabled">未啟用</span>
+                </div>
+                <div class="btn-group">
+                  <button type="button" id="btn-sync-toggle-panel" class="btn btn-secondary" data-i18n="files.syncConfigure">同步設定</button>
+                  <button type="button" id="btn-sync-copy-invite" class="btn btn-primary" disabled data-i18n="files.syncCopyInvite">複製玩家邀請碼</button>
+                  <button type="button" id="btn-sync-announce" class="btn btn-info" data-i18n="files.syncAnnounce">通知 Discord</button>
+                </div>
+              </div>
+              <div id="mod-sync-panel" class="hidden" style="margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.08);">
+                <div class="form-grid" style="grid-template-columns: repeat(2, 1fr); gap: 10px;">
+                  <label class="checkbox-inline">
+                    <input type="checkbox" id="ms-enabled" />
+                    <span data-i18n="files.syncEnable">啟用唯讀玩家模組同步</span>
+                  </label>
+                  <label class="checkbox-inline">
+                    <input type="checkbox" id="ms-modrinth" checked />
+                    <span data-i18n="files.syncModrinth">優先使用 Modrinth 官方 CDN（省頻寬）</span>
+                  </label>
+                  <label class="field">
+                    <span data-i18n="files.syncBaseUrl">玩家連線網址 (Public URL)</span>
+                    <input type="text" id="ms-public-url" class="input-sm" data-i18n-placeholder="files.syncBaseUrlPh" placeholder="https://your.ddns.net:3456" />
+                  </label>
+                  <label class="field">
+                    <span data-i18n="files.syncRelDir">模組相對目錄（留空使用遊戲預設）</span>
+                    <input type="text" id="ms-rel-dir" class="input-sm" data-i18n-placeholder="files.syncRelDirPh" placeholder="mods" />
+                  </label>
+                  <label class="field">
+                    <span data-i18n="files.syncExts">允許副檔名（逗號分隔，* 為不限）</span>
+                    <input type="text" id="ms-exts" class="input-sm" data-i18n-placeholder="files.syncExtsPh" placeholder=".jar" />
+                  </label>
+                  <label class="field">
+                    <span data-i18n="files.syncNote">Discord 公告備註（選填）</span>
+                    <input type="text" id="ms-announce-note" class="input-sm" data-i18n-placeholder="files.syncNotePh" placeholder="e.g. Updated Cobblemon mods" />
+                  </label>
+                </div>
+                <div class="btn-group" style="margin-top: 10px; justify-content: flex-end;">
+                  <button type="button" id="btn-sync-regen-token" class="btn btn-secondary" data-i18n="files.syncRegenToken">重設同步金鑰</button>
+                  <button type="button" id="btn-sync-save" class="btn btn-primary" data-i18n="files.syncSave">儲存同步設定</button>
+                </div>
+              </div>
+            </div>
+
             <div class="files-toolbar">
               <input type="text" id="mods-search" class="input-sm" data-i18n-placeholder="files.searchMods" placeholder="搜尋模組名稱..." style="max-width: 280px;" />
               <span class="muted" id="mods-count">—</span>

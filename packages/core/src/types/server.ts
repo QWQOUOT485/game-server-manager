@@ -146,18 +146,6 @@ export interface PublicInfoConfig {
   modpackLabel?: string;
 }
 
-export type ModDistributionTag = 'required' | 'server-only' | 'optional';
-
-export interface ModSyncProfileConfig {
-  enabled: boolean;
-  syncToken?: string;
-  relativeDir?: string;
-  allowedExtensions?: string[];
-  enableModrinthLookup?: boolean;
-  publicBaseUrl?: string;
-  fileTags?: Record<string, ModDistributionTag>;
-}
-
 export interface ServerProfile {
   id: string;
   name: string;
@@ -174,5 +162,4 @@ export interface ServerProfile {
   steamUpdate?: SteamUpdateConfig;
   smartOps?: SmartOpsConfig;
   publicInfo?: PublicInfoConfig;
-  modSync?: ModSyncProfileConfig;
 }

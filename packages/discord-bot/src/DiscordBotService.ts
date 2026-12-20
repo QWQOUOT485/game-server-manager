@@ -24,14 +24,12 @@ import { ChannelRenameQueue } from './ChannelRenameQueue.js';
 import {
   buildAlertEmbed,
   buildAnnouncementEmbed,
-  buildModUpdateEmbed,
   buildPlayersEmbed,
   buildStatsEmbed,
   buildStatusEmbed,
   buildStatusRefreshRow,
   REFRESH_BUTTON_PREFIX,
   resolveEmbedPalette,
-  type ModUpdateSummary,
 } from './embedBuilder.js';
 import { bt } from './i18n.js';
 
@@ -420,60 +418,6 @@ export class DiscordBotService {
       }
     } catch (err) {
       console.error(`[DiscordBot] 發送公告失敗 (${channelId}):`, err);
-    }
-  }
-
-  async announceModUpdate(
-    profileId: string,
-    summary: ModUpdateSummary
-  ): Promise<{ ok: boolean; error?: string }> {
-    const profile = this.findProfile(profileId);
-    if (!profile) {
-      return {
-        ok: false,
-        error: this.locale === 'en' ? `Server profile not found (${profileId})` : `找不到伺服器設定檔 (${profileId})`,
-      };
-    }
-    const channelId = profile.discord?.announceChannelId?.trim();
-    if (!channelId) {
-      return {
-        ok: false,
-        error:
-          this.locale === 'en'
-            ? 'No Discord announcement channel ID configured for this server.'
-            : '此伺服器尚未設定 Discord 公告頻道 ID',
-      };
-    }
-    if (!this.client?.isReady()) {
-      return {
-        ok: false,
-        error:
-          this.locale === 'en'
-            ? 'Discord bot is not connected yet.'
-            : 'Discord 機器人尚未上線',
-      };
-    }
-    try {
-      const ch = await this.client.channels.fetch(channelId);
-      if (!ch || !('send' in ch) || typeof ch.send !== 'function') {
-        return {
-          ok: false,
-          error:
-            this.locale === 'en'
-              ? 'Configured announcement channel cannot receive messages.'
-              : '指定的公告頻道無法發送訊息',
-        };
-      }
-      const embed = buildModUpdateEmbed(
-        profile.name,
-        summary,
-        this.config.discordEmbedTheme,
-        this.locale
-      );
-      await ch.send({ embeds: [embed] });
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: formatDiscordError(err, this.locale) };
     }
   }
 

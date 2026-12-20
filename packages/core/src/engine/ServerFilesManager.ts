@@ -2,9 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import type { AdapterKind, ModDistributionTag, ModSyncProfileConfig } from '../types/server.js';
+import type { AdapterKind } from '../types/server.js';
 import { isPathInside, normalizePathForCompare } from '../utils/path.js';
-import { inspectModArchive } from './ModSyncManager.js';
 
 export interface ServerPropertySchema {
   key: string;
@@ -41,7 +40,12 @@ export interface WritePropertiesResult {
 
 export interface ModLocationOptions {
   adapter?: AdapterKind;
-  modSync?: ModSyncProfileConfig;
+}
+
+export interface ModArchiveMetadata {
+  modId?: string;
+  modName?: string;
+  modVersion?: string;
 }
 
 export interface ModItemInfo {
@@ -53,8 +57,216 @@ export interface ModItemInfo {
   modId?: string;
   modName?: string;
   modVersion?: string;
-  suggestedTag?: ModDistributionTag;
-  distributionTag?: ModDistributionTag;
+}
+
+const ZIP_EOCD_SIG = 0x06054b50;
+const ZIP_CEN_SIG = 0x02014b50;
+const ZIP_LOC_SIG = 0x04034b50;
+const MOD_META_CACHE = new Map<string, ModArchiveMetadata>();
+
+function readZipEntryText(
+  filePath: string,
+  matcher: (entryName: string) => boolean,
+  maxUncompressedBytes = 256 * 1024
+): { entryName: string; text: string } | null {
+  let fd: number | null = null;
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size < 22) return null;
+    fd = fs.openSync(filePath, 'r');
+
+    const tailSize = Math.min(stat.size, 65536 + 22);
+    const tailOffset = stat.size - tailSize;
+    const tailBuf = Buffer.allocUnsafe(tailSize);
+    fs.readSync(fd, tailBuf, 0, tailSize, tailOffset);
+
+    let eocdPos = -1;
+    for (let i = tailSize - 22; i >= 0; i -= 1) {
+      if (tailBuf.readUInt32LE(i) === ZIP_EOCD_SIG) {
+        const commentLen = tailBuf.readUInt16LE(i + 20);
+        if (i + 22 + commentLen === tailSize) {
+          eocdPos = i;
+          break;
+        }
+      }
+    }
+    if (eocdPos < 0) return null;
+
+    const totalEntries = tailBuf.readUInt16LE(eocdPos + 10);
+    const cdSize = tailBuf.readUInt32LE(eocdPos + 12);
+    const cdOffset = tailBuf.readUInt32LE(eocdPos + 16);
+    if (cdOffset === 0xffffffff || cdSize === 0xffffffff || cdOffset + cdSize > stat.size) {
+      return null;
+    }
+
+    const cdBuf = Buffer.allocUnsafe(cdSize);
+    fs.readSync(fd, cdBuf, 0, cdSize, cdOffset);
+
+    let ptr = 0;
+    for (let i = 0; i < totalEntries && ptr + 46 <= cdBuf.length; i += 1) {
+      if (cdBuf.readUInt32LE(ptr) !== ZIP_CEN_SIG) break;
+      const compressionMethod = cdBuf.readUInt16LE(ptr + 10);
+      const compSize = cdBuf.readUInt32LE(ptr + 20);
+      const uncompSize = cdBuf.readUInt32LE(ptr + 24);
+      const fileNameLen = cdBuf.readUInt16LE(ptr + 28);
+      const extraLen = cdBuf.readUInt16LE(ptr + 30);
+      const commentLen = cdBuf.readUInt16LE(ptr + 32);
+      const localHeaderOffset = cdBuf.readUInt32LE(ptr + 42);
+      const nameEnd = ptr + 46 + fileNameLen;
+      if (nameEnd > cdBuf.length) break;
+
+      const entryName = cdBuf.toString('utf-8', ptr + 46, nameEnd).replace(/\\/g, '/');
+      ptr = nameEnd + extraLen + commentLen;
+
+      if (!matcher(entryName)) continue;
+      if (uncompSize > maxUncompressedBytes || compSize > maxUncompressedBytes * 2) continue;
+      if (localHeaderOffset + 30 > stat.size) continue;
+
+      const locBuf = Buffer.allocUnsafe(30);
+      fs.readSync(fd, locBuf, 0, 30, localHeaderOffset);
+      if (locBuf.readUInt32LE(0) !== ZIP_LOC_SIG) continue;
+      const locNameLen = locBuf.readUInt16LE(26);
+      const locExtraLen = locBuf.readUInt16LE(28);
+      const dataOffset = localHeaderOffset + 30 + locNameLen + locExtraLen;
+      if (dataOffset + compSize > stat.size) continue;
+
+      const compBuf = Buffer.allocUnsafe(compSize);
+      fs.readSync(fd, compBuf, 0, compSize, dataOffset);
+
+      let outBuf: Buffer;
+      if (compressionMethod === 0) {
+        outBuf = compBuf;
+      } else if (compressionMethod === 8) {
+        outBuf = zlib.inflateRawSync(compBuf, { maxOutputLength: maxUncompressedBytes });
+      } else {
+        continue;
+      }
+      return {
+        entryName,
+        text: outBuf.toString('utf-8').replace(/^\uFEFF/, ''),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+function parseTomlField(section: string, key: string): string | undefined {
+  const re = new RegExp(`^\\s*${key}\\s*=\\s*["']([^"'\\r\\n]+)["']`, 'm');
+  const m = re.exec(section);
+  return m?.[1]?.trim() || undefined;
+}
+
+export function inspectModArchive(filePath: string, adapter?: AdapterKind): ModArchiveMetadata {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(filePath);
+    if (!stat.isFile()) return {};
+  } catch {
+    return {};
+  }
+
+  const cacheKey = `${filePath}:${stat.mtimeMs}:${stat.size}:${adapter || ''}`;
+  const cached = MOD_META_CACHE.get(cacheKey);
+  if (cached) return cached;
+
+  const baseName = stripDisabledSuffix(path.basename(filePath)).toLowerCase();
+  let meta: ModArchiveMetadata = {};
+
+  if (baseName.endsWith('.jar')) {
+    const fabric = readZipEntryText(filePath, (n) => n === 'fabric.mod.json');
+    if (fabric) {
+      try {
+        const parsed = JSON.parse(fabric.text) as Record<string, unknown>;
+        meta = {
+          ...(parsed.id ? { modId: String(parsed.id).trim() } : {}),
+          ...(parsed.name ? { modName: String(parsed.name).trim() } : {}),
+          ...(parsed.version ? { modVersion: String(parsed.version).trim() } : {}),
+        };
+      } catch {
+        // ignore malformed json
+      }
+    }
+
+    if (!meta.modId) {
+      const quilt = readZipEntryText(filePath, (n) => n === 'quilt.mod.json');
+      if (quilt) {
+        try {
+          const parsed = JSON.parse(quilt.text) as { quilt_loader?: Record<string, unknown> };
+          const ql = parsed.quilt_loader;
+          const qMeta = (ql?.metadata && typeof ql.metadata === 'object'
+            ? (ql.metadata as Record<string, unknown>)
+            : {}) as Record<string, unknown>;
+          if (ql) {
+            meta = {
+              ...(ql.id ? { modId: String(ql.id).trim() } : {}),
+              ...(qMeta.name ? { modName: String(qMeta.name).trim() } : {}),
+              ...(ql.version ? { modVersion: String(ql.version).trim() } : {}),
+            };
+          }
+        } catch {
+          // ignore malformed json
+        }
+      }
+    }
+
+    if (!meta.modId) {
+      const toml = readZipEntryText(
+        filePath,
+        (n) => n === 'META-INF/neoforge.mods.toml' || n === 'META-INF/mods.toml'
+      );
+      if (toml) {
+        const modSectionMatch = /\[\[mods\]\]([\s\S]*?)(?:\[\[|$)/.exec(toml.text);
+        const modSection = modSectionMatch?.[1] || toml.text;
+        const modId = parseTomlField(modSection, 'modId');
+        const displayName = parseTomlField(modSection, 'displayName');
+        let modVersion = parseTomlField(modSection, 'version');
+        if (modVersion === '${file.jarVersion}') {
+          const mf = readZipEntryText(filePath, (n) => n.toUpperCase() === 'META-INF/MANIFEST.MF');
+          if (mf) {
+            const implVer = /^Implementation-Version:\s*(.+)$/im.exec(mf.text);
+            modVersion = implVer?.[1]?.trim() || undefined;
+          } else {
+            modVersion = undefined;
+          }
+        }
+        meta = {
+          ...(modId ? { modId } : {}),
+          ...(displayName ? { modName: displayName } : {}),
+          ...(modVersion ? { modVersion } : {}),
+        };
+      }
+    }
+  } else if (baseName.endsWith('.zip') && (!adapter || adapter === 'factorio')) {
+    const infoEntry = readZipEntryText(filePath, (n) => n === 'info.json' || /^[^/]+\/info\.json$/.test(n));
+    if (infoEntry) {
+      try {
+        const parsed = JSON.parse(infoEntry.text) as Record<string, unknown>;
+        meta = {
+          ...(parsed.name ? { modId: String(parsed.name).trim() } : {}),
+          ...(parsed.title || parsed.name ? { modName: String(parsed.title || parsed.name).trim() } : {}),
+          ...(parsed.version ? { modVersion: String(parsed.version).trim() } : {}),
+        };
+      } catch {
+        // ignore malformed json
+      }
+    }
+  }
+
+  if (MOD_META_CACHE.size > 1000) {
+    MOD_META_CACHE.clear();
+  }
+  MOD_META_CACHE.set(cacheKey, meta);
+  return meta;
 }
 
 export const MAX_MOD_UPLOAD_BYTES = 256 * 1024 * 1024;
@@ -274,14 +486,6 @@ export function stripDisabledSuffix(fileName: string): string {
 }
 
 export function resolveAllowedModExtensions(opts?: ModLocationOptions): string[] {
-  const custom = opts?.modSync?.allowedExtensions;
-  if (Array.isArray(custom) && custom.length > 0) {
-    const cleaned = custom
-      .map((e) => String(e || '').trim().toLowerCase())
-      .filter(Boolean)
-      .map((e) => (e === '*' ? '*' : e.startsWith('.') ? e : `.${e}`));
-    if (cleaned.length > 0) return Array.from(new Set(cleaned));
-  }
   return [...getDefaultModLocation(opts?.adapter).allowedExtensions];
 }
 
@@ -297,7 +501,7 @@ export function resolveModsDir(workingDir: string, opts?: ModLocationOptions): s
     throw new Error('尚未設定伺服器工作目錄');
   }
   const baseRoot = path.resolve(workingDir);
-  const relRaw = String(opts?.modSync?.relativeDir || getDefaultModLocation(opts?.adapter).relativeDir)
+  const relRaw = String(getDefaultModLocation(opts?.adapter).relativeDir)
     .trim()
     .replace(/\\/g, '/');
   if (!relRaw || path.isAbsolute(relRaw) || /^[a-zA-Z]:/.test(relRaw)) {
@@ -345,7 +549,7 @@ export function listMods(
   mods: ModItemInfo[];
 } {
   const defaults = getDefaultModLocation(opts?.adapter);
-  const relativeDir = opts?.modSync?.relativeDir?.trim() || defaults.relativeDir;
+  const relativeDir = defaults.relativeDir;
   const allowedExtensions = resolveAllowedModExtensions(opts);
   if (!workingDir) {
     return { modsDir: '', relativeDir, allowedExtensions, exists: false, mods: [] };
@@ -355,7 +559,6 @@ export function listMods(
     return { modsDir, relativeDir, allowedExtensions, exists: false, mods: [] };
   }
 
-  const fileTags = opts?.modSync?.fileTags || {};
   const mods: ModItemInfo[] = [];
   for (const entry of fs.readdirSync(modsDir, { withFileTypes: true })) {
     if (!entry.isFile()) continue;
@@ -371,7 +574,6 @@ export function listMods(
     const enabled = !entry.name.toLowerCase().endsWith('.disabled');
     const displayName = enabled ? entry.name : stripDisabledSuffix(entry.name);
     const meta = inspectModArchive(fullPath, opts?.adapter);
-    const distributionTag: ModDistributionTag = fileTags[displayName] || 'required';
 
     mods.push({
       fileName: entry.name,
@@ -382,8 +584,6 @@ export function listMods(
       ...(meta.modId ? { modId: meta.modId } : {}),
       ...(meta.modName ? { modName: meta.modName } : {}),
       ...(meta.modVersion ? { modVersion: meta.modVersion } : {}),
-      ...(meta.suggestedTag ? { suggestedTag: meta.suggestedTag } : {}),
-      distributionTag,
     });
   }
 
@@ -433,8 +633,6 @@ export function toggleMod(
     ...(meta.modId ? { modId: meta.modId } : {}),
     ...(meta.modName ? { modName: meta.modName } : {}),
     ...(meta.modVersion ? { modVersion: meta.modVersion } : {}),
-    ...(meta.suggestedTag ? { suggestedTag: meta.suggestedTag } : {}),
-    distributionTag: opts?.modSync?.fileTags?.[displayName] || 'required',
   };
 }
 

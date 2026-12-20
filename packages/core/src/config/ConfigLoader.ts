@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
-import type { AdapterKind, ModDistributionTag, ServerLifecycleState, ServerProfile } from '../types/server.js';
+import type { AdapterKind, ServerLifecycleState, ServerProfile } from '../types/server.js';
 import { normalizeLocaleSetting, type LocaleSetting } from '../i18n/index.js';
 import { getDefaultQuickCommands, sanitizeQuickCommands } from './quickCommands.js';
 
@@ -375,7 +375,6 @@ export function validateProfile(raw: unknown, fileLabel = 'profile'): ServerProf
   const steamRaw = isPlainObject(obj.steamUpdate) ? obj.steamUpdate : undefined;
   const smartOpsRaw = isPlainObject(obj.smartOps) ? obj.smartOps : undefined;
   const publicInfoRaw = isPlainObject(obj.publicInfo) ? obj.publicInfo : undefined;
-  const modSyncRaw = isPlainObject(obj.modSync) ? obj.modSync : undefined;
 
   const channelNamesRaw = isPlainObject(discordRaw?.channelNames) ? discordRaw.channelNames : {};
   const defaults = DEFAULT_CHANNEL_NAMES(id);
@@ -485,68 +484,6 @@ export function validateProfile(raw: unknown, fileLabel = 'profile'): ServerProf
           },
         }
       : {}),
-    ...(modSyncRaw
-      ? {
-          modSync: sanitizeModSyncConfig(modSyncRaw),
-        }
-      : {}),
-  };
-}
-
-function sanitizeModSyncConfig(raw: Record<string, unknown>): NonNullable<ServerProfile['modSync']> {
-  let relativeDir: string | undefined;
-  if (typeof raw.relativeDir === 'string') {
-    const cleaned = raw.relativeDir.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-    if (cleaned) {
-      const hasTraversal = cleaned.split('/').some((seg) => seg === '..' || seg === '');
-      const isAbs = /^[a-zA-Z]:/.test(cleaned) || path.isAbsolute(raw.relativeDir.trim());
-      if (!hasTraversal && !isAbs) {
-        relativeDir = cleaned;
-      }
-    }
-  }
-  let allowedExtensions: string[] | undefined;
-  if (Array.isArray(raw.allowedExtensions)) {
-    const exts = Array.from(
-      new Set(
-        raw.allowedExtensions
-          .map((item) => String(item ?? '').trim().toLowerCase())
-          .filter(Boolean)
-          .map((ext) => (ext === '*' ? '*' : ext.startsWith('.') ? ext : `.${ext}`))
-          .filter((ext) => ext === '*' || /^\.[a-z0-9]{1,12}$/.test(ext))
-      )
-    );
-    if (exts.length > 0) allowedExtensions = exts;
-  }
-  let fileTags: Record<string, ModDistributionTag> | undefined;
-  if (isPlainObject(raw.fileTags)) {
-    const map: Record<string, ModDistributionTag> = {};
-    for (const [k, v] of Object.entries(raw.fileTags)) {
-      const trimmed = String(k || '').trim();
-      const cleanKey = path.basename(trimmed);
-      if (!cleanKey || cleanKey !== trimmed) continue;
-      if (v === 'required' || v === 'server-only' || v === 'optional') {
-        map[cleanKey] = v;
-      }
-    }
-    if (Object.keys(map).length > 0) fileTags = map;
-  }
-  const publicBaseUrl =
-    typeof raw.publicBaseUrl === 'string' && raw.publicBaseUrl.trim()
-      ? raw.publicBaseUrl.trim().replace(/\/+$/, '')
-      : undefined;
-  const syncToken =
-    typeof raw.syncToken === 'string' && raw.syncToken.trim()
-      ? raw.syncToken.trim()
-      : undefined;
-  return {
-    enabled: raw.enabled === true,
-    ...(syncToken ? { syncToken } : {}),
-    ...(relativeDir ? { relativeDir } : {}),
-    ...(allowedExtensions ? { allowedExtensions } : {}),
-    enableModrinthLookup: raw.enableModrinthLookup !== false,
-    ...(publicBaseUrl ? { publicBaseUrl } : {}),
-    ...(fileTags ? { fileTags } : {}),
   };
 }
 

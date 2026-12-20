@@ -8,13 +8,11 @@ import { computeCertFingerprint256, ensureSelfSignedTlsCert } from './selfSigned
 import { readMinecraftPlayerLists } from '@gsm/adapters';
 import {
   assertSafeModFileName,
-  buildModSyncManifest,
   clearAppRuntimeLogs,
   DEFAULT_APP_LOG_KEEP,
   deleteLogFile,
   deleteMod,
   detectSteamCmd,
-  generateSyncToken,
   isValidProfileId,
   listAppRuntimeLogs,
   listLogFiles,
@@ -25,14 +23,11 @@ import {
   readRawLogFileBytes,
   readServerProperties,
   resolveAllowedModExtensions,
-  resolveManifestModFileByHash,
   resolveModsDir,
   sleep,
-  stripDisabledSuffix,
   writeServerProperties,
   toggleMod,
   type ConsoleLogEvent,
-  type ModDistributionTag,
   type ServerManager,
   type ServerProfile,
   type ServerSnapshot,
@@ -88,9 +83,6 @@ const NONCE_TTL_MS = 260_000;
 const MAX_SEEN_NONCES = 1024;
 const PING_RATE_WINDOW_MS = 10_000;
 const PING_RATE_MAX = 30;
-const SYNC_RATE_WINDOW_MS = 60_000;
-const SYNC_RATE_MAX = 180;
-const MAX_SYNC_AUTH_FAILURES = 10;
 const MAX_BODY_BYTES = 1024 * 1024;
 const BODY_TIMEOUT_MS = 15_000;
 
@@ -253,8 +245,6 @@ export class AgentServer {
   private readonly authFailures = new Map<string, AuthFailRecord>();
   private readonly seenNonces = new Map<string, number>();
   private readonly pingRates = new Map<string, PingRateRecord>();
-  private readonly syncRates = new Map<string, PingRateRecord>();
-  private readonly syncAuthFailures = new Map<string, AuthFailRecord>();
   private readonly cleanups: Array<() => void> = [];
   private heartbeatTimer: NodeJS.Timeout | null = null;
 
@@ -548,183 +538,6 @@ export class AgentServer {
     }
   }
 
-  private checkSyncRate(ip: string): boolean {
-    const now = Date.now();
-    if (this.syncRates.size > 256) {
-      for (const [k, v] of this.syncRates.entries()) {
-        if (v.resetAtMs <= now) this.syncRates.delete(k);
-      }
-    }
-    const existing = this.syncRates.get(ip);
-    if (!existing || existing.resetAtMs <= now) {
-      this.syncRates.set(ip, { count: 1, resetAtMs: now + SYNC_RATE_WINDOW_MS });
-      return true;
-    }
-    if (existing.count >= SYNC_RATE_MAX) return false;
-    existing.count += 1;
-    return true;
-  }
-
-  private recordSyncAuthFailure(ip: string, record: AuthFailRecord | undefined, now: number): void {
-    const prevCount = record && record.lockedUntilMs > 0 && record.lockedUntilMs <= now ? 0 : (record?.count ?? 0);
-    const nextCount = prevCount + 1;
-    this.syncAuthFailures.set(ip, {
-      count: nextCount,
-      lockedUntilMs: nextCount >= MAX_SYNC_AUTH_FAILURES ? now + AUTH_LOCK_MS : 0,
-    });
-  }
-
-  private streamLocalFile(
-    target: { filePath: string; fileName: string; sizeBytes: number; sha256: string },
-    res: http.ServerResponse
-  ): void {
-    res.writeHead(200, {
-      'Content-Type': 'application/octet-stream',
-      'Content-Length': String(target.sizeBytes),
-      'X-GSM-Filename': encodeURIComponent(target.fileName),
-      'X-GSM-SHA256': target.sha256,
-      'Cache-Control': 'no-store',
-    });
-    const rs = fs.createReadStream(target.filePath);
-    rs.on('error', () => {
-      if (!res.headersSent) {
-        sendJson(res, 500, { ok: false, error: '讀取模組檔案失敗' });
-      } else {
-        res.destroy();
-      }
-    });
-    rs.pipe(res);
-  }
-
-  private async handleSyncRequest(
-    req: http.IncomingMessage,
-    res: http.ServerResponse,
-    method: string,
-    pathname: string
-  ): Promise<void> {
-    if (method !== 'GET') {
-      sendJson(res, 405, { ok: false, error: '同步端點僅支援 GET 唯讀存取' });
-      return;
-    }
-    const ip = req.socket.remoteAddress || 'unknown';
-    const now = Date.now();
-    const lockRec = this.syncAuthFailures.get(ip);
-    if (lockRec && lockRec.lockedUntilMs > now) {
-      sendJson(res, 429, { ok: false, error: '同步金鑰錯誤次數過多，請稍後再試' });
-      return;
-    }
-    if (!this.checkSyncRate(ip)) {
-      sendJson(res, 429, { ok: false, error: '請求過於頻繁，請稍後再試' });
-      return;
-    }
-
-    const m = pathname.match(/^\/sync\/v1\/([^/]+)\/(manifest\.json|files\/([a-fA-F0-9]{64}))$/);
-    if (!m?.[1] || !m[2]) {
-      sendJson(res, 404, { ok: false, error: 'Not found' });
-      return;
-    }
-    let profileId = '';
-    try {
-      profileId = decodeURIComponent(m[1]);
-    } catch {
-      sendJson(res, 400, { ok: false, error: '無效的 URL 編碼' });
-      return;
-    }
-    const action = m[2];
-    const requestedHash = m[3]?.toLowerCase();
-
-    const headerToken = String(req.headers['x-gsm-sync-token'] || '').trim();
-    const authHeader = String(req.headers.authorization || '').trim();
-    const bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
-    const providedToken = headerToken || bearerToken;
-
-    if (!providedToken) {
-      this.recordSyncAuthFailure(ip, lockRec, now);
-      sendJson(res, 401, { ok: false, error: '缺少唯讀同步金鑰' });
-      return;
-    }
-    // Hard isolation invariant: admin pairing key MUST NEVER work on player sync endpoints
-    if (this.pairingKey && constantTimeEquals(providedToken.toUpperCase(), this.pairingKey)) {
-      this.recordSyncAuthFailure(ip, lockRec, now);
-      sendJson(res, 403, { ok: false, error: '禁止使用管理員配對金鑰存取玩家同步端點' });
-      return;
-    }
-
-    const remoteRef = parseRemoteServerId(profileId);
-    if (remoteRef) {
-      if (!this.remoteNodeManager) {
-        sendJson(res, 404, { ok: false, error: '此節點未啟用遠端中繼代理' });
-        return;
-      }
-      const remoteProfile = this.remoteNodeManager.getRemoteProfile(remoteRef.nodeId, remoteRef.profileId);
-      const expectedToken = remoteProfile?.modSync?.enabled ? remoteProfile.modSync.syncToken || '' : '';
-      if (!remoteProfile || !expectedToken) {
-        sendJson(res, 404, { ok: false, error: '此伺服器尚未啟用玩家模組同步' });
-        return;
-      }
-      if (!constantTimeEquals(providedToken, expectedToken)) {
-        this.recordSyncAuthFailure(ip, lockRec, now);
-        sendJson(res, 401, { ok: false, error: '同步金鑰驗證失敗' });
-        return;
-      }
-      this.syncAuthFailures.delete(ip);
-      if (action === 'manifest.json') {
-        const manifest = await this.remoteNodeManager.getModSyncManifest(remoteRef.nodeId, remoteRef.profileId);
-        const encodedFullId = encodeURIComponent(profileId);
-        sendJson(res, 200, {
-          ...manifest,
-          profileId,
-          files: manifest.files.map((f) => ({
-            ...f,
-            hostPath: `/sync/v1/${encodedFullId}/files/${f.sha256}`,
-          })),
-        });
-        return;
-      }
-      if (requestedHash) {
-        await this.remoteNodeManager.streamRemoteModFile(
-          remoteRef.nodeId,
-          remoteRef.profileId,
-          requestedHash,
-          res
-        );
-        return;
-      }
-      return;
-    }
-
-    const profile = this.manager.getProfile(profileId);
-    const expectedToken = profile?.modSync?.enabled ? profile.modSync.syncToken || '' : '';
-    if (!profile || !expectedToken) {
-      sendJson(res, 404, { ok: false, error: '此伺服器尚未啟用玩家模組同步' });
-      return;
-    }
-    if (!constantTimeEquals(providedToken, expectedToken)) {
-      this.recordSyncAuthFailure(ip, lockRec, now);
-      sendJson(res, 401, { ok: false, error: '同步金鑰驗證失敗' });
-      return;
-    }
-    this.syncAuthFailures.delete(ip);
-
-    if (action === 'manifest.json') {
-      const manifest = await buildModSyncManifest(profile, {
-        rootDir: this.rootDir,
-        enableModrinthLookup: profile.modSync?.enableModrinthLookup !== false,
-        downloadBasePath: `/sync/v1/${encodeURIComponent(profile.id)}/files`,
-      });
-      sendJson(res, 200, manifest);
-      return;
-    }
-    if (requestedHash) {
-      const target = await resolveManifestModFileByHash(profile, requestedHash);
-      if (!target) {
-        sendJson(res, 404, { ok: false, error: '找不到對應的允許分發模組檔案' });
-        return;
-      }
-      this.streamLocalFile(target, res);
-    }
-  }
-
   private checkPingRate(ip: string): boolean {
     const now = Date.now();
     if (this.pingRates.size > 256) {
@@ -890,13 +703,6 @@ export class AgentServer {
         serverCount: snaps.length,
         onlineServerCount: snaps.filter((s) => s.state === 'online').length,
       });
-      return;
-    }
-
-    // Read-only Player Mod Sync endpoints (/sync/v1/:profileId/manifest.json & /files/:sha256)
-    // Strictly isolated: accepts ONLY per-server read-only syncToken, NEVER admin pairingKey.
-    if (pathname.startsWith('/sync/v1/')) {
-      await this.handleSyncRequest(req, res, method, pathname);
       return;
     }
 
@@ -1345,7 +1151,7 @@ export class AgentServer {
       }
       sendJson(res, 200, {
         ok: true,
-        ...listMods(profile.launch.workingDir, { adapter: profile.adapter, modSync: profile.modSync }),
+        ...listMods(profile.launch.workingDir, { adapter: profile.adapter }),
       });
       return;
     }
@@ -1361,7 +1167,7 @@ export class AgentServer {
         profile.launch.workingDir,
         String(body.fileName || ''),
         Boolean(body.enable),
-        { adapter: profile.adapter, modSync: profile.modSync }
+        { adapter: profile.adapter }
       );
       sendJson(res, 200, { ok: true, ...result });
       return;
@@ -1388,7 +1194,7 @@ export class AgentServer {
         sendJson(res, 400, { ok: false, error: '無效的上傳模組檔名' });
         return;
       }
-      const locationOpts = { adapter: profile.adapter, modSync: profile.modSync };
+      const locationOpts = { adapter: profile.adapter };
       const modsDir = resolveModsDir(profile.launch.workingDir, locationOpts);
       const allowedExts = resolveAllowedModExtensions(locationOpts);
       let dstPath: string;
@@ -1456,121 +1262,6 @@ export class AgentServer {
       return;
     }
 
-    if (method === 'POST' && sub === 'mods/tag') {
-      const profile = this.manager.getProfile(profileId);
-      if (!profile) {
-        sendJson(res, 404, { ok: false, error: '找不到伺服器設定檔' });
-        return;
-      }
-      const body = await readJsonBody(req);
-      const rawName = stripDisabledSuffix(String(body.fileName || '').trim());
-      if (!rawName || path.basename(rawName) !== rawName || rawName.startsWith('.')) {
-        sendJson(res, 400, { ok: false, error: '非法的模組檔名' });
-        return;
-      }
-      const tag = String(body.tag || '').trim() as ModDistributionTag;
-      if (tag !== 'required' && tag !== 'server-only' && tag !== 'optional') {
-        sendJson(res, 400, { ok: false, error: '無效的分發標籤' });
-        return;
-      }
-      const currentSync = profile.modSync || { enabled: false };
-      const nextTags: Record<string, ModDistributionTag> = { ...(currentSync.fileTags || {}) };
-      if (tag === 'required') {
-        delete nextTags[rawName];
-      } else {
-        nextTags[rawName] = tag;
-      }
-      const saved = this.manager.upsertProfile({
-        ...profile,
-        modSync: {
-          ...currentSync,
-          fileTags: nextTags,
-        },
-      });
-      this.broadcastProfilesChanged();
-      sendJson(res, 200, { ok: true, modSync: saved.modSync });
-      return;
-    }
-
-    if (method === 'POST' && sub === 'mods/sync-config') {
-      const profile = this.manager.getProfile(profileId);
-      if (!profile) {
-        sendJson(res, 404, { ok: false, error: '找不到伺服器設定檔' });
-        return;
-      }
-      const body = await readJsonBody(req);
-      const current = profile.modSync || { enabled: false };
-      const incomingRelDir =
-        body.relativeDir !== undefined ? String(body.relativeDir || '').trim() : current.relativeDir;
-      if (this.securityLock && (incomingRelDir || '') !== (current.relativeDir || '')) {
-        sendJson(res, 403, { ok: false, error: '此節點已開啟安全鎖定，禁止遠端變更模組目錄路徑' });
-        return;
-      }
-      const enabled = body.enabled !== undefined ? Boolean(body.enabled) : current.enabled;
-      const shouldRegen = Boolean(body.regenerateToken) || (enabled && !current.syncToken);
-      const nextToken = shouldRegen ? generateSyncToken() : current.syncToken;
-      const nextExts =
-        body.allowedExtensions !== undefined
-          ? Array.isArray(body.allowedExtensions)
-            ? body.allowedExtensions.map(String)
-            : String(body.allowedExtensions || '')
-                .split(/[\s,;]+/)
-                .filter(Boolean)
-          : current.allowedExtensions;
-      const saved = this.manager.upsertProfile({
-        ...profile,
-        modSync: {
-          ...current,
-          enabled,
-          syncToken: nextToken,
-          relativeDir: incomingRelDir || undefined,
-          allowedExtensions: nextExts && nextExts.length > 0 ? nextExts : undefined,
-          enableModrinthLookup:
-            body.enableModrinthLookup !== undefined
-              ? Boolean(body.enableModrinthLookup)
-              : current.enableModrinthLookup !== false,
-          publicBaseUrl:
-            body.publicBaseUrl !== undefined
-              ? String(body.publicBaseUrl || '').trim().replace(/\/+$/, '') || undefined
-              : current.publicBaseUrl,
-        },
-      });
-      this.broadcastProfilesChanged();
-      sendJson(res, 200, { ok: true, modSync: saved.modSync });
-      return;
-    }
-
-    if (method === 'GET' && sub === 'mods/manifest') {
-      const profile = this.manager.getProfile(profileId);
-      if (!profile) {
-        sendJson(res, 404, { ok: false, error: '找不到伺服器設定檔' });
-        return;
-      }
-      const manifest = await buildModSyncManifest(profile, {
-        rootDir: this.rootDir,
-        enableModrinthLookup: profile.modSync?.enableModrinthLookup !== false,
-        downloadBasePath: `/sync/v1/${encodeURIComponent(profile.id)}/files`,
-      });
-      sendJson(res, 200, { ok: true, manifest });
-      return;
-    }
-
-    if (method === 'GET' && sub.startsWith('mods/file/')) {
-      const profile = this.manager.getProfile(profileId);
-      if (!profile) {
-        sendJson(res, 404, { ok: false, error: '找不到伺服器設定檔' });
-        return;
-      }
-      const sha256 = sub.slice('mods/file/'.length).trim().toLowerCase();
-      const target = await resolveManifestModFileByHash(profile, sha256);
-      if (!target) {
-        sendJson(res, 404, { ok: false, error: '找不到對應的允許分發模組檔案' });
-        return;
-      }
-      this.streamLocalFile(target, res);
-      return;
-    }
-
     if (method === 'DELETE' && sub.startsWith('mods/')) {
       const profile = this.manager.getProfile(profileId);
       if (!profile) {
@@ -1587,7 +1278,6 @@ export class AgentServer {
       sendJson(res, 200, {
         ok: deleteMod(profile.launch.workingDir, fileName, {
           adapter: profile.adapter,
-          modSync: profile.modSync,
         }),
       });
       return;

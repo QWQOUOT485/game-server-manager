@@ -48,8 +48,8 @@ function pngChunk(type, data) {
 function generateIconPng(variant = 'master', size = 256) {
   const raw = Buffer.alloc(size * (1 + size * 4));
   const radius = size * 0.22;
-  const c1 = variant === 'agent' ? [16, 185, 129] : variant === 'mod-sync' ? [99, 102, 241] : [59, 130, 246];
-  const c2 = variant === 'agent' ? [6, 182, 212] : variant === 'mod-sync' ? [6, 182, 212] : [16, 185, 129];
+  const c1 = variant === 'agent' ? [16, 185, 129] : [59, 130, 246];
+  const c2 = variant === 'agent' ? [6, 182, 212] : [16, 185, 129];
 
   for (let y = 0; y < size; y += 1) {
     const rowStart = y * (1 + size * 4);
@@ -128,7 +128,6 @@ async function bundleAndPackageApp({
   outDir,
   variant,
   includeDiscord,
-  includeTemplates = true,
 }) {
   const stageDir = path.join(appDir, 'stage');
   fs.rmSync(stageDir, { recursive: true, force: true });
@@ -171,9 +170,7 @@ async function bundleAndPackageApp({
     fs.cpSync(path.join(appDir, 'src', 'renderer'), path.join(stageDir, 'dist', 'renderer'), {
       recursive: true,
     });
-    if (includeTemplates) {
-      copyTemplates(path.join(stageDir, 'templates'));
-    }
+    copyTemplates(path.join(stageDir, 'templates'));
 
     fs.writeFileSync(
       path.join(stageDir, 'package.json'),
@@ -265,17 +262,6 @@ async function main() {
       includeDiscord: true,
     });
 
-    await bundleAndPackageApp({
-      appName: 'gsm-mod-sync',
-      productName: 'GSM ModSync',
-      appId: 'com.gsm.modsync',
-      appDir: path.join(rootDir, 'apps', 'mod-sync'),
-      outDir: path.join(releaseDir, 'mod-sync'),
-      variant: 'mod-sync',
-      includeDiscord: false,
-      includeTemplates: false,
-    });
-
     // Restore backed-up user data AFTER packaging (prioritize new master dir over legacy-master)
     const restoreOrder = [...saved].sort((a, b) => {
       const rank = (k) => (k === 'master' ? 0 : k === 'agent' ? 1 : 2);
@@ -294,10 +280,9 @@ async function main() {
     }
 
     succeeded = true;
-    console.log('\n[Package] 三版本綠色免安裝封裝完成！');
+    console.log('\n[Package] 雙版本綠色免安裝封裝完成！');
     console.log(`  主控端: ${path.join(releaseDir, 'master', 'win-unpacked')}`);
     console.log(`  接收器: ${path.join(releaseDir, 'agent', 'win-unpacked')}`);
-    console.log(`  同步器: ${path.join(releaseDir, 'mod-sync', 'win-unpacked')}`);
   } catch (err) {
     console.error(`[Package] 封裝失敗，已保留 gsm-data 備份於：${backupRoot}`);
     throw err;

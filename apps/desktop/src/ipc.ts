@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, dialog, ipcMain, shell } from 'electron';
-import { getLocalIpv4Interfaces, readMinecraftPlayerLists, type LanDiscoveryService } from '@gsm/adapters';
+import { readMinecraftPlayerLists, type LanDiscoveryService } from '@gsm/adapters';
 import {
   parseRemoteServerId,
   type AgentServer,
@@ -14,10 +14,7 @@ import {
   deleteLogFile,
   deleteMod,
   detectSteamCmd,
-  encodeSyncInviteCode,
   ensureAgentPairingKey,
-  generateSyncToken,
-  getDefaultModLocation,
   getDefaultQuickCommands,
   importMods,
   listAppRuntimeLogs,
@@ -33,7 +30,6 @@ import {
   resolveModsDir,
   sanitizeDiscordEmbedTheme,
   sleep,
-  stripDisabledSuffix,
   toggleMod,
   updateEnvValues,
   writeServerProperties,
@@ -43,8 +39,6 @@ import {
   type InstallMode,
   type Locale,
   type LocaleSetting,
-  type ModDistributionTag,
-  type ModSyncProfileConfig,
   type Scheduler,
   type ServerManager,
   type ServerProfile,
@@ -381,7 +375,6 @@ export function registerIpcHandlers(deps: IpcDeps): void {
           if (!profile?.launch?.workingDir) return false;
           resolved = resolveModsDir(profile.launch.workingDir, {
             adapter: profile.adapter,
-            modSync: profile.modSync,
           });
           fs.mkdirSync(resolved, { recursive: true });
         } else if (target.kind === 'remoteLogs') {
@@ -639,47 +632,6 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     }
   );
 
-  const buildModSyncInfoPayload = (profileId: string) => {
-    const remote = parseRemoteServerId(profileId);
-    const profile = remote
-      ? remoteNodes.getRemoteProfile(remote.nodeId, remote.profileId)
-      : manager.getProfile(profileId);
-    if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
-    const defaults = getDefaultModLocation(profile.adapter);
-    const agentStatus = deps.getAgentServer()?.getStatus();
-    const firstIp = getLocalIpv4Interfaces()[0]?.address || '127.0.0.1';
-    const scheme = agentStatus?.tlsEnabled ? 'https' : 'http';
-    const port = agentStatus?.port || loadGlobalConfig(rootDir).agentPort || 3456;
-    const suggestedBaseUrl = `${scheme}://${firstIp}:${port}`;
-    const modSync: ModSyncProfileConfig = profile.modSync || { enabled: false };
-    const effectiveUrl = (modSync.publicBaseUrl || suggestedBaseUrl).replace(/\/+$/, '');
-    const inviteCode =
-      modSync.enabled && modSync.syncToken
-        ? encodeSyncInviteCode({
-            v: 1,
-            name: profile.name,
-            url: effectiveUrl,
-            profileId,
-            token: modSync.syncToken,
-            ...(agentStatus?.tlsEnabled && agentStatus.tlsFingerprint
-              ? { tlsFingerprint: agentStatus.tlsFingerprint }
-              : {}),
-          })
-        : '';
-    return {
-      profileId,
-      isRemote: Boolean(remote),
-      adapter: profile.adapter,
-      defaultDir: defaults.relativeDir,
-      defaultExtensions: defaults.allowedExtensions,
-      modSync,
-      suggestedBaseUrl,
-      tlsEnabled: Boolean(agentStatus?.tlsEnabled),
-      tlsFingerprint: agentStatus?.tlsFingerprint || '',
-      inviteCode,
-    };
-  };
-
   ipcMain.handle('gsm:listMods', (_evt, profileId: string) => {
     const remote = parseRemoteServerId(profileId);
     if (remote) return remoteNodes.listMods(remote.nodeId, remote.profileId);
@@ -687,7 +639,6 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
     return listMods(profile.launch.workingDir, {
       adapter: profile.adapter,
-      modSync: profile.modSync,
     });
   });
 
@@ -698,7 +649,6 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
     return toggleMod(profile.launch.workingDir, fileName, enable, {
       adapter: profile.adapter,
-      modSync: profile.modSync,
     });
   });
 
@@ -727,7 +677,6 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     return {
       ...importMods(profile.launch.workingDir, sourcePaths, {
         adapter: profile.adapter,
-        modSync: profile.modSync,
       }),
       errors: [] as string[],
       remote: false,
@@ -746,7 +695,6 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
     const allowedExts = resolveAllowedModExtensions({
       adapter: profile.adapter,
-      modSync: profile.modSync,
     });
     const filters = allowedExts.includes('*')
       ? [{ name: 'All Files', extensions: ['*'] }]
@@ -778,122 +726,6 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
     return deleteMod(profile.launch.workingDir, fileName, {
       adapter: profile.adapter,
-      modSync: profile.modSync,
-    });
-  });
-
-  ipcMain.handle(
-    'gsm:setModDistributionTag',
-    async (_evt, profileId: string, fileName: string, tag: ModDistributionTag) => {
-      const remote = parseRemoteServerId(profileId);
-      if (remote) {
-        return remoteNodes.setModDistributionTag(remote.nodeId, remote.profileId, fileName, tag);
-      }
-      const profile = manager.getProfile(profileId);
-      if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
-      if (tag !== 'required' && tag !== 'server-only' && tag !== 'optional') {
-        throw new Error('無效的分發標籤');
-      }
-      const cleanName = stripDisabledSuffix(path.basename(String(fileName || '').trim()));
-      const current = profile.modSync || { enabled: false };
-      const nextTags: Record<string, ModDistributionTag> = { ...(current.fileTags || {}) };
-      if (tag === 'required') {
-        delete nextTags[cleanName];
-      } else {
-        nextTags[cleanName] = tag;
-      }
-      const saved = manager.upsertProfile({
-        ...profile,
-        modSync: {
-          ...current,
-          fileTags: nextTags,
-        },
-      });
-      deps.getAgentServer()?.notifyProfilesChanged();
-      return saved.modSync;
-    }
-  );
-
-  ipcMain.handle('gsm:getModSyncInfo', (_evt, profileId: string) => {
-    return buildModSyncInfoPayload(profileId);
-  });
-
-  ipcMain.handle(
-    'gsm:updateModSyncConfig',
-    async (
-      _evt,
-      profileId: string,
-      patch: Partial<ModSyncProfileConfig> & { regenerateToken?: boolean }
-    ) => {
-      const remote = parseRemoteServerId(profileId);
-      if (remote) {
-        await remoteNodes.updateModSyncConfig(remote.nodeId, remote.profileId, patch);
-        return buildModSyncInfoPayload(profileId);
-      }
-      const profile = manager.getProfile(profileId);
-      if (!profile) throw new Error(`找不到伺服器設定檔: ${profileId}`);
-      const current = profile.modSync || { enabled: false };
-      const enabled = patch.enabled !== undefined ? Boolean(patch.enabled) : current.enabled;
-      const shouldRegen = Boolean(patch.regenerateToken) || (enabled && !current.syncToken);
-      const nextToken = shouldRegen ? generateSyncToken() : current.syncToken;
-      manager.upsertProfile({
-        ...profile,
-        modSync: {
-          ...current,
-          enabled,
-          syncToken: nextToken,
-          relativeDir:
-            patch.relativeDir !== undefined
-              ? String(patch.relativeDir || '').trim() || undefined
-              : current.relativeDir,
-          allowedExtensions:
-            patch.allowedExtensions !== undefined
-              ? patch.allowedExtensions.length > 0
-                ? patch.allowedExtensions
-                : undefined
-              : current.allowedExtensions,
-          enableModrinthLookup:
-            patch.enableModrinthLookup !== undefined
-              ? Boolean(patch.enableModrinthLookup)
-              : current.enableModrinthLookup !== false,
-          publicBaseUrl:
-            patch.publicBaseUrl !== undefined
-              ? String(patch.publicBaseUrl || '').trim().replace(/\/+$/, '') || undefined
-              : current.publicBaseUrl,
-        },
-      });
-      deps.getAgentServer()?.notifyProfilesChanged();
-      return buildModSyncInfoPayload(profileId);
-    }
-  );
-
-  ipcMain.handle('gsm:announceModUpdate', async (_evt, profileId: string, note?: string) => {
-    const bot = deps.getDiscordBot();
-    if (!bot) {
-      return {
-        ok: false,
-        error:
-          deps.getActiveLocale?.() === 'en'
-            ? 'Discord bot is not running. Enable it in Global Settings first.'
-            : 'Discord 機器人尚未啟動，請先到「全域整合設定」啟用並填入 Token',
-      };
-    }
-    const remote = parseRemoteServerId(profileId);
-    const listRes = remote
-      ? await remoteNodes.listMods(remote.nodeId, remote.profileId)
-      : (() => {
-          const p = manager.getProfile(profileId);
-          if (!p) throw new Error(`找不到伺服器設定檔: ${profileId}`);
-          return listMods(p.launch.workingDir, { adapter: p.adapter, modSync: p.modSync });
-        })();
-    const profile = remote
-      ? remoteNodes.getRemoteProfile(remote.nodeId, remote.profileId)
-      : manager.getProfile(profileId);
-    const totalEnabled = (listRes.mods as Array<{ enabled?: boolean }>).filter((m) => m?.enabled !== false).length;
-    return bot.announceModUpdate(profileId, {
-      totalEnabled,
-      note: String(note || '').trim() || undefined,
-      syncEnabled: Boolean(profile?.modSync?.enabled),
     });
   });
 

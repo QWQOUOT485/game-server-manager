@@ -1,5 +1,4 @@
 import {
-  sleep,
   type CommandChannel,
   type ConsoleSignal,
   type GameAdapter,
@@ -8,7 +7,7 @@ import {
   type ServerProfile,
   type ShutdownRequest,
 } from '@gsm/core';
-import { isLocalHost, probeTcpPort, probeUdpPortLocal } from '../common/networkProbe.js';
+import { isLocalHost, probeTcpPort, probeUdpPortLocal, sleepWithSignal } from '../common/networkProbe.js';
 
 interface GenericAdapterOptions {
   stopCommand?: string;
@@ -83,6 +82,7 @@ export class GenericAdapter implements GameAdapter {
     channel: CommandChannel,
     request: ShutdownRequest
   ): Promise<void> {
+    if (request.signal?.aborted) return;
     const opts = profile.adapterOptions as GenericAdapterOptions;
     const prefix = opts.broadcastCommandPrefix ?? 'say ';
     if (request.countdownSec > 0) {
@@ -90,16 +90,19 @@ export class GenericAdapter implements GameAdapter {
         `${prefix}${request.message.replace(/[\r\n]+/g, ' ').trim()} (${request.countdownSec}s)`
       );
       if (!ok) {
+        if (request.signal?.aborted) return;
         throw new Error('無法送出關服倒數指令：伺服器未由本程式託管');
       }
-      await sleep(request.countdownSec * 1000);
+      if (!(await sleepWithSignal(request.countdownSec * 1000, request.signal))) return;
     }
+    if (request.signal?.aborted) return;
     if (opts.saveCommand) {
       channel.writeStdin(opts.saveCommand);
-      await sleep(1500);
+      if (!(await sleepWithSignal(1500, request.signal))) return;
     }
+    if (request.signal?.aborted) return;
     const stopCmd = opts.stopCommand || 'stop';
-    if (!channel.writeStdin(stopCmd)) {
+    if (!channel.writeStdin(stopCmd) && !request.signal?.aborted) {
       throw new Error('無法送出關服指令：伺服器未由本程式託管');
     }
   }

@@ -189,18 +189,19 @@ export function selectReleaseAsset(
   const prefixedPortableRe = new RegExp(`^${escaped}-.*-portable\\.exe$`, 'i');
 
   const strictPrefixedOnly = assetPrefix !== 'GameServerManager';
+  const isAgentAsset = (name: string) => /^GSM-Agent-/i.test(name);
   const unpackedAsset =
     assets.find((a) => prefixedZipRe.test(a.name)) ??
     (strictPrefixedOnly
       ? undefined
-      : assets.find((a) => /-win-x64\.zip$/i.test(a.name) && !/^GSM-Agent-/i.test(a.name)) ??
-        assets.find((a) => /\.zip$/i.test(a.name)));
+      : assets.find((a) => /-win-x64\.zip$/i.test(a.name) && !isAgentAsset(a.name)) ??
+        assets.find((a) => /\.zip$/i.test(a.name) && !isAgentAsset(a.name)));
   const portableAsset =
     assets.find((a) => prefixedPortableRe.test(a.name)) ??
     (strictPrefixedOnly
       ? undefined
-      : assets.find((a) => /-portable\.exe$/i.test(a.name)) ??
-        assets.find((a) => /\.exe$/i.test(a.name)));
+      : assets.find((a) => /-portable\.exe$/i.test(a.name) && !isAgentAsset(a.name)) ??
+        assets.find((a) => /\.exe$/i.test(a.name) && !isAgentAsset(a.name)));
 
   if (installMode === 'unpacked') {
     return { asset: unpackedAsset, sha256Asset };
@@ -569,7 +570,10 @@ export class AppUpdater {
 
     const fetchImpl = opts.fetchImpl ?? fetch;
     const url = `https://api.github.com/repos/${this.repo}/releases/latest`;
-    const res = await fetchImpl(url, { headers: this.buildGitHubHeaders() });
+    const res = await fetchImpl(url, {
+      headers: this.buildGitHubHeaders(),
+      signal: AbortSignal.timeout(15_000),
+    });
 
     let data: GitHubReleaseApiResponse = {};
     try {
@@ -856,7 +860,8 @@ export class AppUpdater {
     const cleanEnv = buildCleanUpdaterEnv();
     const { psExe, wscriptExe } = resolveWindowsUpdaterBinaries();
     appendUpdaterLog(
-      `Spawning updater helper mode=${opts.installMode} pid=${opts.pid} target=${opts.targetPath} relaunch=${opts.relaunchExe} script=${scriptPath}`
+      `Spawning updater helper mode=${opts.installMode} pid=${opts.pid} target=${opts.targetPath} relaunch=${opts.relaunchExe} script=${scriptPath}`,
+      opts.logFileName
     );
 
     const psCmd = `"${psExe}" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${scriptPath}"`;
@@ -956,10 +961,16 @@ export class AppUpdater {
         return { scriptPath, launcher: 'cmd' };
       }
     } catch (err) {
-      appendUpdaterLog(`cmd fallback threw: ${err instanceof Error ? err.message : String(err)}`);
+      appendUpdaterLog(
+        `cmd fallback threw: ${err instanceof Error ? err.message : String(err)}`,
+        opts.logFileName
+      );
     }
 
-    appendUpdaterLog('ERROR: All updater launchers (wscript/powershell/cmd) failed to start PowerShell');
+    appendUpdaterLog(
+      'ERROR: All updater launchers (wscript/powershell/cmd) failed to start PowerShell',
+      opts.logFileName
+    );
     throw new Error(
       '無法啟動背景更新程序（已嘗試 wscript / powershell / cmd），請點「查看更新日誌」或「前往 GitHub」手動下載更新'
     );

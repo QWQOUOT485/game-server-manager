@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import dgram from 'node:dgram';
+import https from 'node:https';
 import os from 'node:os';
 import { formatHostForUrl, type AdapterKind, type ServerLifecycleState } from '@gsm/core';
 import { probeTcpPort } from '../common/networkProbe.js';
@@ -633,6 +634,7 @@ export class LanDiscoveryService {
 
         const key = `${rinfo.address}:${parsed.port}`;
         const existing = this.mcLanServers.get(key);
+        if (!existing && this.mcLanServers.size >= 64) return;
         const nowMs = Date.now();
         this.mcLanServers.set(key, {
           key,
@@ -668,6 +670,7 @@ export class LanDiscoveryService {
       });
 
       socket.bind(this.mcLanPort, () => {
+        if (this.mcLanSocket !== socket) return;
         try {
           socket.addMembership(MC_MULTICAST_ADDR);
           this.mcLanListening = true;
@@ -779,12 +782,8 @@ export class LanDiscoveryService {
     fingerprint?: string;
   }> {
     const start = Date.now();
-    try {
-      const res = await fetch(`http://${formatHostForUrl(host)}:${port}/api/v1/agent/ping`, {
-        signal: AbortSignal.timeout(1500),
-      });
-      if (!res.ok) return { ok: false };
-      const data = (await res.json()) as {
+    const parsePing = (data: unknown) => {
+      const obj = data as {
         ok?: boolean;
         protocol?: string;
         hostname?: string;
@@ -792,20 +791,76 @@ export class LanDiscoveryService {
         appVersion?: string;
         fingerprint?: string;
       };
-      if (data?.ok !== true || data?.protocol !== 'gsm-agent-v1') {
-        return { ok: false };
+      if (obj?.ok !== true || obj?.protocol !== 'gsm-agent-v1') {
+        return { ok: false as const };
       }
       return {
-        ok: true,
+        ok: true as const,
         latencyMs: Math.max(1, Date.now() - start),
-        hostname: data.hostname,
-        role: data.role === 'master' ? 'master' : 'agent',
-        appVersion: data.appVersion,
-        ...(data.fingerprint ? { fingerprint: String(data.fingerprint).slice(0, 32) } : {}),
+        hostname: obj.hostname,
+        role: (obj.role === 'master' ? 'master' : 'agent') as 'master' | 'agent',
+        appVersion: obj.appVersion,
+        ...(obj.fingerprint ? { fingerprint: String(obj.fingerprint).slice(0, 32) } : {}),
       };
+    };
+
+    try {
+      const res = await fetch(`http://${formatHostForUrl(host)}:${port}/api/v1/agent/ping`, {
+        signal: AbortSignal.timeout(1500),
+      });
+      if (res.ok) {
+        const parsed = parsePing(await res.json());
+        if (parsed.ok) return parsed;
+      }
     } catch {
-      return { ok: false };
+      // fall through to self-signed HTTPS discovery
     }
+
+    return new Promise((resolve) => {
+      const req = https.request(
+        {
+          hostname: formatHostForUrl(host).replace(/^\[|\]$/g, ''),
+          port,
+          path: '/api/v1/agent/ping',
+          method: 'GET',
+          rejectUnauthorized: false,
+          timeout: 1500,
+        },
+        (res) => {
+          if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+            res.resume();
+            resolve({ ok: false });
+            return;
+          }
+          const chunks: Buffer[] = [];
+          let total = 0;
+          res.on('data', (chunk: Buffer) => {
+            total += chunk.length;
+            if (total > 64 * 1024) {
+              req.destroy();
+              resolve({ ok: false });
+              return;
+            }
+            chunks.push(chunk);
+          });
+          res.on('end', () => {
+            try {
+              const json = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
+              resolve(parsePing(json));
+            } catch {
+              resolve({ ok: false });
+            }
+          });
+          res.on('error', () => resolve({ ok: false }));
+        }
+      );
+      req.on('timeout', () => {
+        req.destroy();
+        resolve({ ok: false });
+      });
+      req.on('error', () => resolve({ ok: false }));
+      req.end();
+    });
   }
 
   private pruneExpired(): boolean {

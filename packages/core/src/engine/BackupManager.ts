@@ -32,6 +32,7 @@ function isDriveRootAvailable(targetPath: string): boolean {
 
 export class BackupManager {
   private readonly activeBackups = new Set<string>();
+  private readonly activeBackupPromises = new Map<string, Promise<unknown>>();
 
   constructor(private readonly defaultBackupRoot?: string) {}
 
@@ -55,6 +56,13 @@ export class BackupManager {
 
   isBackingUp(profileId: string): boolean {
     return this.activeBackups.has(profileId);
+  }
+
+  async waitForBackup(profileId: string): Promise<void> {
+    const inflight = this.activeBackupPromises.get(profileId);
+    if (inflight) {
+      await inflight.catch(() => undefined);
+    }
   }
 
   listBackups(profile: ServerProfile): BackupRecord[] {
@@ -141,6 +149,11 @@ export class BackupManager {
     }
 
     this.activeBackups.add(profile.id);
+    let resolveDone!: () => void;
+    const trackingPromise = new Promise<void>((resolve) => {
+      resolveDone = resolve;
+    });
+    this.activeBackupPromises.set(profile.id, trackingPromise);
     const now = new Date();
     const stamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 23);
     const fileName = `${profile.id}_${stamp}_${options.trigger}.zip`;
@@ -186,6 +199,8 @@ export class BackupManager {
         }
       }
       this.activeBackups.delete(profile.id);
+      this.activeBackupPromises.delete(profile.id);
+      resolveDone();
     }
   }
 

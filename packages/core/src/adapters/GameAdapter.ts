@@ -16,6 +16,7 @@ export interface ProbeResult {
   maxPlayers?: number;
   latencyMs?: number;
   resolvedPort?: number;
+  playerCountKnown?: boolean;
   error?: string;
 }
 
@@ -39,6 +40,7 @@ export interface ShutdownRequest {
   countdownSec: number;
   message: string;
   isRestart: boolean;
+  signal?: AbortSignal;
 }
 
 /**

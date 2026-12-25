@@ -274,6 +274,7 @@ export class AgentServer {
 
   setPairingKey(nextKey: string): void {
     this.pairingKey = normalizePairingKey(nextKey || '');
+    const hadClients = this.sseClients.size > 0;
     // Disconnect existing SSE clients so they must re-authenticate with the new key
     for (const client of this.sseClients.keys()) {
       try {
@@ -283,7 +284,9 @@ export class AgentServer {
       }
     }
     this.sseClients.clear();
-    this.opts.onClientsChange?.(0);
+    if (hadClients) {
+      this.opts.onClientsChange?.(0);
+    }
   }
 
   getStatus(): AgentRuntimeInfo {
@@ -378,6 +381,7 @@ export class AgentServer {
     for (const cleanup of this.cleanups) cleanup();
     this.cleanups.length = 0;
 
+    const hadClients = this.sseClients.size > 0;
     for (const client of this.sseClients.keys()) {
       try {
         client.end();
@@ -386,7 +390,9 @@ export class AgentServer {
       }
     }
     this.sseClients.clear();
-    this.opts.onClientsChange?.(0);
+    if (hadClients) {
+      this.opts.onClientsChange?.(0);
+    }
 
     if (!this.server) return;
     const srv = this.server;
@@ -820,9 +826,22 @@ export class AgentServer {
       if (this.securityLock) {
         const incoming = body as Partial<ServerProfile>;
         const existing = incoming.id ? this.manager.getProfile(String(incoming.id)) : undefined;
+        const incomingAdapter = incoming.adapter ?? existing?.adapter;
         const incomingDir = String(incoming.launch?.workingDir || '').trim();
         const incomingExe = String(incoming.launch?.executable || '').trim();
         const incomingArgs = incoming.launch?.args !== undefined ? incoming.launch.args : existing?.launch?.args;
+        const incomingSteamEnabled =
+          incoming.steamUpdate?.enabled !== undefined
+            ? Boolean(incoming.steamUpdate.enabled)
+            : Boolean(existing?.steamUpdate?.enabled);
+        const incomingSteamAppId =
+          incoming.steamUpdate?.appId !== undefined
+            ? String(incoming.steamUpdate.appId || '').trim()
+            : String(existing?.steamUpdate?.appId || '').trim();
+        const incomingSteamBranch =
+          incoming.steamUpdate?.branch !== undefined
+            ? String(incoming.steamUpdate.branch || '').trim()
+            : String(existing?.steamUpdate?.branch || '').trim();
         const incomingSteamCmd =
           incoming.steamUpdate?.steamCmdPath !== undefined
             ? String(incoming.steamUpdate.steamCmdPath || '').trim()
@@ -841,17 +860,21 @@ export class AgentServer {
             : String(existing?.backup?.outputDir || '').trim();
         if (
           !existing ||
+          incomingAdapter !== existing.adapter ||
           incomingDir !== String(existing.launch?.workingDir || '').trim() ||
           incomingExe !== String(existing.launch?.executable || '').trim() ||
           JSON.stringify(incomingArgs ?? []) !== JSON.stringify(existing.launch?.args ?? []) ||
+          incomingSteamEnabled !== Boolean(existing.steamUpdate?.enabled) ||
+          incomingSteamAppId !== String(existing.steamUpdate?.appId || '').trim() ||
+          incomingSteamBranch !== String(existing.steamUpdate?.branch || '').trim() ||
           incomingSteamCmd !== String(existing.steamUpdate?.steamCmdPath || '').trim() ||
           incomingSteamInstall !== String(existing.steamUpdate?.installDir || '').trim() ||
           JSON.stringify(incomingBackupSources ?? []) !== JSON.stringify(existing.backup?.sourceDirs ?? []) ||
-          (incomingBackupDir !== '' && incomingBackupDir !== String(existing.backup?.outputDir || '').trim())
+          incomingBackupDir !== String(existing.backup?.outputDir || '').trim()
         ) {
           sendJson(res, 403, {
             ok: false,
-            error: '此節點已開啟安全鎖定，禁止遠端新增設定檔或修改執行檔／工作目錄',
+            error: '此節點已開啟安全鎖定，禁止遠端新增設定檔或修改執行檔／工作目錄／備份與更新設定',
           });
           return;
         }
@@ -1157,6 +1180,10 @@ export class AgentServer {
     }
 
     if (method === 'POST' && sub === 'mods/toggle') {
+      if (this.securityLock) {
+        sendJson(res, 403, { ok: false, error: '此節點已開啟安全鎖定，禁止遠端啟用或停用模組檔案' });
+        return;
+      }
       const profile = this.manager.getProfile(profileId);
       if (!profile) {
         sendJson(res, 404, { ok: false, error: '找不到伺服器設定檔' });
@@ -1208,19 +1235,41 @@ export class AgentServer {
       fs.mkdirSync(modsDir, { recursive: true });
       const tmpPath = path.join(modsDir, `.gsm-upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}.tmp`);
       const ws = fs.createWriteStream(tmpPath);
+      const wsClosedPromise = new Promise<void>((resolve) => {
+        if (ws.closed) resolve();
+        else ws.once('close', () => resolve());
+      });
       const hash = crypto.createHash('sha256');
       let totalBytes = 0;
       let aborted = false;
+      let idleTimer: NodeJS.Timeout | null = null;
+      const UPLOAD_IDLE_TIMEOUT_MS = 30_000;
       try {
         await new Promise<void>((resolve, reject) => {
+          const clearIdle = () => {
+            if (idleTimer) {
+              clearTimeout(idleTimer);
+              idleTimer = null;
+            }
+          };
           const fail = (err: Error) => {
             if (aborted) return;
             aborted = true;
+            clearIdle();
             ws.destroy();
             reject(err);
           };
+          const resetIdle = () => {
+            clearIdle();
+            idleTimer = setTimeout(() => {
+              fail(new Error('UPLOAD_TIMEOUT'));
+            }, UPLOAD_IDLE_TIMEOUT_MS);
+            idleTimer.unref?.();
+          };
+          resetIdle();
           req.on('data', (chunk: Buffer) => {
             if (aborted) return;
+            resetIdle();
             totalBytes += chunk.byteLength;
             if (totalBytes > MAX_MOD_UPLOAD_BYTES) {
               fail(new Error('PAYLOAD_TOO_LARGE'));
@@ -1235,10 +1284,16 @@ export class AgentServer {
           req.on('error', (err) => fail(err));
           req.on('end', () => {
             if (aborted) return;
-            ws.end(() => resolve());
+            clearIdle();
+            ws.end();
           });
           ws.on('error', (err) => fail(err));
+          ws.once('close', () => {
+            clearIdle();
+            if (!aborted) resolve();
+          });
         });
+        await wsClosedPromise;
         const actualSha256 = hash.digest('hex');
         if (expectedSha256 && expectedSha256 !== actualSha256) {
           if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
@@ -1248,13 +1303,31 @@ export class AgentServer {
         fs.renameSync(tmpPath, dstPath);
         sendJson(res, 200, { ok: true, fileName: rawFileName, sizeBytes: totalBytes, sha256: actualSha256 });
       } catch (err) {
+        ws.destroy();
+        await wsClosedPromise;
         try {
           if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
         } catch {
           // ignore
         }
         if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
-          sendJson(res, 413, { ok: false, error: '模組檔案超過 256 MB 上限' });
+          res.writeHead(413, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+            Connection: 'close',
+          });
+          res.end(JSON.stringify({ ok: false, error: '模組檔案超過 256 MB 上限' }), () => {
+            req.destroy();
+          });
+        } else if (err instanceof Error && err.message === 'UPLOAD_TIMEOUT') {
+          res.writeHead(408, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+            Connection: 'close',
+          });
+          res.end(JSON.stringify({ ok: false, error: '模組上傳逾時（超過 30 秒無資料）' }), () => {
+            req.destroy();
+          });
         } else {
           sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
         }
@@ -1263,6 +1336,10 @@ export class AgentServer {
     }
 
     if (method === 'DELETE' && sub.startsWith('mods/')) {
+      if (this.securityLock) {
+        sendJson(res, 403, { ok: false, error: '此節點已開啟安全鎖定，禁止遠端刪除模組檔案' });
+        return;
+      }
       const profile = this.manager.getProfile(profileId);
       if (!profile) {
         sendJson(res, 404, { ok: false, error: '找不到伺服器設定檔' });

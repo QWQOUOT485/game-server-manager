@@ -62,7 +62,20 @@ export interface ModItemInfo {
 const ZIP_EOCD_SIG = 0x06054b50;
 const ZIP_CEN_SIG = 0x02014b50;
 const ZIP_LOC_SIG = 0x04034b50;
+const MAX_ZIP_CD_BYTES = 16 * 1024 * 1024;
 const MOD_META_CACHE = new Map<string, ModArchiveMetadata>();
+
+function readExactSync(fd: number, size: number, position: number): Buffer | null {
+  if (size < 0) return null;
+  const buf = Buffer.alloc(size);
+  let total = 0;
+  while (total < size) {
+    const read = fs.readSync(fd, buf, total, size - total, position + total);
+    if (read <= 0) return null;
+    total += read;
+  }
+  return buf;
+}
 
 function readZipEntryText(
   filePath: string,
@@ -77,8 +90,8 @@ function readZipEntryText(
 
     const tailSize = Math.min(stat.size, 65536 + 22);
     const tailOffset = stat.size - tailSize;
-    const tailBuf = Buffer.allocUnsafe(tailSize);
-    fs.readSync(fd, tailBuf, 0, tailSize, tailOffset);
+    const tailBuf = readExactSync(fd, tailSize, tailOffset);
+    if (!tailBuf) return null;
 
     let eocdPos = -1;
     for (let i = tailSize - 22; i >= 0; i -= 1) {
@@ -95,12 +108,17 @@ function readZipEntryText(
     const totalEntries = tailBuf.readUInt16LE(eocdPos + 10);
     const cdSize = tailBuf.readUInt32LE(eocdPos + 12);
     const cdOffset = tailBuf.readUInt32LE(eocdPos + 16);
-    if (cdOffset === 0xffffffff || cdSize === 0xffffffff || cdOffset + cdSize > stat.size) {
+    if (
+      cdOffset === 0xffffffff ||
+      cdSize === 0xffffffff ||
+      cdSize > MAX_ZIP_CD_BYTES ||
+      cdOffset + cdSize > stat.size
+    ) {
       return null;
     }
 
-    const cdBuf = Buffer.allocUnsafe(cdSize);
-    fs.readSync(fd, cdBuf, 0, cdSize, cdOffset);
+    const cdBuf = readExactSync(fd, cdSize, cdOffset);
+    if (!cdBuf) return null;
 
     let ptr = 0;
     for (let i = 0; i < totalEntries && ptr + 46 <= cdBuf.length; i += 1) {
@@ -122,16 +140,15 @@ function readZipEntryText(
       if (uncompSize > maxUncompressedBytes || compSize > maxUncompressedBytes * 2) continue;
       if (localHeaderOffset + 30 > stat.size) continue;
 
-      const locBuf = Buffer.allocUnsafe(30);
-      fs.readSync(fd, locBuf, 0, 30, localHeaderOffset);
-      if (locBuf.readUInt32LE(0) !== ZIP_LOC_SIG) continue;
+      const locBuf = readExactSync(fd, 30, localHeaderOffset);
+      if (!locBuf || locBuf.readUInt32LE(0) !== ZIP_LOC_SIG) continue;
       const locNameLen = locBuf.readUInt16LE(26);
       const locExtraLen = locBuf.readUInt16LE(28);
       const dataOffset = localHeaderOffset + 30 + locNameLen + locExtraLen;
       if (dataOffset + compSize > stat.size) continue;
 
-      const compBuf = Buffer.allocUnsafe(compSize);
-      fs.readSync(fd, compBuf, 0, compSize, dataOffset);
+      const compBuf = readExactSync(fd, compSize, dataOffset);
+      if (!compBuf) continue;
 
       let outBuf: Buffer;
       if (compressionMethod === 0) {

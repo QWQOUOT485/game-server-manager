@@ -13,6 +13,7 @@ import {
 } from '@gsm/core';
 import { pingMinecraftServer } from './mcPing.js';
 import { sendRconCommand } from './rconClient.js';
+import { sleepWithSignal } from '../common/networkProbe.js';
 
 interface MinecraftRconOptions {
   enabled?: boolean;
@@ -137,21 +138,30 @@ export class MinecraftAdapter implements GameAdapter {
   }
 
   buildLaunchSpec(profile: ServerProfile): LaunchSpec {
+    const command = profile.launch.executable || 'java';
+    const cmdBase = path.win32.basename(command);
+    const isJava = !profile.launch.executable || /^javaw?(\.exe)?$/i.test(cmdBase);
     const baseArgs =
-      profile.launch.args.length > 0 ? [...profile.launch.args] : ['-jar', 'server.jar', 'nogui'];
-    const jarIdx = baseArgs.indexOf('-jar');
-    if (jarIdx !== -1) {
-      const utf8Flags = [
-        '-Dfile.encoding=UTF-8',
-        '-Dstdout.encoding=UTF-8',
-        '-Dstderr.encoding=UTF-8',
-      ].filter((flag) => !baseArgs.some((a) => a.startsWith(flag.split('=')[0]!)));
-      if (utf8Flags.length > 0) {
-        baseArgs.splice(jarIdx, 0, ...utf8Flags);
+      profile.launch.args.length > 0
+        ? [...profile.launch.args]
+        : isJava
+          ? ['-jar', 'server.jar', 'nogui']
+          : [];
+    if (isJava) {
+      const jarIdx = baseArgs.indexOf('-jar');
+      if (jarIdx !== -1) {
+        const utf8Flags = [
+          '-Dfile.encoding=UTF-8',
+          '-Dstdout.encoding=UTF-8',
+          '-Dstderr.encoding=UTF-8',
+        ].filter((flag) => !baseArgs.some((a) => a.startsWith(flag.split('=')[0]!)));
+        if (utf8Flags.length > 0) {
+          baseArgs.splice(jarIdx, 0, ...utf8Flags);
+        }
       }
     }
     return {
-      command: profile.launch.executable || 'java',
+      command,
       args: baseArgs,
       cwd: profile.launch.workingDir,
     };
@@ -285,31 +295,54 @@ export class MinecraftAdapter implements GameAdapter {
     channel: CommandChannel,
     request: ShutdownRequest
   ): Promise<void> {
-    const { countdownSec, message, isRestart } = request;
+    const { countdownSec, message, isRestart, signal } = request;
     const actionLabel = isRestart ? '重啟' : '關閉';
+    if (signal?.aborted) return;
 
     if (countdownSec > 0) {
-      await this.broadcast(profile, channel, `[系統通知] ${message}（${countdownSec} 秒後${actionLabel}）`);
+      try {
+        await this.broadcast(profile, channel, `[系統通知] ${message}（${countdownSec} 秒後${actionLabel}）`);
+      } catch (err) {
+        if (signal?.aborted) return;
+        throw err;
+      }
 
       // 分段倒數提醒，讓玩家有充裕時間收尾
       const checkpoints = [60, 30, 10, 5].filter((sec) => sec < countdownSec);
       let remaining = countdownSec;
 
       for (const nextMark of checkpoints) {
-        await sleep((remaining - nextMark) * 1000);
+        if (!(await sleepWithSignal((remaining - nextMark) * 1000, signal))) return;
         remaining = nextMark;
-        await this.broadcast(profile, channel, `[系統通知] 距離伺服器${actionLabel}還剩 ${remaining} 秒！`);
+        try {
+          await this.broadcast(profile, channel, `[系統通知] 距離伺服器${actionLabel}還剩 ${remaining} 秒！`);
+        } catch (err) {
+          if (signal?.aborted) return;
+          throw err;
+        }
       }
 
       if (remaining > 0) {
-        await sleep(remaining * 1000);
+        if (!(await sleepWithSignal(remaining * 1000, signal))) return;
       }
     }
 
-    await this.broadcast(profile, channel, `[系統通知] 正在保存世界並安全${actionLabel}...`);
-    await this.saveWorld(profile, channel);
-    await sleep(2500);
-    await this.sendCommand(profile, channel, 'stop');
+    if (signal?.aborted) return;
+    try {
+      await this.broadcast(profile, channel, `[系統通知] 正在保存世界並安全${actionLabel}...`);
+      await this.saveWorld(profile, channel);
+    } catch (err) {
+      if (signal?.aborted) return;
+      throw err;
+    }
+    if (!(await sleepWithSignal(2500, signal))) return;
+    if (signal?.aborted) return;
+    try {
+      await this.sendCommand(profile, channel, 'stop');
+    } catch (err) {
+      if (signal?.aborted) return;
+      throw err;
+    }
   }
 
   async beforeBackup(profile: ServerProfile, channel: CommandChannel): Promise<void> {

@@ -585,9 +585,14 @@ describe('ServerManager 4-state lifecycle', () => {
       interceptConsole: false,
     });
     try {
-      logger.write('INFO', 'Authorization: Bearer SECRET-TOKEN-XYZ DISCORD_TOKEN=abc123 enc:dpapi:AABBCC==');
+      logger.write(
+        'INFO',
+        'Authorization: Bearer SECRET-TOKEN-XYZ Authorization: Basic dXNlcjpwYXNz {"password":"my-quoted-secret"} DISCORD_TOKEN=abc123 enc:dpapi:AABBCC=='
+      );
       const content = fs.readFileSync(logger.getCurrentLogPath(), 'utf-8');
       expect(content).not.toContain('SECRET-TOKEN-XYZ');
+      expect(content).not.toContain('dXNlcjpwYXNz');
+      expect(content).not.toContain('my-quoted-secret');
       expect(content).not.toContain('abc123');
       expect(content).not.toContain('AABBCC==');
       expect(content).toContain('[REDACTED]');

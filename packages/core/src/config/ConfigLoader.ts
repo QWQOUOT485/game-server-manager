@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
-import type { AdapterKind, ServerLifecycleState, ServerProfile } from '../types/server.js';
+import type { AdapterKind, NetworkProtocol, ServerLifecycleState, ServerProfile } from '../types/server.js';
 import { normalizeLocaleSetting, type LocaleSetting } from '../i18n/index.js';
 import { getDefaultQuickCommands, sanitizeQuickCommands } from './quickCommands.js';
 
@@ -93,6 +93,21 @@ const DEFAULT_ADAPTER_PORT: Record<AdapterKind, number> = {
   factorio: 34197,
   generic: 8211,
 };
+
+export const DEFAULT_ADAPTER_PROTOCOL: Record<AdapterKind, NetworkProtocol> = {
+  minecraft: 'tcp',
+  palworld: 'udp',
+  terraria: 'tcp',
+  valheim: 'udp',
+  satisfactory: 'udp',
+  '7dtd': 'udp',
+  factorio: 'udp',
+  generic: 'tcp',
+};
+
+function isSensitiveEnvKey(key: string): boolean {
+  return SENSITIVE_ENV_KEYS.has(key) || /^SECRET_[A-Z0-9_]+$/i.test(key);
+}
 const DEFAULT_CHANNEL_NAMES = (id: string): Record<ServerLifecycleState, string> => ({
   online: `🟢開-${id}`,
   starting: `🟠啟動中-${id}`,
@@ -135,6 +150,11 @@ export function loadEnvFile(rootDir: string): Record<string, string> {
               process.env[k] = '';
               continue;
             }
+          } else {
+            console.warn(`[ConfigLoader] Encrypted secret key "${k}" encountered without active cipher (clearing ciphertext from active env).`);
+            parsed[k] = '';
+            process.env[k] = '';
+            continue;
           }
         }
         parsed[k] = v;
@@ -197,7 +217,7 @@ export function updateEnvValues(rootDir: string, updates: Record<string, string>
       seenUpdated.add(key);
       process.env[key] = value;
       const stored =
-        globalSecretCipher && SENSITIVE_ENV_KEYS.has(key) && value && !isEncryptedSecretValue(value)
+        globalSecretCipher && isSensitiveEnvKey(key) && value && !isEncryptedSecretValue(value)
           ? globalSecretCipher.encrypt(value)
           : value;
       nextLines.push(`${key}=${formatEnvValue(stored)}`);
@@ -212,7 +232,7 @@ export function updateEnvValues(rootDir: string, updates: Record<string, string>
   for (const [key, value] of remaining.entries()) {
     process.env[key] = value;
     const stored =
-      globalSecretCipher && SENSITIVE_ENV_KEYS.has(key) && value && !isEncryptedSecretValue(value)
+      globalSecretCipher && isSensitiveEnvKey(key) && value && !isEncryptedSecretValue(value)
         ? globalSecretCipher.encrypt(value)
         : value;
     nextLines.push(`${key}=${formatEnvValue(stored)}`);
@@ -236,7 +256,7 @@ function formatEnvValue(value: string): string {
   if (!/[\r\n`]/.test(value)) {
     return `\`${value}\``;
   }
-  return `"${value.replace(/\r?\n/g, '\\n').replace(/"/g, '')}"`;
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, '\\n')}"`;
 }
 
 function parseCsvList(raw: string | undefined): string[] {
@@ -405,7 +425,10 @@ export function validateProfile(raw: unknown, fileLabel = 'profile'): ServerProf
     network: {
       host: String(networkRaw.host || '127.0.0.1').trim() || '127.0.0.1',
       port: parseValidPort(networkRaw.port, DEFAULT_ADAPTER_PORT[adapter]) ?? DEFAULT_ADAPTER_PORT[adapter],
-      protocol: networkRaw.protocol === 'udp' ? 'udp' : 'tcp',
+      protocol:
+        networkRaw.protocol === 'udp' || networkRaw.protocol === 'tcp'
+          ? networkRaw.protocol
+          : DEFAULT_ADAPTER_PROTOCOL[adapter],
     },
     adapterOptions: isPlainObject(obj.adapterOptions) ? obj.adapterOptions : {},
     backup: {

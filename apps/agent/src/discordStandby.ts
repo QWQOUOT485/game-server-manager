@@ -55,7 +55,7 @@ export class AgentDiscordStandbyController {
       this.clearTimer();
       this.lastInput = null;
       this.lastError = undefined;
-      if (this.active) {
+      if (this.active || this.options.getBotStatus() !== null) {
         await this.options.stopBot();
         this.active = false;
       }
@@ -150,7 +150,7 @@ export class AgentDiscordStandbyController {
   private async applySync(input: AgentDiscordSyncInput): Promise<AgentDiscordStandbyState> {
     this.lastInput = input;
 
-    if (input.forceRestart && this.active) {
+    if (input.forceRestart && (this.active || this.options.getBotStatus() !== null)) {
       this.clearTimer();
       await this.options.stopBot();
       this.active = false;
@@ -159,7 +159,7 @@ export class AgentDiscordStandbyController {
     if (!input.enabled || !input.hasToken) {
       this.clearTimer();
       this.lastError = undefined;
-      if (this.active) {
+      if (this.active || this.options.getBotStatus() !== null) {
         await this.options.stopBot();
         this.active = false;
       }
@@ -169,7 +169,7 @@ export class AgentDiscordStandbyController {
     if (input.standbyEnabled && input.connectedClients > 0) {
       this.clearTimer();
       this.lastError = undefined;
-      if (this.active) {
+      if (this.active || this.options.getBotStatus() !== null) {
         await this.options.stopBot();
         this.active = false;
       }
@@ -220,12 +220,14 @@ export class AgentDiscordStandbyController {
       if (res.error && !res.running) {
         this.active = false;
         this.lastError = res.error;
+        await this.options.stopBot();
       } else if (res.running) {
         this.lastError = undefined;
       }
     } catch (err) {
       this.active = false;
       this.lastError = err instanceof Error ? err.message : String(err);
+      await this.options.stopBot().catch(() => undefined);
     }
     return this.emitState();
   }

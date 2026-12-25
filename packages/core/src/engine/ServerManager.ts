@@ -43,6 +43,7 @@ interface ManagedServerRuntime {
   trackedPlayers: Map<string, PlayerInfo>;
   startupTimer?: NodeJS.Timeout;
   closingTimer?: NodeJS.Timeout;
+  stopAbortController?: AbortController;
   isOperationBusy: boolean;
   generation: number;
   readyInFlight: boolean;
@@ -159,6 +160,7 @@ export class ServerManager {
   private readonly servers = new Map<string, ManagedServerRuntime>();
   private pollTimer: NodeJS.Timeout | null = null;
   private isPolling = false;
+  private shuttingDown = false;
 
   constructor(private readonly config: GlobalRuntimeConfig) {
     this.backups = new BackupManager(path.join(config.rootDir, 'backups'));
@@ -194,6 +196,7 @@ export class ServerManager {
         }
         existing.profile = profile;
         existing.generation += 1;
+        existing.readyInFlight = false;
         const detectedVersion = launchChanged
           ? this.adapters.get(profile.adapter)?.detectInstalledVersion?.(profile)
           : existing.snapshot.version || this.adapters.get(profile.adapter)?.detectInstalledVersion?.(profile);
@@ -239,6 +242,7 @@ export class ServerManager {
         existing.profile.launch.executable !== saved.launch.executable;
       existing.profile = saved;
       existing.generation += 1;
+      existing.readyInFlight = false;
       if (portChanged) {
         existing.detectedPort = undefined;
       }
@@ -359,6 +363,9 @@ export class ServerManager {
   }
 
   async startServer(profileId: string): Promise<ServerSnapshot> {
+    if (this.shuttingDown) {
+      throw new Error('管理程式正在關閉中，已拒絕啟動伺服器');
+    }
     const rt = this.requireRuntime(profileId);
     if (rt.isOperationBusy) {
       throw new Error(`伺服器「${rt.profile.name}」正在執行其他作業中，請稍候再試`);
@@ -525,19 +532,29 @@ export class ServerManager {
       this.updateSnapshot(rt, { closing: rt.closing });
     }
 
+    const stopAc = new AbortController();
+    rt.stopAbortController = stopAc;
     try {
       await adapter.gracefulShutdown(rt.profile, channel, {
         countdownSec,
         message,
         isRestart,
+        signal: stopAc.signal,
       });
     } catch (err) {
-      if (rt.runner.isRunning) {
+      if (stopAc.signal.aborted && !rt.runner.isRunning) {
+        return rt.snapshot;
+      }
+      if (rt.state === 'closing') {
         rt.closing = undefined;
         this.updateSnapshot(rt, { closing: undefined });
         this.transitionState(rt, prevState === 'starting' ? 'starting' : 'online');
       }
       throw err;
+    } finally {
+      if (rt.stopAbortController === stopAc) {
+        rt.stopAbortController = undefined;
+      }
     }
 
     if (rt.runner.isRunning) {
@@ -586,6 +603,9 @@ export class ServerManager {
 
       // 等待一下讓 Port 釋放
       await sleep(2000);
+      if (this.shuttingDown) {
+        throw new Error('管理程式正在關閉中，已取消自動重啟');
+      }
       return await this.executeStartServer(rt);
     } finally {
       rt.isOperationBusy = false;
@@ -709,21 +729,21 @@ export class ServerManager {
       throw new Error(`偵測到伺服器「${rt.profile.name}」正在外部運行中，請先關閉伺服器再執行 SteamCMD 更新`);
     }
 
-    if (rt.runner.isRunning) {
-      this.pushSystemLog(rt, 'SteamCMD 更新前，正在安全倒數關閉伺服器...');
-      await this.stopServer(profileId, {
-        countdownSec: 15,
-        message: '伺服器即將進行 SteamCMD 版本更新，請先下線保存進度',
-        isRestart: false,
-        skipPreShutdownBackup: true,
-      });
-      if (rt.runner.isRunning) {
-        throw new Error('伺服器尚未完全關閉，已中止 SteamCMD 更新以避免覆寫執行中檔案');
-      }
-    }
-
     rt.isOperationBusy = true;
     try {
+      if (rt.runner.isRunning) {
+        this.pushSystemLog(rt, 'SteamCMD 更新前，正在安全倒數關閉伺服器...');
+        await this.executeStopServer(rt, {
+          countdownSec: 15,
+          message: '伺服器即將進行 SteamCMD 版本更新，請先下線保存進度',
+          isRestart: false,
+          skipPreShutdownBackup: true,
+        });
+        if (rt.runner.isRunning) {
+          throw new Error('伺服器尚未完全關閉，已中止 SteamCMD 更新以避免覆寫執行中檔案');
+        }
+      }
+
       if (steamCfg.backupBeforeUpdate && rt.profile.backup.enabled) {
         this.pushSystemLog(rt, 'SteamCMD 更新前，正在自動備份世界檔案...');
         await this.createBackup(profileId, 'pre-shutdown');
@@ -757,6 +777,7 @@ export class ServerManager {
    * 關閉應用程式前呼叫：依序安全關閉所有由 App 託管的伺服器
    */
   async shutdownAllManaged(countdownSec = 10): Promise<void> {
+    this.shuttingDown = true;
     const running = Array.from(this.servers.values()).filter((rt) => rt.runner.isRunning);
     await Promise.allSettled(
       running.map(async (rt) => {
@@ -871,6 +892,12 @@ export class ServerManager {
       }
     }
 
+    const playerCountKnown =
+      nextState === 'offline'
+        ? true
+        : probe.playerCountKnown === false
+          ? trackedList.length > 0
+          : probe.playerCount !== undefined || trackedList.length > 0 || probe.reachable;
     this.updateSnapshot(rt, {
       managedByApp: rt.runner.isRunning,
       pid: livePid,
@@ -878,6 +905,7 @@ export class ServerManager {
       motd: probe.motd ?? rt.snapshot.motd,
       players: nextState === 'offline' ? [] : players,
       playerCount: nextState === 'offline' ? 0 : playerCount,
+      playerCountKnown,
       maxPlayers: probe.maxPlayers ?? rt.snapshot.maxPlayers,
       latencyMs: probe.reachable ? probe.latencyMs : undefined,
       probeError:
@@ -954,6 +982,10 @@ export class ServerManager {
     if (prevPid) clearProcessMetricSample(prevPid);
 
     const wasExpected = rt.state === 'closing' || code === 0;
+    if (rt.stopAbortController) {
+      rt.stopAbortController.abort();
+      rt.stopAbortController = undefined;
+    }
     this.clearTimers(rt);
     rt.trackedPlayers.clear();
     rt.closing = undefined;
@@ -1092,7 +1124,10 @@ export class ServerManager {
   private makeCommandChannel(rt: ManagedServerRuntime): CommandChannel {
     return {
       writeStdin: (cmd) => rt.runner.writeStdin(cmd),
-      getSecret: (ref) => (ref ? process.env[ref] : undefined),
+      getSecret: (ref) => {
+        if (!ref || !/^SECRET_[A-Z0-9_]+$/i.test(ref)) return undefined;
+        return process.env[ref];
+      },
     };
   }
 

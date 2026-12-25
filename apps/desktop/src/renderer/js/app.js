@@ -252,6 +252,7 @@
 
     window.gsm.onServiceStatus((svc) => {
       G.state.services = svc;
+      G.updateTlsFingerprintDisplay?.();
       G.renderSidebar();
     });
 

@@ -434,14 +434,18 @@
       }
     });
     document.getElementById('chk-tls-enabled')?.addEventListener('change', async (e) => {
-      const nextVal = Boolean(e.target.checked);
+      const el = e.currentTarget;
+      const nextVal = Boolean(el.checked);
+      el.disabled = true;
       try {
         const nextState = await window.gsmAgent.setTlsEnabled(nextVal);
         render(nextState);
         showToast(nextVal ? t('toastTlsOn') : t('toastTlsOff'));
       } catch (err) {
-        e.target.checked = !nextVal;
+        el.checked = !nextVal;
         showToast(t('failed', { err: err instanceof Error ? err.message : String(err) }));
+      } finally {
+        el.disabled = false;
       }
     });
     document.getElementById('btn-copy-tls-fp')?.addEventListener('click', async () => {

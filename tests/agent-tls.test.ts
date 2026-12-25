@@ -8,10 +8,11 @@ import { describe, expect, it } from 'vitest';
 import {
   AgentServer,
   ensureSelfSignedTlsCert,
+  RemoteNodeManager,
   signAgentRequest,
 } from '@gsm/agent-protocol';
 import { createDefaultAdapters } from '@gsm/adapters';
-import { loadGlobalConfig, ServerManager } from '@gsm/core';
+import { loadGlobalConfig, ServerManager, validateProfile } from '@gsm/core';
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -155,6 +156,90 @@ describe('AgentServer self-signed TLS & HMAC-only mode (Stage 10.0)', () => {
       });
       expect(lowerRes.status).toBe(200);
       expect(lowerRes.body.ok).toBe(true);
+
+      // 6. RemoteNodeManager.addNode auto-discovers HTTPS and pins tlsFingerprint
+      const nodesPath = path.join(rootDir, 'nodes.json');
+      const rnm = new RemoteNodeManager(nodesPath);
+      try {
+        const added = await rnm.addNode({
+          name: 'TLS Node',
+          host: '127.0.0.1',
+          port: status.port,
+          pairingKey,
+        });
+        expect(added.tlsEnabled).toBe(true);
+        expect(added.tlsFingerprint).toBe(status.tlsFingerprint);
+      } finally {
+        rnm.stop();
+      }
+    } finally {
+      await server.stop();
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('securityLock blocks profile adapter/backup.outputDir/steamUpdate changes and mod toggle/delete', async () => {
+    const rootDir = makeTempDir('gsm-agent-lock-');
+    const cfg = loadGlobalConfig(rootDir);
+    const manager = new ServerManager(cfg);
+    for (const a of createDefaultAdapters()) manager.registerAdapter(a);
+    const existing = validateProfile({
+      id: 'locked-srv',
+      name: 'Locked',
+      adapter: 'minecraft',
+      launch: { workingDir: rootDir, executable: 'java', args: ['-jar', 'server.jar'] },
+      backup: { enabled: true, sourceDirs: ['world'], outputDir: path.join(rootDir, 'bak'), maxKeep: 5 },
+    });
+    manager.upsertProfile(existing);
+
+    const pairingKey = 'LOCK-1234-EFGH-5678';
+    const server = new AgentServer(manager, {
+      host: '127.0.0.1',
+      port: 0,
+      pairingKey,
+      rootDir,
+      securityLock: true,
+    });
+    await server.start();
+    try {
+      const { port } = server.getStatus();
+      const post = async (method: string, urlPath: string, body?: unknown) => {
+        const ts = String(Date.now());
+        const nonce = crypto.randomBytes(8).toString('hex');
+        const sig = signAgentRequest(pairingKey, method, urlPath, ts, nonce);
+        const res = await fetch(`http://127.0.0.1:${port}${urlPath}`, {
+          method,
+          headers: {
+            'X-GSM-Auth-Ts': ts,
+            'X-GSM-Auth-Nonce': nonce,
+            'X-GSM-Auth-Sig': sig,
+            ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        });
+        return res.status;
+      };
+
+      expect(
+        await post('POST', '/api/v1/profiles', {
+          ...existing,
+          backup: { ...existing.backup, outputDir: '' },
+        })
+      ).toBe(403);
+      expect(
+        await post('POST', '/api/v1/profiles', {
+          ...existing,
+          adapter: 'palworld',
+        })
+      ).toBe(403);
+      expect(
+        await post('POST', '/api/v1/profiles', {
+          ...existing,
+          steamUpdate: { enabled: true, appId: '2394010', branch: 'public', installDir: '', steamCmdPath: '' },
+        })
+      ).toBe(403);
+      expect(await post('POST', '/api/v1/servers/locked-srv/mods/toggle', { fileName: 'a.jar', enable: false })).toBe(403);
+      expect(await post('DELETE', '/api/v1/servers/locked-srv/mods/a.jar')).toBe(403);
     } finally {
       await server.stop();
       fs.rmSync(rootDir, { recursive: true, force: true });

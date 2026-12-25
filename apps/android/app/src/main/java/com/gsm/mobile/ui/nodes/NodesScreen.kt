@@ -406,8 +406,16 @@ private fun AddEditNodeDialog(
         val hostname = hostInfo?.hostname?.ifBlank { outcome.ping.hostname } ?: outcome.ping.hostname
         val role = hostInfo?.role ?: outcome.ping.role
         val nodeFp = hostInfo?.fingerprint ?: outcome.ping.fingerprint
-        val tlsFp = outcome.certProbe?.sha256Fingerprint
+        val tlsFp = outcome.certProbe?.sha256Fingerprint ?: hostInfo?.tlsFingerprint
+        val savedWanCandidate = wanUrl.trim()
+        val hasHttpsWan = savedWanCandidate.startsWith("https://", ignoreCase = true) ||
+            (savedWanCandidate.isNotEmpty() && !savedWanCandidate.startsWith("http://", ignoreCase = true))
         val pinnedTlsFp = outcome.certProbe?.takeIf { !it.trustedBySystemCa }?.sha256Fingerprint
+            ?: if (hasHttpsWan) {
+                initial?.tlsFingerprint ?: hostInfo?.tlsFingerprint?.takeIf { it.isNotBlank() }
+            } else {
+                initial?.tlsFingerprint
+            }
 
         AlertDialog(
             onDismissRequest = { pendingTofu = null },

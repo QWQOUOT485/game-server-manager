@@ -266,6 +266,9 @@ export class Scheduler {
             if (scheduledBackupPromise) {
               await scheduledBackupPromise;
             }
+            if (this.manager.backups.isBackingUp(profile.id)) {
+              await this.manager.backups.waitForBackup(profile.id);
+            }
             await this.manager.restartServer(profile.id, { countdownSec, message });
             this.manager.events.emit('scheduler:taskExecuted', {
               profileId: profile.id,

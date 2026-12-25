@@ -75,4 +75,16 @@ class UrlValidatorTest {
     fun `normalizeUserUrl still blocks explicit WAN cleartext http`() {
         UrlValidator.normalizeUserUrl("http://home.ddns.net:3456", "https", 3456)
     }
+
+    @Test
+    fun `normalizeBaseUrl wraps IPv6 hosts in brackets`() {
+        assertEquals(
+            "https://[::1]:3456",
+            UrlValidator.normalizeBaseUrl("https://[::1]:3456/"),
+        )
+        assertEquals(
+            "http://[fd00::1]:8080",
+            UrlValidator.normalizeBaseUrl("http://[fd00::1]:8080"),
+        )
+    }
 }

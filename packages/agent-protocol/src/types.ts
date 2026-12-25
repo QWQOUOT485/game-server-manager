@@ -40,6 +40,8 @@ export interface PairedNodeConfig {
   port: number;
   pairingKey: string;
   fingerprint?: string;
+  tlsEnabled?: boolean;
+  tlsFingerprint?: string;
   addedAt: string;
 }
 
@@ -55,6 +57,8 @@ export interface RemoteNodeStatus {
   latencyMs?: number;
   hostInfo?: AgentHostInfo;
   fingerprint?: string;
+  tlsEnabled?: boolean;
+  tlsFingerprint?: string;
   serverCount: number;
   onlineServerCount: number;
   lastConnectedAt?: string;

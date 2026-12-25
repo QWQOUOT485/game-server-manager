@@ -6,7 +6,6 @@ import com.gsm.mobile.core.crypto.LanOnlyHttpInterceptor
 import com.gsm.mobile.core.crypto.TlsPinMismatchException
 import com.gsm.mobile.core.crypto.TlsPinning
 import com.gsm.mobile.core.crypto.UrlValidator
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -107,12 +106,9 @@ class GsmSseClient(
                             if (cont.isActive) cont.resume(true)
                             return
                         }
-                        if (t is TlsPinMismatchException ||
-                            t is SSLPeerUnverifiedException ||
-                            (t is SSLHandshakeException && t.cause is TlsPinMismatchException) ||
-                            t is InsecureWanHttpException
-                        ) {
-                            trySend(GsmSseEvent.TlsMismatch(t.message ?: "TLS verification failed"))
+                        val tlsCause = findTlsCause(t)
+                        if (tlsCause != null) {
+                            trySend(GsmSseEvent.TlsMismatch(tlsCause.message ?: "TLS verification failed"))
                             if (cont.isActive) cont.resume(true)
                             return
                         }
@@ -129,6 +125,21 @@ class GsmSseClient(
             delay(backoffMs)
             backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
         }
-        awaitClose { }
+    }
+
+    private fun findTlsCause(err: Throwable?): Throwable? {
+        var cur: Throwable? = err
+        var depth = 0
+        while (cur != null && depth < 10) {
+            if (cur is TlsPinMismatchException ||
+                cur is SSLPeerUnverifiedException ||
+                cur is InsecureWanHttpException
+            ) {
+                return cur
+            }
+            cur = cur.cause
+            depth++
+        }
+        return null
     }
 }

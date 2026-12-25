@@ -77,10 +77,33 @@ function resolveAndroidBuildEnv() {
   return env;
 }
 
+function hasValidAndroidReleaseSigning(androidDir) {
+  let props = {};
+  const propsPath = path.join(androidDir, 'keystore.properties');
+  if (fs.existsSync(propsPath)) {
+    const content = fs.readFileSync(propsPath, 'utf-8');
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#') || !line.includes('=')) continue;
+      const idx = line.indexOf('=');
+      props[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
+    }
+  }
+  const storeFile = process.env.GSM_ANDROID_KEYSTORE_PATH || props.storeFile || '';
+  const storePassword = process.env.GSM_ANDROID_KEYSTORE_PASSWORD || props.storePassword || '';
+  const keyAlias = process.env.GSM_ANDROID_KEY_ALIAS || props.keyAlias || '';
+  const keyPassword = process.env.GSM_ANDROID_KEY_PASSWORD || props.keyPassword || '';
+  if (!storeFile || !storePassword || !keyAlias || !keyPassword) {
+    return false;
+  }
+  const resolvedStore = path.isAbsolute(storeFile)
+    ? storeFile
+    : path.resolve(androidDir, storeFile);
+  return fs.existsSync(resolvedStore);
+}
+
 function buildAndroidApk(androidDir) {
-  const hasReleaseSigning =
-    Boolean(process.env.GSM_ANDROID_KEYSTORE_PATH) ||
-    fs.existsSync(path.join(androidDir, 'keystore.properties'));
+  const hasReleaseSigning = hasValidAndroidReleaseSigning(androidDir);
   const task = hasReleaseSigning ? 'assembleRelease' : 'assembleDebug';
   const apkRelPath = hasReleaseSigning
     ? path.join('app', 'build', 'outputs', 'apk', 'release', 'app-release.apk')
@@ -252,29 +275,7 @@ async function main() {
   runCmd('npm', ['run', 'typecheck']);
   runCmd('npm', ['test']);
 
-  if (!skipPush) {
-    console.log(`[Release] 3/5 提交並推送 ${tagName} 至 GitHub main...`);
-    const stageFiles = [
-      'package.json',
-      'apps/desktop/package.json',
-      'apps/agent/package.json',
-      'apps/desktop/src/renderer/index.html',
-    ];
-    if (fs.existsSync(path.join(rootDir, 'package-lock.json'))) {
-      stageFiles.push('package-lock.json');
-    }
-    if (androidUpdated) {
-      stageFiles.push('apps/android/app/build.gradle.kts');
-    }
-    runCmd('git', ['add', ...stageFiles]);
-    const diffRes = spawnSync('git', ['diff', '--cached', '--quiet'], { cwd: rootDir });
-    if (diffRes.status !== 0) {
-      runCmd('git', ['commit', '-m', `chore(release): bump version to ${tagName}`]);
-    }
-    runCmd('git', ['push', 'origin', 'main']);
-  }
-
-  console.log('[Release] 4/5 封裝 Windows 雙版本綠色免安裝執行檔（Master + Agent）...');
+  console.log('[Release] 3/5 封裝 Windows 雙版本綠色免安裝執行檔（Master + Agent）...');
   runCmd('npm', ['run', 'package:win']);
 
   const releaseDir = path.join(rootDir, 'release');
@@ -294,7 +295,7 @@ async function main() {
     // Exclude any local gsm-data directory when creating release archives
     const escPs = (s) => String(s).replace(/'/g, "''");
     const zipCmd = (srcDir, outZip) =>
-      `Add-Type -AssemblyName System.IO.Compression.FileSystem; $tmpStage = Join-Path ([System.IO.Path]::GetTempPath()) ('gsm-zip-' + [guid]::NewGuid().ToString('N')); try { robocopy '${escPs(srcDir)}' $tmpStage /E /NP /NFL /NDL /XD gsm-data profiles backups data logs crash-logs /XF .env | Out-Null; if ($LASTEXITCODE -ge 8) { exit $LASTEXITCODE }; [System.IO.Compression.ZipFile]::CreateFromDirectory($tmpStage, '${escPs(outZip)}') } finally { if (Test-Path -LiteralPath $tmpStage) { Remove-Item -LiteralPath $tmpStage -Recurse -Force -ErrorAction SilentlyContinue } }`;
+      `Add-Type -AssemblyName System.IO.Compression.FileSystem; $tmpStage = Join-Path ([System.IO.Path]::GetTempPath()) ('gsm-zip-' + [guid]::NewGuid().ToString('N')); try { robocopy '${escPs(srcDir)}' $tmpStage /E /NP /NFL /NDL /XD gsm-data profiles backups data logs crash-logs remote-logs /XF .env | Out-Null; if ($LASTEXITCODE -ge 8) { exit $LASTEXITCODE }; [System.IO.Compression.ZipFile]::CreateFromDirectory($tmpStage, '${escPs(outZip)}') } finally { if (Test-Path -LiteralPath $tmpStage) { Remove-Item -LiteralPath $tmpStage -Recurse -Force -ErrorAction SilentlyContinue } }`;
 
     runCmd('powershell.exe', ['-NoProfile', '-Command', zipCmd(masterDir, masterZip)]);
     runCmd('powershell.exe', ['-NoProfile', '-Command', zipCmd(agentDir, agentZip)]);
@@ -315,6 +316,28 @@ async function main() {
       sumsLines.push(`${sha(releaseApk)}  ${path.basename(releaseApk)}`);
     }
     sumsLines.push('');
+
+    if (!skipPush) {
+      console.log(`[Release] 4/5 提交並推送 ${tagName} 至 GitHub main...`);
+      const stageFiles = [
+        'package.json',
+        'apps/desktop/package.json',
+        'apps/agent/package.json',
+        'apps/desktop/src/renderer/index.html',
+      ];
+      if (fs.existsSync(path.join(rootDir, 'package-lock.json'))) {
+        stageFiles.push('package-lock.json');
+      }
+      if (androidUpdated) {
+        stageFiles.push('apps/android/app/build.gradle.kts');
+      }
+      runCmd('git', ['add', ...stageFiles]);
+      const diffRes = spawnSync('git', ['diff', '--cached', '--quiet'], { cwd: rootDir });
+      if (diffRes.status !== 0) {
+        runCmd('git', ['commit', '-m', `chore(release): bump version to ${tagName}`]);
+      }
+      runCmd('git', ['push', 'origin', 'main']);
+    }
 
     fs.writeFileSync(sumsPath, sumsLines.join('\n'), 'utf-8');
     fs.writeFileSync(notesPath, notesBody, 'utf-8');

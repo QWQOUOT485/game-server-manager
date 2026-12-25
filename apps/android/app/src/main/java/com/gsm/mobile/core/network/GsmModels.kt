@@ -170,7 +170,8 @@ data class StopRequestBody(
 
 @Serializable
 data class CommandRequestBody(
-    val command: String,
+    val command: String? = null,
+    val lines: List<String>? = null,
 )
 
 @Serializable
@@ -201,6 +202,7 @@ data class SseCrashPayload(
     val profileId: String = "",
     val profileName: String = "",
     val exitCode: Int? = null,
+    val signal: String? = null,
     val reason: String? = null,
 )
 

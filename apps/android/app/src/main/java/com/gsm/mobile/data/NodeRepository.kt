@@ -74,11 +74,22 @@ class NodeRepository(
                 val tlsFp = certProbe?.sha256Fingerprint
                 val ping = apiClient.ping(candidate.url, tlsFp, timeout)
                 val info = apiClient.fetchAgentInfo(candidate.url, pairingKey, tlsFp, timeout)
+                // If paired over HTTP LAN but a WAN HTTPS URL is also configured, try capturing its TLS cert pin.
+                val resolvedCertProbe = certProbe ?: run {
+                    val httpsWan = candidates.firstOrNull {
+                        it.mode == EndpointMode.WAN && it.url.startsWith("https://", ignoreCase = true)
+                    }
+                    if (httpsWan != null) {
+                        runCatching { TlsPinning.probeCertificate(httpsWan.url) }.getOrNull()
+                    } else {
+                        null
+                    }
+                }
                 return PairingProbeOutcome(
                     endpoint = candidate,
                     ping = ping,
                     info = info,
-                    certProbe = certProbe,
+                    certProbe = resolvedCertProbe,
                 )
             } catch (e: AuthFailedException) {
                 throw e

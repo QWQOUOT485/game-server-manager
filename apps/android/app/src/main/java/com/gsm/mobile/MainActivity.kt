@@ -110,6 +110,7 @@ class MainActivity : ComponentActivity() {
                             snapshot = snapshot,
                             logs = logs,
                             commandHistory = uiState.commandHistory,
+                            activeEndpointUrl = uiState.activeEndpoint?.url,
                             messages = vm.messages,
                             onBack = { navController.popBackStack() },
                             onLoadHistory = { vm.loadConsoleHistory(profileId) },

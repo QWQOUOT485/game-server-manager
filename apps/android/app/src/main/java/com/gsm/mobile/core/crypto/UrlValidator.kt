@@ -20,7 +20,8 @@ object UrlValidator {
         if (parsed.scheme != "http" && parsed.scheme != "https") {
             throw IllegalArgumentException("Only http:// or https:// URLs are supported")
         }
-        return "${parsed.scheme}://${parsed.host}:${parsed.port}"
+        val formattedHost = if (parsed.host.contains(':')) "[${parsed.host}]" else parsed.host
+        return "${parsed.scheme}://$formattedHost:${parsed.port}"
     }
 
     fun normalizeUserUrl(

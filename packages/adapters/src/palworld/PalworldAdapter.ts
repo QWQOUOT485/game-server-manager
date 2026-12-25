@@ -55,7 +55,7 @@ export class PalworldAdapter implements GameAdapter {
         return { reachable: false };
       }
       if (!rest) {
-        return { reachable: true, latencyMs: Math.max(1, Date.now() - start) };
+        return { reachable: true, latencyMs: Math.max(1, Date.now() - start), playerCountKnown: false };
       }
     } else if (!rest) {
       return { reachable: false, error: 'remote_udp_requires_rest_api' };
@@ -83,7 +83,7 @@ export class PalworldAdapter implements GameAdapter {
       };
     } catch (err) {
       if (local && udpReachable) {
-        return { reachable: true, latencyMs: Math.max(1, Date.now() - start) };
+        return { reachable: true, latencyMs: Math.max(1, Date.now() - start), playerCountKnown: false };
       }
       return { reachable: false, error: err instanceof Error ? err.message : 'rest_error' };
     }
@@ -156,7 +156,15 @@ export class PalworldAdapter implements GameAdapter {
     const password = opts.passwordSecretRef ? channel.getSecret(opts.passwordSecretRef) : '';
     if (!password) return null;
     const rawHost = opts.host || profile.network.host || '127.0.0.1';
-    const host = normalizeHostInput(rawHost, true) || '127.0.0.1';
+    let host = normalizeHostInput(rawHost, true) || '127.0.0.1';
+    if (host.startsWith('[') && host.includes(']')) {
+      host = host.slice(1, host.indexOf(']')).trim() || '127.0.0.1';
+    } else if (host.includes(':') && host.indexOf(':') === host.lastIndexOf(':')) {
+      const colonIdx = host.indexOf(':');
+      if (/^\d{1,5}$/.test(host.slice(colonIdx + 1))) {
+        host = host.slice(0, colonIdx).trim() || '127.0.0.1';
+      }
+    }
     const port = opts.port || 8212;
     const user = opts.user || 'admin';
     const token = Buffer.from(`${user}:${password}`).toString('base64');

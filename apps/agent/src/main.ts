@@ -150,6 +150,7 @@ let latestUpdateCheck: UpdateCheckResult | null = null;
 let updateStartupTimer: NodeJS.Timeout | null = null;
 let updateIntervalTimer: NodeJS.Timeout | null = null;
 let discordBot: DiscordBotService | null = null;
+let tlsToggleInFlight: Promise<unknown> | null = null;
 
 const discordController = new AgentDiscordStandbyController({
   delayMs: 15_000,
@@ -208,6 +209,7 @@ function createAgentServer(tlsEnabled: boolean): AgentServer {
     securityLock: config.agentSecurityLock,
     tlsEnabled,
     onClientsChange: () => {
+      if (isQuitting) return;
       void syncAgentDiscord();
       sendToRenderer('agent:stateUpdated', getAgentUiState());
       refreshTray();
@@ -445,8 +447,8 @@ async function handleSafeQuit(): Promise<void> {
   scheduler.stop();
   lanDiscovery.stop();
   manager.stopMonitoring();
-  await discordController.stopAll().catch(() => undefined);
   await agentServer.stop();
+  await discordController.stopAll().catch(() => undefined);
   tray?.destroy();
   app.quit();
 }
@@ -522,8 +524,8 @@ async function quitAndInstallUpdate(downloaded: DownloadedUpdateInfo): Promise<v
     });
     writeNodeLog(`Background updater verified started via launcher=${launcher}`);
 
-    await withTimeout(discordController.stopAll(), 3000);
     await withTimeout(agentServer.stop(), 3000);
+    await withTimeout(discordController.stopAll(), 3000);
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.destroy();
       mainWindow = null;
@@ -589,17 +591,42 @@ function registerIpc(): void {
     return locked;
   });
   ipcMain.handle('agent:setTlsEnabled', async (_evt, enabled: boolean) => {
-    const nextTls = Boolean(enabled);
-    updateEnvValues(rootDir, { AGENT_TLS_ENABLED: nextTls ? 'true' : 'false' });
-    config.agentTlsEnabled = nextTls;
-    await agentServer.stop().catch(() => undefined);
-    agentServer = createAgentServer(nextTls);
-    await agentServer.start();
-    void syncAgentDiscord();
-    const uiState = getAgentUiState();
-    sendToRenderer('agent:stateUpdated', uiState);
-    refreshTray();
-    return uiState;
+    if (tlsToggleInFlight) {
+      await tlsToggleInFlight.catch(() => undefined);
+    }
+    const run = (async () => {
+      const prevTls = config.agentTlsEnabled;
+      const nextTls = Boolean(enabled);
+      await agentServer.stop().catch(() => undefined);
+      const nextServer = createAgentServer(nextTls);
+      try {
+        await nextServer.start();
+        agentServer = nextServer;
+        config.agentTlsEnabled = nextTls;
+        updateEnvValues(rootDir, { AGENT_TLS_ENABLED: nextTls ? 'true' : 'false' });
+      } catch (err) {
+        const fallback = createAgentServer(prevTls);
+        await fallback.start().catch(() => undefined);
+        agentServer = fallback;
+        throw err;
+      } finally {
+        if (!isQuitting) {
+          void syncAgentDiscord();
+          refreshTray();
+        }
+      }
+      const uiState = getAgentUiState();
+      sendToRenderer('agent:stateUpdated', uiState);
+      return uiState;
+    })();
+    tlsToggleInFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (tlsToggleInFlight === run) {
+        tlsToggleInFlight = null;
+      }
+    }
   });
   ipcMain.handle('agent:copyTlsFingerprint', () => {
     const fp = agentServer.getStatus().tlsFingerprint || '';

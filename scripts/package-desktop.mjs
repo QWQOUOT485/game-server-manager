@@ -220,7 +220,7 @@ async function bundleAndPackageApp({
 async function main() {
   // Backup existing local gsm-data and root-level user data entries so packaging never wipes user data
   const backupRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gsm-pkg-data-bak-'));
-  const userDataEntries = ['gsm-data', '.env', 'profiles', 'data', 'backups', 'logs', 'crash-logs'];
+  const userDataEntries = ['gsm-data', '.env', 'profiles', 'data', 'backups', 'logs', 'crash-logs', 'remote-logs'];
   const dataTargets = [
     { key: 'legacy-master', root: path.join(releaseDir, 'win-unpacked') },
     { key: 'master', root: path.join(releaseDir, 'master', 'win-unpacked') },
@@ -263,10 +263,13 @@ async function main() {
     });
 
     // Restore backed-up user data AFTER packaging (prioritize new master dir over legacy-master)
-    const restoreOrder = [...saved].sort((a, b) => {
-      const rank = (k) => (k === 'master' ? 0 : k === 'agent' ? 1 : 2);
-      return rank(a.key) - rank(b.key);
-    });
+    const hasMasterData = saved.some((s) => s.key === 'master');
+    const restoreOrder = [...saved]
+      .filter((item) => !(item.key === 'legacy-master' && hasMasterData))
+      .sort((a, b) => {
+        const rank = (k) => (k === 'master' ? 0 : k === 'agent' ? 1 : 2);
+        return rank(a.key) - rank(b.key);
+      });
     for (const item of restoreOrder) {
       const targetBase =
         item.key === 'agent'

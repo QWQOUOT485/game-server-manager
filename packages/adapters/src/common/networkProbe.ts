@@ -2,6 +2,44 @@ import { execFile } from 'node:child_process';
 import net from 'node:net';
 import { isValidPort, type ProbeResult } from '@gsm/core';
 
+function normalizeTcpHost(host: string): string {
+  let clean = String(host || '127.0.0.1').trim();
+  if (clean.startsWith('[') && clean.endsWith(']')) {
+    clean = clean.slice(1, -1).trim();
+  } else if (clean.includes(':') && clean.indexOf(':') === clean.lastIndexOf(':')) {
+    const colonIdx = clean.indexOf(':');
+    const portPart = clean.slice(colonIdx + 1);
+    if (/^\d{1,5}$/.test(portPart)) {
+      clean = clean.slice(0, colonIdx).trim();
+    }
+  }
+  const lower = clean.toLowerCase();
+  if (!clean || lower === '0.0.0.0' || lower === '*' || lower === '::') {
+    return '127.0.0.1';
+  }
+  return clean;
+}
+
+export function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false);
+  if (ms <= 0) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve(true);
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      cleanup();
+      resolve(false);
+    };
+    const cleanup = () => {
+      signal?.removeEventListener('abort', onAbort);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 export function probeTcpPort(host: string, port: number, timeoutMs = 2500): Promise<ProbeResult> {
   return new Promise((resolve) => {
     if (!isValidPort(port)) {
@@ -9,7 +47,7 @@ export function probeTcpPort(host: string, port: number, timeoutMs = 2500): Prom
       return;
     }
     const start = Date.now();
-    const socket = net.createConnection({ host, port });
+    const socket = net.createConnection({ host: normalizeTcpHost(host), port });
     let settled = false;
     const finish = (reachable: boolean) => {
       if (settled) return;

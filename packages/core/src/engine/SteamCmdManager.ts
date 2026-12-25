@@ -104,7 +104,7 @@ function assertSafeBatchToken(token: string, label: string): void {
 
 export function buildWindowsBatchCommandLine(exe: string, args: string[]): string {
   for (const part of [exe, ...args]) {
-    if (/[\r\n\0"]/.test(part)) {
+    if (/[\r\n\0"%]/.test(part)) {
       throw new Error('SteamCMD 路徑或參數包含無效字元');
     }
   }
@@ -192,10 +192,11 @@ export async function runSteamCmdProcess(
       clearTimers();
       try {
         if (process.platform === 'win32' && child.pid) {
-          spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+          const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
             windowsHide: true,
             stdio: 'ignore',
           });
+          killer.on('error', () => {});
         } else {
           child.kill('SIGKILL');
         }

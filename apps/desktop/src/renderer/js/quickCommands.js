@@ -13,7 +13,7 @@
     const list = [];
     for (const m of String(template || '').matchAll(PLACEHOLDER_REGEX)) {
       const key = m[1].trim();
-      if (key && !seen.has(key)) {
+      if (key && !key.includes(':') && !seen.has(key)) {
         seen.add(key);
         list.push(key);
       }
@@ -22,8 +22,9 @@
   }
 
   function renderLines(template, values) {
-    const substituted = String(template || '').replace(PLACEHOLDER_REGEX, (_m, rawKey) => {
+    const substituted = String(template || '').replace(PLACEHOLDER_REGEX, (full, rawKey) => {
       const key = rawKey.trim();
+      if (key.includes(':')) return full;
       return values[key] ?? '';
     });
     return substituted

@@ -79,6 +79,7 @@ fun ConsoleScreen(
     snapshot: ServerSnapshotDto?,
     logs: List<ConsoleEntryDto>,
     commandHistory: List<String>,
+    activeEndpointUrl: String? = null,
     messages: SharedFlow<String>,
     onBack: () -> Unit,
     onLoadHistory: () -> Unit,
@@ -92,13 +93,19 @@ fun ConsoleScreen(
         }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(profile?.id) {
-        onLoadHistory()
+    var hasLoadedInitial by remember(profile?.id, activeEndpointUrl) { mutableStateOf(false) }
+    LaunchedEffect(profile?.id, activeEndpointUrl) {
+        if (!activeEndpointUrl.isNullOrBlank()) {
+            hasLoadedInitial = true
+            onLoadHistory()
+        }
     }
-    DisposableEffect(lifecycleOwner, profile?.id) {
+    DisposableEffect(lifecycleOwner, profile?.id, activeEndpointUrl) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) {
-                onLoadHistory()
+                if (hasLoadedInitial && !activeEndpointUrl.isNullOrBlank()) {
+                    onLoadHistory()
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -268,7 +275,8 @@ fun ConsoleScreen(
                 quickChips.forEach { qc ->
                     AssistChip(
                         onClick = {
-                            if (qc.fillOnly) {
+                            val hasPlaceholder = Regex("\\{([^{}:\\r\\n]+)\\}").containsMatchIn(qc.command)
+                            if (qc.fillOnly || hasPlaceholder) {
                                 commandText = qc.command
                             } else if (qc.confirm) {
                                 confirmQuickCmd = qc

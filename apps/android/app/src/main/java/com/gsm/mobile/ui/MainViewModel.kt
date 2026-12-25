@@ -21,6 +21,7 @@ import com.gsm.mobile.data.NodeRepository
 import com.gsm.mobile.data.NodeStorage
 import com.gsm.mobile.data.PairingProbeOutcome
 import com.gsm.mobile.data.SavedNode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -84,6 +85,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var sseJob: Job? = null
     private var isForeground = false
+    private var connectionGen = 0L
 
     init {
         checkForUpdates(manual = false)
@@ -117,6 +119,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     prevNode.pairingKey != nextNode.pairingKey ||
                     prevNode.tlsFingerprint != nextNode.tlsFingerprint
                 ) {
+                    if (prevNode?.id != nextNode.id) {
+                        stopSse()
+                        _uiState.update {
+                            it.copy(
+                                activeEndpoint = null,
+                                connectionStatus = ConnectionStatus.IDLE,
+                                hostInfo = null,
+                                profiles = emptyList(),
+                                snapshots = emptyMap(),
+                                remoteNodes = emptyList(),
+                                consoleLogs = emptyMap(),
+                                lastError = null,
+                            )
+                        }
+                    }
                     if (isForeground) {
                         connectActiveNode()
                     }
@@ -169,6 +186,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun stopSse() {
+        connectionGen += 1
         sseJob?.cancel()
         sseJob = null
     }
@@ -176,6 +194,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun connectActiveNode() {
         val node = _uiState.value.activeNode ?: return
         stopSse()
+        val myGen = connectionGen
         sseJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -186,6 +205,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             try {
                 val (endpoint, info) = repository.connectAndFetchInfo(node)
+                if (myGen != connectionGen) return@launch
                 val status = if (endpoint.mode == EndpointMode.LAN) {
                     ConnectionStatus.ONLINE_LAN
                 } else {
@@ -204,9 +224,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
 
+                var consecutiveDisconnects = 0
                 repository.observeEvents(endpoint.url, node).collect { evt ->
+                    if (myGen != connectionGen) return@collect
                     when (evt) {
                         is GsmSseEvent.Connected -> {
+                            consecutiveDisconnects = 0
                             _uiState.update { st ->
                                 st.copy(
                                     connectionStatus = if (endpoint.mode == EndpointMode.LAN) {
@@ -219,6 +242,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                         is GsmSseEvent.Init -> {
+                            consecutiveDisconnects = 0
                             _uiState.update { st ->
                                 st.copy(
                                     hostInfo = evt.payload.hostInfo ?: st.hostInfo,
@@ -264,7 +288,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                         is GsmSseEvent.Crash -> {
-                            val msg = evt.payload.reason ?: evt.payload.profileName
+                            val srvName = evt.payload.profileName.ifBlank {
+                                _uiState.value.profiles.firstOrNull { it.id == evt.payload.profileId }?.name
+                                    ?: evt.payload.profileId
+                            }
+                            val detail = buildString {
+                                if (!evt.payload.reason.isNullOrBlank()) {
+                                    append(evt.payload.reason)
+                                } else if (evt.payload.exitCode != null) {
+                                    append("exit=${evt.payload.exitCode}")
+                                }
+                                if (!evt.payload.signal.isNullOrBlank()) {
+                                    if (isNotEmpty()) append(", ")
+                                    append("signal=${evt.payload.signal}")
+                                }
+                            }
+                            val msg = if (detail.isNotEmpty()) "$srvName ($detail)" else srvName
                             _messages.tryEmit("Crash: $msg")
                         }
                         is GsmSseEvent.AuthFailed -> {
@@ -284,16 +323,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                         is GsmSseEvent.Disconnected -> {
+                            consecutiveDisconnects += 1
                             _uiState.update { st ->
                                 st.copy(
                                     connectionStatus = ConnectionStatus.OFFLINE,
                                     lastError = evt.reason,
                                 )
                             }
+                            if (consecutiveDisconnects >= 2 && isForeground) {
+                                connectActiveNode()
+                                return@collect
+                            }
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: AuthFailedException) {
+                if (myGen != connectionGen) return@launch
                 _uiState.update {
                     it.copy(
                         connectionStatus = ConnectionStatus.AUTH_FAILED,
@@ -302,6 +349,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             } catch (e: TlsPinMismatchException) {
+                if (myGen != connectionGen) return@launch
                 _uiState.update {
                     it.copy(
                         connectionStatus = ConnectionStatus.TLS_MISMATCH,
@@ -310,6 +358,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             } catch (e: NodeFingerprintMismatchException) {
+                if (myGen != connectionGen) return@launch
                 _uiState.update {
                     it.copy(
                         connectionStatus = ConnectionStatus.TLS_MISMATCH,
@@ -318,6 +367,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             } catch (e: Exception) {
+                if (myGen != connectionGen) return@launch
                 _uiState.update {
                     it.copy(
                         connectionStatus = ConnectionStatus.OFFLINE,

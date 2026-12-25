@@ -1,9 +1,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
+import type tls from 'node:tls';
 import {
   formatHostForUrl,
   isEncryptedSecretValue,
+  MAX_MOD_UPLOAD_BYTES,
   normalizeHostInput,
   parseValidPort,
   type AppRuntimeLogFile,
@@ -61,6 +65,202 @@ interface NodeRuntime {
 }
 
 const RECONNECT_BACKOFF_MS = [1500, 3000, 5000, 10_000];
+const RATE_LIMIT_BACKOFF_MS = 60_000;
+
+class TlsPinMismatchError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TlsPinMismatchError';
+  }
+}
+
+interface HttpResponseResult {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  body: Buffer;
+  usedTls: boolean;
+  tlsFingerprint?: string;
+}
+
+interface HttpStreamResult {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  res: http.IncomingMessage;
+  req: http.ClientRequest;
+  usedTls: boolean;
+  tlsFingerprint?: string;
+}
+
+function normalizeTlsFp(raw?: string): string {
+  return String(raw || '').trim().toUpperCase();
+}
+
+function performRawRequest(opts: {
+  useTls: boolean;
+  host: string;
+  port: number;
+  method: string;
+  urlPath: string;
+  headers: Record<string, string>;
+  body?: Buffer | fs.ReadStream;
+  expectedTlsFingerprint?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  stream?: boolean;
+}): Promise<HttpResponseResult | HttpStreamResult> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let peerTlsFingerprint: string | undefined;
+    const expectedFp = normalizeTlsFp(opts.expectedTlsFingerprint);
+    const bareHost = opts.host.startsWith('[') && opts.host.endsWith(']')
+      ? opts.host.slice(1, -1)
+      : opts.host;
+
+    const finishReject = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanupAbort();
+      reject(err instanceof Error ? err : new Error(String(err)));
+    };
+
+    const reqOpts: https.RequestOptions = {
+      hostname: bareHost,
+      port: opts.port,
+      method: opts.method,
+      path: opts.urlPath,
+      headers: opts.headers,
+      timeout: opts.timeoutMs,
+      ...(opts.useTls
+        ? {
+            rejectUnauthorized: false,
+            checkServerIdentity: () => undefined,
+            minVersion: 'TLSv1.2',
+          }
+        : {}),
+    };
+
+    const req = (opts.useTls ? https : http).request(reqOpts, (res) => {
+      const sock = res.socket as tls.TLSSocket | undefined;
+      if (opts.useTls && sock && typeof sock.getPeerCertificate === 'function') {
+        const cert = sock.getPeerCertificate(false);
+        const fp = normalizeTlsFp(cert?.fingerprint256);
+        if (fp) peerTlsFingerprint = fp;
+      }
+      if (opts.useTls && expectedFp && peerTlsFingerprint !== expectedFp) {
+        res.destroy();
+        req.destroy();
+        finishReject(
+          new TlsPinMismatchError('節點 TLS 憑證指紋不符，已拒絕連線以防中間人攻擊')
+        );
+        return;
+      }
+      if (opts.stream) {
+        settled = true;
+        cleanupAbort();
+        resolve({
+          status: res.statusCode ?? 0,
+          headers: res.headers,
+          res,
+          req,
+          usedTls: opts.useTls,
+          tlsFingerprint: peerTlsFingerprint,
+        });
+        return;
+      }
+      const chunks: Buffer[] = [];
+      let total = 0;
+      const MAX_RESPONSE_BYTES = 30 * 1024 * 1024;
+      res.on('data', (chunk: Buffer) => {
+        total += chunk.length;
+        if (total > MAX_RESPONSE_BYTES) {
+          res.destroy();
+          req.destroy();
+          finishReject(new Error('遠端回應過大（超過 30 MB 上限）'));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on('end', () => {
+        if (settled) return;
+        settled = true;
+        cleanupAbort();
+        resolve({
+          status: res.statusCode ?? 0,
+          headers: res.headers,
+          body: Buffer.concat(chunks),
+          usedTls: opts.useTls,
+          tlsFingerprint: peerTlsFingerprint,
+        });
+      });
+      res.on('error', finishReject);
+    });
+
+    if (opts.useTls) {
+      req.on('socket', (sock) => {
+        const tlsSock = sock as tls.TLSSocket;
+        tlsSock.once('secureConnect', () => {
+          const cert = tlsSock.getPeerCertificate?.(false);
+          const fp = normalizeTlsFp(cert?.fingerprint256);
+          if (fp) peerTlsFingerprint = fp;
+          if (expectedFp && fp !== expectedFp) {
+            tlsSock.destroy();
+            req.destroy();
+            finishReject(
+              new TlsPinMismatchError('節點 TLS 憑證指紋不符，已拒絕連線以防中間人攻擊')
+            );
+          }
+        });
+      });
+    }
+
+    const onAbort = () => {
+      if (opts.body instanceof fs.ReadStream) {
+        opts.body.destroy();
+      }
+      req.destroy(new Error('The operation was aborted'));
+      finishReject(new Error('The operation was aborted'));
+    };
+    const cleanupAbort = () => {
+      opts.signal?.removeEventListener('abort', onAbort);
+    };
+    if (opts.signal) {
+      if (opts.signal.aborted) {
+        onAbort();
+        return;
+      }
+      opts.signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    req.on('timeout', () => {
+      req.destroy(new Error('連線逾時'));
+      finishReject(new Error('連線逾時'));
+    });
+    req.on('error', finishReject);
+
+    if (opts.body instanceof fs.ReadStream) {
+      opts.body.on('error', (err) => {
+        req.destroy(err);
+        finishReject(err);
+      });
+      opts.body.pipe(req);
+    } else if (opts.body) {
+      req.write(opts.body);
+      req.end();
+    } else {
+      req.end();
+    }
+  });
+}
+
+async function computeFileSha256(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const rs = fs.createReadStream(filePath);
+    rs.on('data', (chunk) => hash.update(chunk));
+    rs.on('error', reject);
+    rs.on('end', () => resolve(hash.digest('hex')));
+  });
+}
 
 export class RemoteNodeManager {
   private readonly nodes = new Map<string, NodeRuntime>();
@@ -144,6 +344,8 @@ export class RemoteNodeManager {
         latencyMs: rt.latencyMs,
         hostInfo: rt.hostInfo,
         fingerprint: rt.config.fingerprint || rt.hostInfo?.fingerprint,
+        tlsEnabled: Boolean(rt.config.tlsEnabled || rt.hostInfo?.tlsEnabled),
+        tlsFingerprint: rt.config.tlsFingerprint || rt.hostInfo?.tlsFingerprint,
         serverCount: snaps.length,
         onlineServerCount: rt.state === 'online' ? snaps.filter((s) => s.state === 'online').length : 0,
         lastConnectedAt: rt.lastConnectedAt,
@@ -212,24 +414,32 @@ export class RemoteNodeManager {
     if (!pairingKey) throw new Error('請輸入配對金鑰');
 
     // Verify connectivity and pairing key immediately via HMAC-SHA256 before persisting
+    const existing = Array.from(this.nodes.values()).find(
+      (n) => n.config.host === host && n.config.port === port
+    );
     const start = Date.now();
-    const res = await fetch(`http://${formatHostForUrl(host)}:${port}/api/v1/agent/info`, {
+    const res = await this.performWithTlsDiscovery({
+      host,
+      port,
+      method: 'GET',
+      urlPath: '/api/v1/agent/info',
       headers: this.buildAuthHeaders(pairingKey, 'GET', '/api/v1/agent/info'),
-      signal: AbortSignal.timeout(4000),
+      tlsEnabled: existing?.config.tlsEnabled,
+      tlsFingerprint: existing?.config.tlsFingerprint,
+      timeoutMs: 4000,
     });
     if (res.status === 401 || res.status === 429) {
       throw new Error('配對金鑰錯誤或被暫時鎖定，請確認對方節點顯示的配對金鑰');
     }
-    if (!res.ok) {
+    if (res.status < 200 || res.status >= 300) {
       throw new Error(`無法連線至節點 (${host}:${port}, HTTP ${res.status})`);
     }
     const latencyMs = Math.max(1, Date.now() - start);
-    const data = (await res.json()) as { hostInfo?: AgentHostInfo };
+    const data = JSON.parse(res.body.toString('utf-8')) as { hostInfo?: AgentHostInfo };
     const hostInfo = data.hostInfo;
+    const discoveredTlsEnabled = res.usedTls || Boolean(hostInfo?.tlsEnabled);
+    const discoveredTlsFp = res.tlsFingerprint || hostInfo?.tlsFingerprint;
 
-    const existing = Array.from(this.nodes.values()).find(
-      (n) => n.config.host === host && n.config.port === port
-    );
     const nodeId = existing?.config.id || crypto.randomUUID().slice(0, 8);
     const config: PairedNodeConfig = {
       id: nodeId,
@@ -238,6 +448,8 @@ export class RemoteNodeManager {
       port,
       pairingKey,
       ...(hostInfo?.fingerprint ? { fingerprint: hostInfo.fingerprint } : {}),
+      ...(discoveredTlsEnabled ? { tlsEnabled: true } : {}),
+      ...(discoveredTlsFp ? { tlsFingerprint: normalizeTlsFp(discoveredTlsFp) } : {}),
       addedAt: existing?.config.addedAt || new Date().toISOString(),
     };
 
@@ -487,37 +699,58 @@ export class RemoteNodeManager {
       throw new Error(rt.lastError || '配對金鑰驗證失敗，請重新配對');
     }
     const cleanPath = String(localFilePath || '').trim();
-    if (!cleanPath || !fs.existsSync(cleanPath)) {
+    if (!cleanPath) {
       throw new Error(`找不到本機模組檔案: ${cleanPath}`);
     }
+    const stat = await fs.promises.stat(cleanPath).catch(() => null);
+    if (!stat || !stat.isFile()) {
+      throw new Error(`找不到本機模組檔案或不是一般檔案: ${cleanPath}`);
+    }
+    if (stat.size <= 0) {
+      throw new Error('模組檔案為空 (0 bytes)，無法上傳');
+    }
+    if (stat.size > MAX_MOD_UPLOAD_BYTES) {
+      throw new Error('模組檔案超過 256 MB 上限');
+    }
     const fileName = path.basename(cleanPath);
-    const data = fs.readFileSync(cleanPath);
-    const sha256 = crypto.createHash('sha256').update(data).digest('hex');
+    const sha256 = await computeFileSha256(cleanPath);
     const urlPath = `/api/v1/servers/${encodeURIComponent(profileId)}/mods/upload`;
-    const res = await fetch(`http://${formatHostForUrl(rt.config.host)}:${rt.config.port}${urlPath}`, {
+    const bodyStream = fs.createReadStream(cleanPath);
+    const res = (await performRawRequest({
+      useTls: Boolean(rt.config.tlsEnabled),
+      host: rt.config.host,
+      port: rt.config.port,
       method: 'POST',
+      urlPath,
       headers: {
         ...this.buildAuthHeaders(rt.config.pairingKey, 'POST', urlPath),
         'Content-Type': 'application/octet-stream',
+        'Content-Length': String(stat.size),
         'X-GSM-Filename': encodeURIComponent(fileName),
         'X-GSM-SHA256': sha256,
       },
-      body: data,
-      signal: AbortSignal.timeout(120_000),
-    });
-    const json = (await res.json().catch(() => ({}))) as {
+      body: bodyStream,
+      expectedTlsFingerprint: rt.config.tlsFingerprint,
+      timeoutMs: 120_000,
+    })) as HttpResponseResult;
+    let json: {
       ok?: boolean;
       error?: string;
       fileName?: string;
       sizeBytes?: number;
       sha256?: string;
-    };
-    if (!res.ok || !json.ok) {
+    } = {};
+    try {
+      json = JSON.parse(res.body.toString('utf-8')) as typeof json;
+    } catch {
+      json = {};
+    }
+    if (res.status < 200 || res.status >= 300 || !json.ok) {
       throw new Error(json.error || `遠端上傳失敗 (HTTP ${res.status})`);
     }
     return {
       fileName: json.fileName || fileName,
-      sizeBytes: json.sizeBytes ?? data.byteLength,
+      sizeBytes: json.sizeBytes ?? stat.size,
       sha256: json.sha256 || sha256,
     };
   }
@@ -641,26 +874,36 @@ export class RemoteNodeManager {
       throw new Error(rt.lastError || '配對金鑰驗證失敗，請重新配對');
     }
     const start = Date.now();
-    const res = await fetch(`http://${formatHostForUrl(rt.config.host)}:${rt.config.port}${urlPath}`, {
+    const res = await this.performWithTlsDiscovery({
+      host: rt.config.host,
+      port: rt.config.port,
       method: 'POST',
+      urlPath,
       headers: {
         ...this.buildAuthHeaders(rt.config.pairingKey, 'POST', urlPath),
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(60_000),
+      body: Buffer.from(JSON.stringify(body), 'utf-8'),
+      tlsEnabled: rt.config.tlsEnabled,
+      tlsFingerprint: rt.config.tlsFingerprint,
+      timeoutMs: 60_000,
     });
     rt.latencyMs = Math.max(1, Date.now() - start);
-    if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(data.error || `遠端機台回應錯誤 (HTTP ${res.status})`);
+    if (res.status < 200 || res.status >= 300) {
+      let errMsg = '';
+      try {
+        const data = JSON.parse(res.body.toString('utf-8')) as { error?: string };
+        errMsg = data.error || '';
+      } catch {
+        errMsg = '';
+      }
+      throw new Error(errMsg || `遠端機台回應錯誤 (HTTP ${res.status})`);
     }
-    const arrBuf = await res.arrayBuffer();
-    if (arrBuf.byteLength > 25 * 1024 * 1024) {
+    if (res.body.byteLength > 25 * 1024 * 1024) {
       throw new Error('日誌檔案過大（超過 25 MB 傳輸上限）');
     }
     let fileName = '';
-    const hdr = res.headers.get('x-gsm-filename') || '';
+    const hdr = String(res.headers['x-gsm-filename'] || '');
     if (hdr) {
       try {
         fileName = path.basename(decodeURIComponent(hdr));
@@ -668,7 +911,7 @@ export class RemoteNodeManager {
         fileName = '';
       }
     }
-    return { fileName: fileName || fallbackName, buffer: Buffer.from(arrBuf) };
+    return { fileName: fileName || fallbackName, buffer: res.body };
   }
 
   async getTelemetry(
@@ -738,6 +981,51 @@ export class RemoteNodeManager {
     );
   }
 
+  private async performWithTlsDiscovery(opts: {
+    host: string;
+    port: number;
+    method: string;
+    urlPath: string;
+    headers: Record<string, string>;
+    body?: Buffer;
+    tlsEnabled?: boolean;
+    tlsFingerprint?: string;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  }): Promise<HttpResponseResult> {
+    if (opts.tlsEnabled === true) {
+      return (await performRawRequest({
+        ...opts,
+        useTls: true,
+        expectedTlsFingerprint: opts.tlsFingerprint,
+      })) as HttpResponseResult;
+    }
+    if (opts.tlsEnabled === false) {
+      return (await performRawRequest({
+        ...opts,
+        useTls: false,
+      })) as HttpResponseResult;
+    }
+    try {
+      return (await performRawRequest({
+        ...opts,
+        useTls: false,
+      })) as HttpResponseResult;
+    } catch (httpErr) {
+      if (opts.signal?.aborted) throw httpErr;
+      try {
+        return (await performRawRequest({
+          ...opts,
+          useTls: true,
+          expectedTlsFingerprint: opts.tlsFingerprint,
+        })) as HttpResponseResult;
+      } catch (httpsErr) {
+        if (httpsErr instanceof TlsPinMismatchError) throw httpsErr;
+        throw httpErr;
+      }
+    }
+  }
+
   private async request<T = Record<string, unknown>>(
     nodeId: string,
     method: string,
@@ -751,18 +1039,36 @@ export class RemoteNodeManager {
       throw new Error(rt.lastError || '配對金鑰驗證失敗，請重新配對');
     }
     const start = Date.now();
-    const res = await fetch(`http://${formatHostForUrl(rt.config.host)}:${rt.config.port}${urlPath}`, {
+    const payloadBuf = body !== undefined ? Buffer.from(JSON.stringify(body), 'utf-8') : undefined;
+    const headers: Record<string, string> = {
+      ...this.buildAuthHeaders(rt.config.pairingKey, method, urlPath),
+      ...(payloadBuf !== undefined
+        ? {
+            'Content-Type': 'application/json',
+            'Content-Length': String(payloadBuf.byteLength),
+          }
+        : {}),
+    };
+    const res = await this.performWithTlsDiscovery({
+      host: rt.config.host,
+      port: rt.config.port,
       method,
-      headers: {
-        ...this.buildAuthHeaders(rt.config.pairingKey, method, urlPath),
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(timeoutMs),
+      urlPath,
+      headers,
+      body: payloadBuf,
+      tlsEnabled: rt.config.tlsEnabled,
+      tlsFingerprint: rt.config.tlsFingerprint,
+      timeoutMs,
     });
     rt.latencyMs = Math.max(1, Date.now() - start);
-    const data = (await res.json().catch(() => ({}))) as T & { error?: string };
-    if (!res.ok) {
+    let data = {} as T & { error?: string };
+    try {
+      const text = res.body.toString('utf-8').trim();
+      if (text) data = JSON.parse(text) as T & { error?: string };
+    } catch {
+      data = {} as T & { error?: string };
+    }
+    if (res.status < 200 || res.status >= 300) {
       throw new Error(data.error || `遠端機台回應錯誤 (HTTP ${res.status})`);
     }
     return data;
@@ -785,30 +1091,48 @@ export class RemoteNodeManager {
       connectTimer.unref?.();
       try {
         const start = Date.now();
-        // TOFU fingerprint check before subscribing to SSE
-        const infoRes = await fetch(
-          `http://${formatHostForUrl(rt.config.host)}:${rt.config.port}/api/v1/agent/info`,
-          {
-            headers: this.buildAuthHeaders(rt.config.pairingKey, 'GET', '/api/v1/agent/info'),
-            signal: ac.signal,
-          }
-        );
+        // TOFU fingerprint check before subscribing to SSE (auto-discovers HTTPS if enabled)
+        const infoRes = await this.performWithTlsDiscovery({
+          host: rt.config.host,
+          port: rt.config.port,
+          method: 'GET',
+          urlPath: '/api/v1/agent/info',
+          headers: this.buildAuthHeaders(rt.config.pairingKey, 'GET', '/api/v1/agent/info'),
+          tlsEnabled: rt.config.tlsEnabled,
+          tlsFingerprint: rt.config.tlsFingerprint,
+          timeoutMs: 10_000,
+          signal: ac.signal,
+        });
         if (rt.abortController !== ac) return;
-        if (infoRes.status === 401 || infoRes.status === 429) {
+        if (infoRes.status === 429) {
+          clearTimeout(connectTimer);
+          rt.state = 'offline';
+          rt.lastError = '請求過於頻繁 (HTTP 429)，將於 60 秒後自動重試';
+          this.emitNodesChanged();
+          this.scheduleReconnect(rt, RATE_LIMIT_BACKOFF_MS);
+          return;
+        }
+        if (infoRes.status === 401) {
           clearTimeout(connectTimer);
           rt.state = 'auth_failed';
           rt.lastError = '配對金鑰驗證失敗，請重新配對';
           this.emitNodesChanged();
           return;
         }
-        if (!infoRes.ok) {
+        if (infoRes.status < 200 || infoRes.status >= 300) {
           throw new Error(`HTTP ${infoRes.status}`);
         }
-        const infoData = (await infoRes.json().catch(() => ({}))) as { hostInfo?: AgentHostInfo };
+        let infoData: { hostInfo?: AgentHostInfo } = {};
+        try {
+          infoData = JSON.parse(infoRes.body.toString('utf-8')) as { hostInfo?: AgentHostInfo };
+        } catch {
+          infoData = {};
+        }
         const remoteFp = infoData.hostInfo?.fingerprint;
         if (infoData.hostInfo) {
           rt.hostInfo = infoData.hostInfo;
         }
+        let configChanged = false;
         if (rt.config.fingerprint && (!remoteFp || remoteFp !== rt.config.fingerprint)) {
           clearTimeout(connectTimer);
           rt.state = 'auth_failed';
@@ -818,30 +1142,59 @@ export class RemoteNodeManager {
         }
         if (remoteFp && !rt.config.fingerprint) {
           rt.config.fingerprint = remoteFp;
+          configChanged = true;
+        }
+        if (infoRes.usedTls && !rt.config.tlsEnabled) {
+          rt.config.tlsEnabled = true;
+          configChanged = true;
+        }
+        if (infoRes.tlsFingerprint && !rt.config.tlsFingerprint) {
+          rt.config.tlsFingerprint = normalizeTlsFp(infoRes.tlsFingerprint);
+          configChanged = true;
+        }
+        if (configChanged) {
           this.saveToDisk();
         }
 
-        const res = await fetch(
-          `http://${formatHostForUrl(rt.config.host)}:${rt.config.port}/api/v1/events`,
-          {
-            headers: {
-              ...this.buildAuthHeaders(rt.config.pairingKey, 'GET', '/api/v1/events'),
-              Accept: 'text/event-stream',
-            },
-            signal: ac.signal,
-          }
-        );
+        const sseStream = (await performRawRequest({
+          useTls: infoRes.usedTls,
+          host: rt.config.host,
+          port: rt.config.port,
+          method: 'GET',
+          urlPath: '/api/v1/events',
+          headers: {
+            ...this.buildAuthHeaders(rt.config.pairingKey, 'GET', '/api/v1/events'),
+            Accept: 'text/event-stream',
+          },
+          expectedTlsFingerprint: rt.config.tlsFingerprint || infoRes.tlsFingerprint,
+          signal: ac.signal,
+          stream: true,
+        })) as HttpStreamResult;
         clearTimeout(connectTimer);
-        if (rt.abortController !== ac) return;
+        if (rt.abortController !== ac) {
+          sseStream.res.destroy();
+          sseStream.req.destroy();
+          return;
+        }
 
-        if (res.status === 401 || res.status === 429) {
+        if (sseStream.status === 429) {
+          sseStream.res.resume();
+          rt.state = 'offline';
+          rt.lastError = '請求過於頻繁 (HTTP 429)，將於 60 秒後自動重試';
+          this.emitNodesChanged();
+          this.scheduleReconnect(rt, RATE_LIMIT_BACKOFF_MS);
+          return;
+        }
+        if (sseStream.status === 401) {
+          sseStream.res.resume();
           rt.state = 'auth_failed';
           rt.lastError = '配對金鑰驗證失敗，請重新配對';
           this.emitNodesChanged();
           return;
         }
-        if (!res.ok || !res.body) {
-          throw new Error(`HTTP ${res.status}`);
+        if (sseStream.status < 200 || sseStream.status >= 300) {
+          sseStream.res.resume();
+          throw new Error(`HTTP ${sseStream.status}`);
         }
 
         rt.latencyMs = Math.max(1, Date.now() - start);
@@ -852,13 +1205,19 @@ export class RemoteNodeManager {
         rt.lastSeenAt = rt.lastConnectedAt;
         this.emitNodesChanged();
 
-        await this.consumeSseStream(rt, res.body, ac);
+        await this.consumeNodeSseStream(rt, sseStream.res, ac);
         if (!rt.stopped && rt.abortController === ac) {
           throw new Error('連線已中斷');
         }
       } catch (err) {
         clearTimeout(connectTimer);
         if (rt.stopped || rt.abortController !== ac) return;
+        if (err instanceof TlsPinMismatchError) {
+          rt.state = 'auth_failed';
+          rt.lastError = err.message;
+          this.emitNodesChanged();
+          return;
+        }
         rt.state = 'offline';
         rt.lastError = err instanceof Error ? err.message : String(err);
         this.emitNodesChanged();
@@ -867,12 +1226,11 @@ export class RemoteNodeManager {
     })();
   }
 
-  private async consumeSseStream(
+  private async consumeNodeSseStream(
     rt: NodeRuntime,
-    stream: ReadableStream<Uint8Array>,
+    stream: http.IncomingMessage,
     ac: AbortController
   ): Promise<void> {
-    const reader = stream.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
     const MAX_SSE_BUFFER = 2 * 1024 * 1024;
@@ -885,32 +1243,58 @@ export class RemoteNodeManager {
 
     try {
       resetWatchdog();
-      while (!rt.stopped && rt.abortController === ac) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        resetWatchdog();
-        buffer += decoder.decode(value, { stream: true });
-        if (buffer.length > MAX_SSE_BUFFER) {
-          throw new Error('SSE buffer overflow');
-        }
-
-        let sepIdx = buffer.indexOf('\n\n');
-        while (sepIdx >= 0) {
-          const block = buffer.slice(0, sepIdx);
-          buffer = buffer.slice(sepIdx + 2);
-          this.handleSseBlock(rt, block);
-          sepIdx = buffer.indexOf('\n\n');
-        }
-      }
+      await new Promise<void>((resolve, reject) => {
+        const onData = (chunk: Buffer) => {
+          if (rt.stopped || rt.abortController !== ac) {
+            cleanup();
+            resolve();
+            return;
+          }
+          resetWatchdog();
+          buffer += decoder.decode(chunk, { stream: true });
+          if (buffer.length > MAX_SSE_BUFFER) {
+            cleanup();
+            reject(new Error('SSE buffer overflow'));
+            return;
+          }
+          let sepIdx = buffer.indexOf('\n\n');
+          while (sepIdx >= 0) {
+            const block = buffer.slice(0, sepIdx);
+            buffer = buffer.slice(sepIdx + 2);
+            this.handleSseBlock(rt, block);
+            sepIdx = buffer.indexOf('\n\n');
+          }
+        };
+        const onEnd = () => {
+          cleanup();
+          resolve();
+        };
+        const onError = (err: Error) => {
+          cleanup();
+          reject(err);
+        };
+        const onAbort = () => {
+          stream.destroy();
+          cleanup();
+          resolve();
+        };
+        const cleanup = () => {
+          stream.off('data', onData);
+          stream.off('end', onEnd);
+          stream.off('close', onEnd);
+          stream.off('error', onError);
+          ac.signal.removeEventListener('abort', onAbort);
+        };
+        stream.on('data', onData);
+        stream.once('end', onEnd);
+        stream.once('close', onEnd);
+        stream.once('error', onError);
+        ac.signal.addEventListener('abort', onAbort, { once: true });
+      });
     } finally {
       if (watchdog) clearTimeout(watchdog);
       try {
-        await reader.cancel();
-      } catch {
-        // ignore
-      }
-      try {
-        reader.releaseLock();
+        stream.destroy();
       } catch {
         // ignore
       }
@@ -1041,15 +1425,18 @@ export class RemoteNodeManager {
     }
   }
 
-  private scheduleReconnect(rt: NodeRuntime): void {
+  private scheduleReconnect(rt: NodeRuntime, overrideDelayMs?: number): void {
     if (rt.stopped) return;
     if (rt.reconnectTimer) {
       clearTimeout(rt.reconnectTimer);
       rt.reconnectTimer = null;
     }
     const delay =
-      RECONNECT_BACKOFF_MS[Math.min(rt.reconnectAttempts, RECONNECT_BACKOFF_MS.length - 1)] ?? 10_000;
-    rt.reconnectAttempts += 1;
+      overrideDelayMs ??
+      (RECONNECT_BACKOFF_MS[Math.min(rt.reconnectAttempts, RECONNECT_BACKOFF_MS.length - 1)] ?? 10_000);
+    if (overrideDelayMs === undefined) {
+      rt.reconnectAttempts += 1;
+    }
     rt.reconnectTimer = setTimeout(() => {
       rt.reconnectTimer = null;
       this.connectNodeLoop(rt);

@@ -508,8 +508,8 @@
   function updateTlsFingerprintDisplay() {
     const row = document.getElementById('gl-agent-tls-fp-row');
     const input = document.getElementById('gl-agent-tls-fp');
-    const fp = G.state.services?.agent?.tlsFingerprint || '';
-    const tlsOn = Boolean(G.state.services?.agent?.tlsEnabled);
+    const fp = G.state.services?.agentServer?.tlsFingerprint || '';
+    const tlsOn = Boolean(G.state.services?.agentServer?.tlsEnabled);
     if (row && input) {
       row.classList.toggle('hidden', !tlsOn || !fp);
       input.value = fp;
@@ -804,6 +804,7 @@
     loadGlobalForm,
     loadDiscordBotAppearance,
     refreshDiscordAppearanceI18n,
+    updateTlsFingerprintDisplay,
     wireSettingsEvents,
   });
 })();

@@ -239,12 +239,24 @@ export class TelemetryStore {
       this.dirty = true;
     }
 
-    for (const prevKey of Array.from(activeMap.keys())) {
+    const skipEviction =
+      isLive &&
+      (Boolean(snap.probeError) ||
+        snap.playerCountKnown === false ||
+        snap.playerCount > snap.players.length);
+    const EVICT_GRACE_MS = 90_000;
+    for (const [prevKey, lastSeenMs] of Array.from(activeMap.entries())) {
       if (!currentOnlineKeys.has(prevKey)) {
-        activeMap.delete(prevKey);
+        if (!isLive || (!skipEviction && nowMs - lastSeenMs >= EVICT_GRACE_MS)) {
+          activeMap.delete(prevKey);
+        }
       }
     }
-    this.liveNames.set(profileId, currentOnlineKeys);
+    if (skipEviction) {
+      this.liveNames.set(profileId, new Set(activeMap.keys()));
+    } else {
+      this.liveNames.set(profileId, currentOnlineKeys);
+    }
     this.scheduleSave();
   }
 

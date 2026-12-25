@@ -46,6 +46,7 @@
         })
       : G.t('backups.summaryDisabled');
 
+    tbody.innerHTML = `<tr><td colspan="5" class="empty-cell">...</td></tr>`;
     try {
       const records = await window.gsm.listBackups(activeId);
       if (seq !== backupsLoadSeq || activeId !== G.state.activeProfileId) return;
@@ -69,11 +70,14 @@
         `;
         tr.children[0].textContent = r.fileName;
         tr.querySelector('button').onclick = async () => {
+          if (activeId !== G.state.activeProfileId) return;
           if (!confirm(G.t('backups.confirmDelete', { name: r.fileName }))) return;
           try {
             await window.gsm.deleteBackup(activeId, r.fileName);
             G.showToast(G.t('backups.deleted', { name: r.fileName }), 'success');
-            await refreshBackups();
+            if (activeId === G.state.activeProfileId) {
+              await refreshBackups();
+            }
           } catch (err) {
             G.showToast(G.translateError(err), 'error');
           }
@@ -82,7 +86,9 @@
       }
     } catch (err) {
       if (seq !== backupsLoadSeq || activeId !== G.state.activeProfileId) return;
-      G.showToast(G.t('backups.loadFail', { err: G.translateError(err) }), 'error');
+      const errMsg = G.t('backups.loadFail', { err: G.translateError(err) });
+      tbody.innerHTML = `<tr><td colspan="5" class="empty-cell">${G.escapeHtml(errMsg)}</td></tr>`;
+      G.showToast(errMsg, 'error');
     }
   }
 

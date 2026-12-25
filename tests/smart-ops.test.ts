@@ -170,7 +170,7 @@ describe('SmartOpsGuard & Discord alerts', () => {
       emitSnap(0);
       expect(stopSpy).not.toHaveBeenCalled();
 
-      // BUG-10: transient probeError during idle window must NOT reset idle timer
+      // probeError during idle window pauses accumulation (does NOT reset or count outage time)
       fakeNow += 60_000;
       manager.events.emit('server:snapshotUpdated', {
         profileId: 'cobble',
@@ -185,11 +185,16 @@ describe('SmartOpsGuard & Discord alerts', () => {
       });
       expect(stopSpy).not.toHaveBeenCalled();
 
-      // 1+ more minute -> total > 5 min idle triggers shutdown
+      // Resumes after outage: still only 3 min of healthy idle accumulated
       fakeNow += 65_000;
       emitSnap(0);
+      expect(stopSpy).not.toHaveBeenCalled();
+
+      // 2+ more healthy idle minutes -> total >= 5 min triggers shutdown
+      fakeNow += 125_000;
+      emitSnap(0);
       expect(stopSpy).toHaveBeenCalledTimes(1);
-      expect(alerts.at(-1)?.kind).toBe('idle-shutdown');
+      expect(alerts.some((a) => a.kind === 'idle-shutdown')).toBe(true);
     } finally {
       guard.stop();
     }

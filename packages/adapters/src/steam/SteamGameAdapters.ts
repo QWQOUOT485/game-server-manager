@@ -1,5 +1,4 @@
 import {
-  sleep,
   type AdapterKind,
   type CommandChannel,
   type ConsoleSignal,
@@ -9,7 +8,7 @@ import {
   type ServerProfile,
   type ShutdownRequest,
 } from '@gsm/core';
-import { isLocalHost, probeTcpPort, probeUdpPortLocal } from '../common/networkProbe.js';
+import { isLocalHost, probeTcpPort, probeUdpPortLocal, sleepWithSignal } from '../common/networkProbe.js';
 
 interface SteamAdapterSpec {
   kind: AdapterKind;
@@ -98,18 +97,25 @@ export class ConfigurableSteamAdapter implements GameAdapter {
     channel: CommandChannel,
     request: ShutdownRequest
   ): Promise<void> {
+    if (request.signal?.aborted) return;
     if (request.countdownSec > 0) {
-      const ok = channel.writeStdin(
-        `${this.spec.broadcastPrefix ?? 'say '}${request.message.replace(/[\r\n]+/g, ' ').trim()} (${request.countdownSec}s)`
-      );
-      if (!ok) {
-        throw new Error('無法送出關服倒數指令：伺服器未由本程式託管');
+      try {
+        await this.broadcast(
+          profile,
+          channel,
+          `${request.message.replace(/[\r\n]+/g, ' ').trim()} (${request.countdownSec}s)`
+        );
+      } catch (err) {
+        if (request.signal?.aborted) return;
+        throw err;
       }
-      await sleep(request.countdownSec * 1000);
+      if (!(await sleepWithSignal(request.countdownSec * 1000, request.signal))) return;
     }
+    if (request.signal?.aborted) return;
     channel.writeStdin(this.spec.saveCommand);
-    await sleep(1500);
-    if (!channel.writeStdin(this.spec.stopCommand)) {
+    if (!(await sleepWithSignal(1500, request.signal))) return;
+    if (request.signal?.aborted) return;
+    if (!channel.writeStdin(this.spec.stopCommand) && !request.signal?.aborted) {
       throw new Error('無法送出關服指令：伺服器未由本程式託管');
     }
   }
@@ -173,20 +179,28 @@ export class ValheimAdapter extends ConfigurableSteamAdapter {
       return charName ? { type: 'player_leave', playerName: charName } : { type: 'none' };
     }
 
+    if (/Got character ZDOID from .+? :\s*0:0\b/i.test(line)) {
+      return { type: 'none' };
+    }
+
     const sig = super.parseConsoleLine(profile, line);
     if (sig.type === 'ready') {
       this.pendingSteamIds.delete(profile.id);
       this.peerToCharacter.delete(profile.id);
     } else if (sig.type === 'player_join') {
-      const queue = this.pendingSteamIds.get(profile.id);
-      const steamId = queue?.shift();
-      if (steamId) {
-        let peerMap = this.peerToCharacter.get(profile.id);
-        if (!peerMap) {
-          peerMap = new Map();
-          this.peerToCharacter.set(profile.id, peerMap);
+      let peerMap = this.peerToCharacter.get(profile.id);
+      const alreadyMapped =
+        peerMap !== undefined && Array.from(peerMap.values()).includes(sig.playerName);
+      if (!alreadyMapped) {
+        const queue = this.pendingSteamIds.get(profile.id);
+        const steamId = queue?.shift();
+        if (steamId) {
+          if (!peerMap) {
+            peerMap = new Map();
+            this.peerToCharacter.set(profile.id, peerMap);
+          }
+          peerMap.set(steamId, sig.playerName);
         }
-        peerMap.set(steamId, sig.playerName);
       }
     }
     return sig;

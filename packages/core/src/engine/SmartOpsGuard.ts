@@ -45,7 +45,8 @@ export class SmartOpsGuard {
   private readonly restartDelaysMs: number[];
 
   private readonly crashTimestamps = new Map<string, number[]>();
-  private readonly idleSince = new Map<string, number>();
+  private readonly idleAccumulatedMs = new Map<string, number>();
+  private readonly idleLastTickAt = new Map<string, number>();
   private readonly idleTriggered = new Set<string>();
   private readonly alertCooldowns = new Map<string, number>();
   private readonly lastDiskCheckAt = new Map<string, number>();
@@ -86,8 +87,9 @@ export class SmartOpsGuard {
       clearTimeout(timer);
     }
     this.pendingRestarts.clear();
-    this.idleSince.clear();
     this.idleTriggered.clear();
+    this.idleAccumulatedMs.clear();
+    this.idleLastTickAt.clear();
     this.crashTimestamps.clear();
     this.alertCooldowns.clear();
     this.lastDiskCheckAt.clear();
@@ -198,15 +200,17 @@ export class SmartOpsGuard {
 
     const now = this.nowFn();
 
-    // 1. 無人自動休眠關服（探測失敗時不累計閒置時間，保留既有計時不歸零）
+    // 1. 無人自動休眠關服（僅在健康且人數已知為 0 的區間內累計閒置時間）
     if (ops.idleShutdownMin > 0 && snap.state === 'online' && snap.managedByApp) {
-      if (!snap.probeError) {
+      if (!snap.probeError && snap.playerCountKnown !== false) {
         if ((snap.playerCount || 0) === 0) {
-          const since = this.idleSince.get(profile.id);
-          if (since === undefined) {
-            this.idleSince.set(profile.id, now);
-            this.idleTriggered.delete(profile.id);
-          } else if (!this.idleTriggered.has(profile.id) && now - since >= ops.idleShutdownMin * 60_000) {
+          const prevTick = this.idleLastTickAt.get(profile.id);
+          const prevAcc = this.idleAccumulatedMs.get(profile.id) ?? 0;
+          const delta = prevTick !== undefined ? Math.max(0, now - prevTick) : 0;
+          const nextAcc = prevAcc + delta;
+          this.idleLastTickAt.set(profile.id, now);
+          this.idleAccumulatedMs.set(profile.id, nextAcc);
+          if (!this.idleTriggered.has(profile.id) && nextAcc >= ops.idleShutdownMin * 60_000) {
             this.idleTriggered.add(profile.id);
             this.emitAlert(
               profile,
@@ -223,16 +227,22 @@ export class SmartOpsGuard {
               })
               .catch(() => {
                 this.idleTriggered.delete(profile.id);
-                this.idleSince.set(profile.id, this.nowFn());
+                this.idleAccumulatedMs.set(profile.id, 0);
+                this.idleLastTickAt.set(profile.id, this.nowFn());
               });
           }
         } else {
-          this.idleSince.delete(profile.id);
+          this.idleAccumulatedMs.delete(profile.id);
+          this.idleLastTickAt.delete(profile.id);
           this.idleTriggered.delete(profile.id);
         }
+      } else {
+        // Pause idle accumulation during probe outage or unknown player count
+        this.idleLastTickAt.delete(profile.id);
       }
     } else {
-      this.idleSince.delete(profile.id);
+      this.idleAccumulatedMs.delete(profile.id);
+      this.idleLastTickAt.delete(profile.id);
       if (snap.state === 'offline') {
         this.idleTriggered.delete(profile.id);
       }

@@ -44,6 +44,7 @@ export interface ServerSnapshot {
   motd?: string;
   players: PlayerInfo[];
   playerCount: number;
+  playerCountKnown?: boolean;
   maxPlayers?: number;
   latencyMs?: number;
   probeError?: string;

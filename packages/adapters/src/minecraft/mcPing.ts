@@ -113,6 +113,7 @@ export function pingMinecraftServer(
           reachable: true,
           latencyMs: Math.max(1, tcpConnectedAt - startTime),
           resolvedPort: port,
+          playerCountKnown: false,
         });
         return;
       }

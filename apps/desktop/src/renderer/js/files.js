@@ -130,8 +130,11 @@
       }
     } catch (err) {
       if (seq !== propsLoadSeq || id !== G.state.activeProfileId) return;
+      cachedProps = [];
       if (saveBtn) saveBtn.disabled = true;
-      status.textContent = G.t('common.readFailed', { err: G.translateError(err) });
+      const errMsg = G.t('common.readFailed', { err: G.translateError(err) });
+      status.textContent = errMsg;
+      grid.innerHTML = `<div class="muted">${G.escapeHtml(errMsg)}</div>`;
     }
   }
 
@@ -240,7 +243,7 @@
       toggleBtn.className = mod.enabled ? 'btn btn-secondary' : 'btn btn-info';
       toggleBtn.textContent = G.t(mod.enabled ? 'common.disable' : 'common.enable');
       toggleBtn.addEventListener('click', async () => {
-        if (!targetModProfileId) return;
+        if (!targetModProfileId || targetModProfileId !== G.state.activeProfileId) return;
         try {
           await window.gsm.toggleMod(targetModProfileId, mod.fileName, !mod.enabled);
           G.showToast(
@@ -263,7 +266,7 @@
       delBtn.className = 'btn btn-danger';
       delBtn.textContent = G.t('common.delete');
       delBtn.addEventListener('click', async () => {
-        if (!targetModProfileId) return;
+        if (!targetModProfileId || targetModProfileId !== G.state.activeProfileId) return;
         if (!confirm(G.t('files.modConfirmDelete', { name: mod.fileName }))) return;
         try {
           await window.gsm.deleteMod(targetModProfileId, mod.fileName);
@@ -300,10 +303,12 @@
     if (dropzone) {
       dropzone.classList.toggle('disabled', !id || modsUploading);
     }
-    if (!id) {
+    if (loadedModsProfileId !== id) {
       loadedModsProfileId = null;
       cachedMods = [];
       renderModsList();
+    }
+    if (!id) {
       return;
     }
     try {
@@ -314,6 +319,9 @@
       renderModsList();
     } catch (err) {
       if (seq !== modsLoadSeq || id !== G.state.activeProfileId) return;
+      loadedModsProfileId = null;
+      cachedMods = [];
+      renderModsList();
       G.showToast(G.t('files.modsLoadFail', { err: G.translateError(err) }), 'error');
     }
   }

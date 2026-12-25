@@ -113,11 +113,20 @@ export class DiscordBotService {
     });
 
     client.on(Events.Error, (err) => {
+      if (this.client !== client) return;
       this.lastError = formatDiscordError(err, this.locale);
       console.error('[DiscordBot] Client error:', err);
+      this.options.onStatusChange?.(this.getStatus());
+    });
+
+    client.on(Events.ShardResume, () => {
+      if (this.client !== client) return;
+      this.lastError = undefined;
+      this.options.onStatusChange?.(this.getStatus());
     });
 
     client.once(Events.ClientReady, async (readyClient) => {
+      if (this.client !== client) return;
       this.botTag = readyClient.user.tag;
       this.lastError = undefined;
       console.log(`[DiscordBot] 已上線: ${this.botTag}`);
@@ -126,6 +135,7 @@ export class DiscordBotService {
       }
       this.options.onStatusChange?.(this.getStatus());
       await this.registerSlashCommands(readyClient.user.id);
+      if (this.client !== client) return;
       this.syncAllChannelNames();
     });
 
@@ -566,12 +576,9 @@ export class DiscordBotService {
 
     if (interaction.commandName === 'start') {
       const isAdmin = this.isAuthorizedAdmin(interaction);
+      const exactAdminProfile = isAdmin && serverArg ? this.findProfile(serverArg) : undefined;
       const snaps = this.filterPublicSnapshots(serverArg);
-      const targetProfile = snaps[0]
-        ? this.findProfile(snaps[0].profileId)
-        : isAdmin && serverArg
-          ? this.findProfile(serverArg)
-          : undefined;
+      const targetProfile = exactAdminProfile ?? (snaps[0] ? this.findProfile(snaps[0].profileId) : undefined);
       if (!targetProfile) {
         await interaction.reply({ content: bt(this.locale, 'noProfile'), ephemeral: true });
         return;
@@ -661,9 +668,16 @@ export class DiscordBotService {
     if (this.config.discordAdminUserIds.includes(interaction.user.id)) {
       return true;
     }
-    const member = interaction.member as GuildMember | null;
-    if (member?.roles && 'cache' in member.roles) {
-      return this.config.discordAdminRoleIds.some((roleId) => member.roles.cache.has(roleId));
+    const member = interaction.member as (GuildMember | { roles?: string[] | { cache: { has(id: string): boolean } } }) | null;
+    if (member?.roles) {
+      if (Array.isArray(member.roles)) {
+        const roleArr = member.roles;
+        return this.config.discordAdminRoleIds.some((roleId) => roleArr.includes(roleId));
+      }
+      if ('cache' in member.roles) {
+        const roleCache = member.roles.cache;
+        return this.config.discordAdminRoleIds.some((roleId) => roleCache.has(roleId));
+      }
     }
     return false;
   }
@@ -671,7 +685,9 @@ export class DiscordBotService {
   private filterPublicSnapshots(profileId?: string): ServerSnapshot[] {
     const all = this.getAllSnapshots(true);
     if (!profileId) return all;
-    return all.filter((s) => s.profileId === profileId || s.name.includes(profileId));
+    const exact = all.filter((s) => s.profileId === profileId);
+    if (exact.length > 0) return exact;
+    return all.filter((s) => s.name.includes(profileId));
   }
 
   private buildStatusEmbeds(profileId?: string): EmbedBuilder[] {
@@ -686,7 +702,17 @@ export class DiscordBotService {
       ];
     }
 
-    return snaps.slice(0, 10).map((s) => buildStatusEmbed(s, this.config.discordEmbedTheme, this.locale));
+    const embeds: EmbedBuilder[] = [];
+    let totalChars = 0;
+    const MAX_TOTAL_CHARS = 5800;
+    for (const s of snaps.slice(0, 10)) {
+      const embed = buildStatusEmbed(s, this.config.discordEmbedTheme, this.locale);
+      const len = embed.length;
+      if (embeds.length > 0 && totalChars + len > MAX_TOTAL_CHARS) break;
+      totalChars += len;
+      embeds.push(embed);
+    }
+    return embeds;
   }
 }
 

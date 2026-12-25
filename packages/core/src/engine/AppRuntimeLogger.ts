@@ -31,12 +31,15 @@ export interface AppRuntimeLoggerOptions {
 export function redactLogSecrets(text: string): string {
   return String(text ?? '')
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[REDACTED]')
+    .replace(/(Basic\s+)[A-Za-z0-9+/=]+/gi, '$1[REDACTED]')
     .replace(/enc:dpapi:[A-Za-z0-9+/=]+/gi, '[REDACTED_DPAPI]')
     .replace(
-      /\b(DISCORD_TOKEN|AGENT_PAIRING_KEY|GITHUB_UPDATE_TOKEN|SECRET_[A-Z0-9_]+|X-GSM-Auth-Sig)\s*([:=])\s*([^\s"',;]+)/gi,
-      '$1$2[REDACTED]'
+      /(["']?\b(?:DISCORD_TOKEN|AGENT_PAIRING_KEY|GITHUB_UPDATE_TOKEN|SECRET_[A-Z0-9_]+|X-GSM-Auth-Sig|password|pairingKey|discordToken|githubUpdateToken)\b["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',;}\]]+)/gi,
+      '$1[REDACTED]'
     );
 }
+
+const activeLoggers = new Map<string, AppRuntimeLogger>();
 
 function formatFileTimestamp(d = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -79,6 +82,9 @@ export class AppRuntimeLogger {
     fs.writeFileSync(this.currentLogPath, header, 'utf-8');
     this.currentBytes = Buffer.byteLength(header, 'utf-8');
 
+    const mapKey = process.platform === 'win32' ? this.currentLogPath.toLowerCase() : this.currentLogPath;
+    activeLoggers.set(mapKey, this);
+
     this.pruneOldLogs();
 
     if (opts.interceptConsole !== false) {
@@ -92,6 +98,11 @@ export class AppRuntimeLogger {
 
   getLogDir(): string {
     return this.logDir;
+  }
+
+  resetAfterTruncate(newBytes: number): void {
+    this.currentBytes = Math.max(0, newBytes);
+    this.capped = false;
   }
 
   write(level: 'INFO' | 'WARN' | 'ERROR', message: string): void {
@@ -267,7 +278,9 @@ export function clearAppRuntimeLogs(
       const key = process.platform === 'win32' ? full.toLowerCase() : full;
       try {
         if (activeKey && key === activeKey) {
-          fs.writeFileSync(full, `=== Log cleared at ${new Date().toISOString()} ===\n`, 'utf-8');
+          const header = `=== Log cleared at ${new Date().toISOString()} ===\n`;
+          fs.writeFileSync(full, header, 'utf-8');
+          activeLoggers.get(key)?.resetAfterTruncate(Buffer.byteLength(header, 'utf-8'));
           truncatedCurrent = true;
         } else {
           fs.unlinkSync(full);

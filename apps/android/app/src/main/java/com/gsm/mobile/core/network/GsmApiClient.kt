@@ -179,7 +179,13 @@ class GsmApiClient(
         profileId: String,
         command: String,
     ): SimpleOkResponse {
-        val bodyJson = GsmJson.encodeToString(CommandRequestBody(command = command))
+        val lines = command.split(Regex("\\r?\\n")).map { it.trim() }.filter { it.isNotEmpty() }
+        val bodyObj = if (lines.size > 1) {
+            CommandRequestBody(lines = lines)
+        } else {
+            CommandRequestBody(command = lines.firstOrNull() ?: command)
+        }
+        val bodyJson = GsmJson.encodeToString(bodyObj)
         return executeJson(
             baseUrl = baseUrl,
             pairingKey = pairingKey,
@@ -218,9 +224,25 @@ class GsmApiClient(
         } catch (e: SSLPeerUnverifiedException) {
             throw TlsPinMismatchException(e.message ?: "TLS peer verification failed", e)
         } catch (e: SSLHandshakeException) {
-            if (e.cause is TlsPinMismatchException) throw (e.cause as TlsPinMismatchException)
+            val pinErr = findTlsPinMismatch(e)
+            if (pinErr != null) throw pinErr
+            throw e
+        } catch (e: Exception) {
+            val pinErr = findTlsPinMismatch(e)
+            if (pinErr != null) throw pinErr
             throw e
         }
+    }
+
+    private fun findTlsPinMismatch(err: Throwable?): TlsPinMismatchException? {
+        var cur: Throwable? = err
+        var depth = 0
+        while (cur != null && depth < 10) {
+            if (cur is TlsPinMismatchException) return cur
+            cur = cur.cause
+            depth++
+        }
+        return null
     }
 
     private fun extractErrorMessage(rawBody: String): String? {

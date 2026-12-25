@@ -241,4 +241,27 @@ describe('Agent Discord Bot & Standby Failover', () => {
     await vi.advanceTimersByTimeAsync(20_000);
     expect(startBot).toHaveBeenCalledTimes(2);
   });
+
+  it('calls stopBot when startBot returns an error without running', async () => {
+    const startBot = vi.fn(async () => ({ running: false, error: 'invalid token' }));
+    const stopBot = vi.fn(async () => {});
+    const controller = new AgentDiscordStandbyController({
+      delayMs: 15_000,
+      startBot,
+      stopBot,
+      getBotStatus: () => ({ running: false, error: 'invalid token' }),
+    });
+
+    const st = await controller.sync({
+      enabled: true,
+      hasToken: true,
+      standbyEnabled: false,
+      connectedClients: 0,
+      immediate: true,
+    });
+    expect(st.mode).toBe('error');
+    expect(st.error).toBe('invalid token');
+    expect(startBot).toHaveBeenCalledTimes(1);
+    expect(stopBot).toHaveBeenCalledTimes(1);
+  });
 });

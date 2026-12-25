@@ -292,8 +292,8 @@ export function buildAnnouncementEmbed(
 
   if (kind === 'closing') {
     const action = bt(locale, snapshot?.closing?.isRestart ? 'actionRestart' : 'actionShutdown');
-    const untilMs = snapshot?.closing?.until ? new Date(snapshot.closing.until).getTime() : Date.now();
-    const unixSec = Math.floor(untilMs / 1000);
+    const untilDate = safeTimestampDate(snapshot?.closing?.until);
+    const unixSec = Math.floor((untilDate ? untilDate.getTime() : Date.now()) / 1000);
     const msg = snapshot?.closing?.message || bt(locale, 'closingDefaultMsg', { action });
     return new EmbedBuilder()
       .setColor(palette.closing)
@@ -342,7 +342,8 @@ export function buildStatsEmbed(
         .setTitle(bt(locale, 'statsNotFoundTitle', { name: profileName }))
         .setDescription(bt(locale, 'statsNotFoundDesc', { player: targetPlayer || '' }));
     }
-    const lastTs = Math.floor(new Date(matched.lastSeen).getTime() / 1000);
+    const lastDate = safeTimestampDate(matched.lastSeen);
+    const lastSeenVal = lastDate ? `<t:${Math.floor(lastDate.getTime() / 1000)}:R>` : '—';
     return embed
       .setTitle(bt(locale, 'statsPlayerTitle', { player: matched.name }))
       .setDescription(
@@ -352,7 +353,7 @@ export function buildStatsEmbed(
         { name: bt(locale, 'statsTotalTime'), value: `**${formatPlaytime(matched.totalPlaySeconds)}**`, inline: true },
         { name: bt(locale, 'statsSessions'), value: bt(locale, 'statsSessionsVal', { count: matched.sessions }), inline: true },
         { name: bt(locale, 'statsPeakHour'), value: `${String(matched.peakHour).padStart(2, '0')}:00`, inline: true },
-        { name: bt(locale, 'statsLastSeen'), value: `<t:${lastTs}:R>`, inline: true }
+        { name: bt(locale, 'statsLastSeen'), value: lastSeenVal, inline: true }
       );
   }
 
@@ -365,8 +366,9 @@ export function buildStatsEmbed(
   const lines = stats.slice(0, 12).map((s, idx) => {
     const prefix = medals[idx] ?? `\`#${idx + 1}\``;
     const onlineTag = s.isOnline ? '🟢' : '';
-    const lastTs = Math.floor(new Date(s.lastSeen).getTime() / 1000);
-    return `${prefix} ${onlineTag}\`${s.name}\` · **${formatPlaytime(s.totalPlaySeconds)}** · ${bt(locale, 'statsSessionsVal', { count: s.sessions })} · \`${String(s.peakHour).padStart(2, '0')}:00\` · <t:${lastTs}:R>`;
+    const lastDate = safeTimestampDate(s.lastSeen);
+    const lastVal = lastDate ? `<t:${Math.floor(lastDate.getTime() / 1000)}:R>` : '—';
+    return `${prefix} ${onlineTag}\`${s.name}\` · **${formatPlaytime(s.totalPlaySeconds)}** · ${bt(locale, 'statsSessionsVal', { count: s.sessions })} · \`${String(s.peakHour).padStart(2, '0')}:00\` · ${lastVal}`;
   });
 
   return embed.setDescription(lines.join('\n'));
@@ -386,10 +388,12 @@ export function buildAlertEmbed(
         : palette.players;
   const icon = alert.severity === 'error' ? '🚨' : alert.severity === 'warn' ? '⚠️' : 'ℹ️';
 
-  return new EmbedBuilder()
+  const alertDate = safeTimestampDate(alert.occurredAt);
+  const embed = new EmbedBuilder()
     .setColor(color)
     .setAuthor({ name: bt(locale, 'alertAuthor') })
     .setTitle(`${icon} ${alert.profileName}`)
-    .setDescription(alert.message)
-    .setTimestamp(new Date(alert.occurredAt));
+    .setDescription(alert.message);
+  if (alertDate) embed.setTimestamp(alertDate);
+  return embed;
 }

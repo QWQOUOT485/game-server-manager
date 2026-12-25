@@ -37,19 +37,49 @@ export function clearProcessMetricSample(pid: number): void {
 
 function probeWindowsProcess(pid: number, uptimeSec?: number): Promise<ServerMetrics> {
   return new Promise((resolve) => {
-    const script = `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { Write-Output "$($p.WorkingSet64),$($p.TotalProcessorTime.TotalSeconds)" }`;
+    const script = [
+      `$root = Get-Process -Id ${pid} -ErrorAction SilentlyContinue`,
+      `if (-not $root) { exit 0 }`,
+      `$ids = @(${pid})`,
+      `if ($root.ProcessName -ieq 'cmd') {`,
+      `  try {`,
+      `    $all = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId -ErrorAction Stop`,
+      `    $queue = New-Object System.Collections.Generic.Queue[int]`,
+      `    $queue.Enqueue(${pid})`,
+      `    while ($queue.Count -gt 0) {`,
+      `      $cur = $queue.Dequeue()`,
+      `      foreach ($c in $all | Where-Object { $_.ParentProcessId -eq $cur }) {`,
+      `        if ($ids -notcontains [int]$c.ProcessId) { $ids += [int]$c.ProcessId; $queue.Enqueue([int]$c.ProcessId) }`,
+      `      }`,
+      `    }`,
+      `  } catch {}`,
+      `}`,
+      `$mem = 0; $cpu = 0; $hasMem = $false; $hasCpu = $false`,
+      `foreach ($id in $ids) {`,
+      `  $p = Get-Process -Id $id -ErrorAction SilentlyContinue`,
+      `  if ($p) {`,
+      `    if ($null -ne $p.WorkingSet64) { $mem += [double]$p.WorkingSet64; $hasMem = $true }`,
+      `    try { if ($null -ne $p.TotalProcessorTime) { $cpu += [double]$p.TotalProcessorTime.TotalSeconds; $hasCpu = $true } } catch {}`,
+      `  }`,
+      `}`,
+      `$mOut = if ($hasMem) { [string][math]::Round($mem) } else { '' }`,
+      `$cOut = if ($hasCpu) { [string]$cpu } else { '' }`,
+      `Write-Output "$mOut,$cOut"`,
+    ].join('; ');
     execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', script],
-      { windowsHide: true, timeout: 3000 },
+      { windowsHide: true, timeout: 4000 },
       (err, stdout) => {
         if (err || !stdout.trim()) {
           resolve({ uptimeSec });
           return;
         }
-        const [memStr, cpuStr] = stdout.trim().split(',');
-        const workingSetBytes = Number(memStr);
-        const cpuSeconds = Number(cpuStr);
+        const [memStr = '', cpuStr = ''] = stdout.trim().split(',');
+        const trimmedMem = memStr.trim();
+        const trimmedCpu = cpuStr.trim();
+        const workingSetBytes = trimmedMem !== '' ? Number(trimmedMem) : NaN;
+        const cpuSeconds = trimmedCpu !== '' ? Number(trimmedCpu) : NaN;
         const memoryMB = Number.isFinite(workingSetBytes)
           ? Math.round(workingSetBytes / (1024 * 1024))
           : undefined;

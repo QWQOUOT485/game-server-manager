@@ -7,7 +7,7 @@ use gsm_adapters::{
 use gsm_core::{
     cleanup_stale_update_work_dirs, clear_app_runtime_logs, ensure_agent_pairing_key,
     ensure_node_identity, list_app_runtime_logs, load_global_config, set_global_secret_cipher,
-    spawn_single_exe_self_update, update_env_values, AdapterKind, AppRuntimeLogger, AppUpdater,
+    spawn_zip_or_exe_self_update, update_env_values, AdapterKind, AppRuntimeLogger, AppUpdater,
     BackupConfig, DiscordChannelNames, DiscordProfileConfig, GlobalRuntimeConfig, InstallMode,
     Locale, LocaleSetting, Scheduler, ServerLifecycleState, ServerManager, ServerProfile,
     SmartOpsGuard, StopOptions, UpdateCheckResult, WindowsDpapiCipher, DEFAULT_APP_LOG_KEEP,
@@ -960,15 +960,15 @@ async fn agent_install_update(
         Err(e) => return Ok(serde_json::json!({ "ok": false, "error": e.to_string() })),
     };
 
-    if downloaded
-        .file_name
-        .to_ascii_lowercase()
-        .ends_with(".exe")
-    {
+    let lower_name = downloaded.file_name.to_ascii_lowercase();
+    if lower_name.ends_with(".exe") || lower_name.ends_with(".zip") {
         if let Ok(exe) = std::env::current_exe() {
-            if let Err(e) =
-                spawn_single_exe_self_update(&downloaded.file_path, &exe, std::process::id())
-            {
+            if let Err(e) = spawn_zip_or_exe_self_update(
+                &downloaded.file_path,
+                &exe,
+                std::process::id(),
+                AGENT_UPDATE_LOG_FILE,
+            ) {
                 return Ok(serde_json::json!({ "ok": false, "error": e.to_string() }));
             }
             let st = state.inner().clone();

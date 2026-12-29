@@ -1,5 +1,4 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +13,7 @@ function runCmd(cmd, args, cwd = rootDir) {
     ? spawnSync('cmd.exe', ['/c', cmd, ...args], { cwd, stdio: 'inherit' })
     : spawnSync(cmd, args, { cwd, stdio: 'inherit' });
   if (res.status !== 0) {
-    throw new Error(`指令執行失敗 (${res.status}): ${cmd} ${args.join(' ')}`);
+    throw new Error(`Command failed (${res.status}): ${cmd} ${args.join(' ')}`);
   }
 }
 
@@ -28,25 +27,20 @@ function updateJsonVersion(filePath, newVersion) {
   fs.writeFileSync(filePath, `${JSON.stringify(json, null, 2)}\n`, 'utf-8');
 }
 
-function updatePackageLockVersions(lockPath, newVersion) {
-  if (!fs.existsSync(lockPath)) return;
-  const lock = JSON.parse(fs.readFileSync(lockPath, 'utf-8'));
-  lock.version = newVersion;
-  if (lock.packages && typeof lock.packages === 'object') {
-    for (const key of ['', 'apps/desktop', 'apps/agent']) {
-      if (lock.packages[key] && typeof lock.packages[key] === 'object') {
-        lock.packages[key].version = newVersion;
-      }
-    }
-  }
-  fs.writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`, 'utf-8');
+function updateCargoWorkspaceVersion(cargoPath, newVersion) {
+  const raw = fs.readFileSync(cargoPath, 'utf-8');
+  const next = raw.replace(
+    /(\[workspace\.package\][\s\S]*?^version\s*=\s*")[^"]+(")/m,
+    `$1${newVersion}$2`
+  );
+  fs.writeFileSync(cargoPath, next, 'utf-8');
 }
 
 function generateChangelog(root) {
   try {
     execFileSync('git', ['fetch', '--tags'], { cwd: root, stdio: 'ignore' });
   } catch {
-    // ignore fetch error when offline
+    // ignore offline fetch error
   }
   let prevTag = '';
   try {
@@ -72,29 +66,21 @@ function generateChangelog(root) {
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter((l) => l && !/^chore\(release\):/i.test(l))
-      .map((l) =>
-        l
-          .replace(/^(feat|fix|perf|docs|refactor|chore)(\([^)]+\))?:\s*/i, '')
-          .replace(/\bcomplete\s+Phase\s*\d+(\.\d+)?\s*/gi, '')
-          .replace(/\bPhase\s*\d+(\.\d+)?\b/gi, '')
-          .replace(/^\((.+)\)$/, '$1')
-          .trim()
-      )
+      .map((l) => l.replace(/^(feat|fix|perf|docs|refactor|chore)(\([^)]+\))?:\s*/i, '').trim())
       .filter(Boolean)
       .map((l) => `- ${l}`);
     logText = lines.join('\n');
   } catch {
     logText = '';
   }
-  return { prevTag, logText: logText || '- 定期維護與功能更新' };
+  return { prevTag, logText: logText || '- Regular maintenance and updates' };
 }
 
-async function main() {
+function main() {
   const args = process.argv.slice(2);
   const dryRun = args.includes('--dry-run');
   const skipPush = args.includes('--skip-push');
   const allowDirty = args.includes('--allow-dirty');
-  const useRust = args.includes('--rust');
 
   let notesFileArg = '';
   const notesIdx = args.indexOf('--notes-file');
@@ -104,10 +90,7 @@ async function main() {
   const versionArg = args.find((a, idx) => !a.startsWith('-') && idx !== (notesIdx >= 0 ? notesIdx + 1 : -1));
 
   if (!versionArg || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(versionArg)) {
-    console.error(
-      '用法: npm run release -- <version> [--notes-file <path>] [--dry-run] [--skip-push] [--allow-dirty]'
-    );
-    console.error('範例: npm run release -- 0.3.1 --notes-file ./notes.md');
+    console.error('Usage: npm run release -- <version> [--notes-file <path>] [--dry-run] [--skip-push] [--allow-dirty]');
     process.exit(1);
   }
 
@@ -115,12 +98,12 @@ async function main() {
   if (!dryRun) {
     const currentBranch = captureCmd('git', ['rev-parse', '--abbrev-ref', 'HEAD'], rootDir);
     if (currentBranch !== 'main') {
-      throw new Error(`請切換至 main 分支後再執行發布（目前分支：${currentBranch}）`);
+      throw new Error(`Switch to main branch before releasing (current: ${currentBranch})`);
     }
     if (!allowDirty) {
       const dirty = captureCmd('git', ['status', '-s'], rootDir);
       if (dirty) {
-        throw new Error(`工作區尚有未提交變更，請先處理或加上 --allow-dirty：\n${dirty}`);
+        throw new Error(`Working tree has uncommitted changes:\n${dirty}`);
       }
     }
   }
@@ -128,44 +111,42 @@ async function main() {
   let notesBody = '';
   if (notesFileArg) {
     if (!fs.existsSync(notesFileArg)) {
-      throw new Error(`找不到更新說明檔：${notesFileArg}`);
+      throw new Error(`Release notes file not found: ${notesFileArg}`);
     }
     notesBody = fs.readFileSync(notesFileArg, 'utf-8');
   } else {
-    console.warn('[Release] 提示：未提供 --notes-file，將由 Git 提交紀錄產生基本說明。');
     const changelog = generateChangelog(rootDir);
     notesBody = [
       `# Game Server Manager ${tagName}`,
       '',
-      changelog.prevTag ? `自 \`${changelog.prevTag}\` 以來的更新內容：` : '本次發布具體更新項目：',
+      changelog.prevTag ? `Changes since \`${changelog.prevTag}\`:` : 'Highlights:',
       '',
       changelog.logText,
       '',
       '---',
       '',
-      '## 下載說明（Windows x64）',
-      `- \`GameServerManager-${versionArg}-win-x64.zip\`：主控端綠色免安裝版（內建手機 HTML Web UI）`,
-      `- \`GSM-Agent-${versionArg}-win-x64.zip\`：接收器節點綠色免安裝版`,
-      useRust ? `- \`GSM-Headless-${versionArg}-win-x64.zip\`：Rust 無介面常駐節點` : '',
-      '- `SHA256SUMS.txt`：SHA-256 檔案完整性校驗碼',
+      '## Downloads (Windows x64 — Rust + Tauri v2)',
+      `- \`GameServerManager-${versionArg}-win-x64.zip\`: Master Control Center (includes built-in Mobile HTML PWA)`,
+      `- \`GSM-Agent-${versionArg}-win-x64.zip\`: Lightweight Receiver Node (includes built-in Mobile HTML PWA)`,
+      `- \`GSM-Headless-${versionArg}-win-x64.zip\`: Standalone Headless CLI daemon`,
+      '- `SHA256SUMS.txt`: SHA-256 integrity checksums',
       '',
-    ]
-      .filter((l) => l !== '')
-      .join('\n');
+    ].join('\n');
   }
 
   if (dryRun) {
-    console.log(`[Release Dry-Run] 目標版本: ${tagName}`);
-    console.log(`[Release Dry-Run] 將更新 package.json、apps/desktop/package.json 與 index.html`);
-    console.log(`[Release Dry-Run] 將執行: build -> typecheck -> test -> git push -> package:win -> gh release create ${tagName}`);
-    console.log('\n--- 預計產生的 Release Notes ---\n' + notesBody);
+    console.log(`[Release Dry-Run] Target version: ${tagName}`);
+    console.log('[Release Dry-Run] Would bump package.json, rust/Cargo.toml, tauri.conf.json (master/agent), and index.html');
+    console.log('[Release Dry-Run] Would run frontend i18n tests, cargo test --workspace, package-rust.mjs, push main, gh release create');
+    console.log('\n' + notesBody);
     return;
   }
 
-  console.log(`[Release] 1/5 更新版本號為 ${versionArg}...`);
+  console.log(`[Release] 1/5 Bumping versions to ${versionArg}...`);
   updateJsonVersion(path.join(rootDir, 'package.json'), versionArg);
-  updateJsonVersion(path.join(rootDir, 'apps', 'desktop', 'package.json'), versionArg);
-  updateJsonVersion(path.join(rootDir, 'apps', 'agent', 'package.json'), versionArg);
+  updateCargoWorkspaceVersion(path.join(rootDir, 'rust', 'Cargo.toml'), versionArg);
+  updateJsonVersion(path.join(rootDir, 'rust', 'apps', 'gsm-master', 'tauri.conf.json'), versionArg);
+  updateJsonVersion(path.join(rootDir, 'rust', 'apps', 'gsm-agent', 'tauri.conf.json'), versionArg);
 
   const indexHtmlPath = path.join(rootDir, 'apps', 'desktop', 'src', 'renderer', 'index.html');
   const html = fs.readFileSync(indexHtmlPath, 'utf-8');
@@ -174,74 +155,34 @@ async function main() {
     html.replace(/(id="app-version-label"[^>]*>)v[^<]+(<\/span>)/, `$1${tagName}$2`),
     'utf-8'
   );
-  updatePackageLockVersions(path.join(rootDir, 'package-lock.json'), versionArg);
 
-  console.log('[Release] 2/5 執行建置、型別檢查與全部測試...');
-  runCmd('npm', ['run', 'build']);
-  runCmd('npm', ['run', 'typecheck']);
-  runCmd('npm', ['test']);
+  console.log('[Release] 2/5 Running frontend i18n & Rust workspace tests...');
+  runCmd('node', ['--test', 'tests/frontend-i18n.test.mjs']);
+  runCmd('cargo', ['test', '--manifest-path', 'rust/Cargo.toml', '--workspace']);
 
-  let releaseAssets = [];
+  console.log('[Release] 3/5 Building & packaging Rust + Tauri v2 release zips...');
+  runCmd('node', [path.join(rootDir, 'scripts', 'package-rust.mjs')]);
+
+  const rustReleaseDir = path.join(rootDir, 'release-rust');
+  const releaseAssets = [
+    `GameServerManager-${versionArg}-win-x64.zip`,
+    `GSM-Agent-${versionArg}-win-x64.zip`,
+    `GSM-Headless-${versionArg}-win-x64.zip`,
+  ].map((n) => path.join(rustReleaseDir, n));
+  const sumsPath = path.join(rustReleaseDir, 'SHA256SUMS.txt');
+
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `gsm-release-${versionArg}-`));
   try {
-    const notesPath = path.join(tmpDir, 'notes.md');
-    const sumsPath = path.join(tmpDir, 'SHA256SUMS.txt');
-
-    if (useRust) {
-      console.log('[Release] 3/5 封裝 Rust + Tauri v2 Windows 版本（Master + Agent + Headless）...');
-      runCmd('node', [path.join(rootDir, 'scripts', 'package-rust.mjs')]);
-      const rustReleaseDir = path.join(rootDir, 'release-rust');
-      const names = [
-        `GameServerManager-${versionArg}-win-x64.zip`,
-        `GSM-Agent-${versionArg}-win-x64.zip`,
-        `GSM-Headless-${versionArg}-win-x64.zip`,
-      ];
-      releaseAssets = names.map((n) => path.join(rustReleaseDir, n));
-      fs.copyFileSync(path.join(rustReleaseDir, 'SHA256SUMS.txt'), sumsPath);
-    } else {
-      console.log('[Release] 3/5 封裝 Windows 雙版本綠色免安裝執行檔（Master + Agent）...');
-      runCmd('npm', ['run', 'package:win']);
-
-      const releaseDir = path.join(rootDir, 'release');
-      const masterDir = path.join(releaseDir, 'master', 'win-unpacked');
-      const agentDir = path.join(releaseDir, 'agent', 'win-unpacked');
-      if (!fs.existsSync(masterDir) || !fs.existsSync(agentDir)) {
-        throw new Error('找不到封裝產物 release/master/win-unpacked 或 release/agent/win-unpacked');
-      }
-
-      const masterZip = path.join(tmpDir, `GameServerManager-${versionArg}-win-x64.zip`);
-      const agentZip = path.join(tmpDir, `GSM-Agent-${versionArg}-win-x64.zip`);
-
-      // Exclude any local gsm-data directory when creating release archives
-      const escPs = (s) => String(s).replace(/'/g, "''");
-      const zipCmd = (srcDir, outZip) =>
-        `Add-Type -AssemblyName System.IO.Compression.FileSystem; $tmpStage = Join-Path ([System.IO.Path]::GetTempPath()) ('gsm-zip-' + [guid]::NewGuid().ToString('N')); try { robocopy '${escPs(srcDir)}' $tmpStage /E /NP /NFL /NDL /XD gsm-data profiles backups data logs crash-logs remote-logs /XF .env | Out-Null; if ($LASTEXITCODE -ge 8) { exit $LASTEXITCODE }; [System.IO.Compression.ZipFile]::CreateFromDirectory($tmpStage, '${escPs(outZip)}') } finally { if (Test-Path -LiteralPath $tmpStage) { Remove-Item -LiteralPath $tmpStage -Recurse -Force -ErrorAction SilentlyContinue } }`;
-
-      runCmd('powershell.exe', ['-NoProfile', '-Command', zipCmd(masterDir, masterZip)]);
-      runCmd('powershell.exe', ['-NoProfile', '-Command', zipCmd(agentDir, agentZip)]);
-
-      const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-      releaseAssets = [masterZip, agentZip];
-      const sumsLines = [
-        `${sha(masterZip)}  ${path.basename(masterZip)}`,
-        `${sha(agentZip)}  ${path.basename(agentZip)}`,
-        '',
-      ];
-      fs.writeFileSync(sumsPath, sumsLines.join('\n'), 'utf-8');
-    }
-
     if (!skipPush) {
-      console.log(`[Release] 4/5 提交並推送 ${tagName} 至 GitHub main...`);
-      const stageFiles = [
+      console.log(`[Release] 4/5 Committing and pushing ${tagName} to origin/main...`);
+      runCmd('git', [
+        'add',
         'package.json',
-        'apps/desktop/package.json',
-        'apps/agent/package.json',
+        'rust/Cargo.toml',
+        'rust/apps/gsm-master/tauri.conf.json',
+        'rust/apps/gsm-agent/tauri.conf.json',
         'apps/desktop/src/renderer/index.html',
-      ];
-      if (fs.existsSync(path.join(rootDir, 'package-lock.json'))) {
-        stageFiles.push('package-lock.json');
-      }
-      runCmd('git', ['add', ...stageFiles]);
+      ]);
       const diffRes = spawnSync('git', ['diff', '--cached', '--quiet'], { cwd: rootDir });
       if (diffRes.status !== 0) {
         runCmd('git', ['commit', '-m', `chore(release): bump version to ${tagName}`]);
@@ -249,12 +190,13 @@ async function main() {
       runCmd('git', ['push', 'origin', 'main']);
     }
 
+    const notesPath = path.join(tmpDir, 'notes.md');
     fs.writeFileSync(notesPath, notesBody, 'utf-8');
 
     if (skipPush) {
-      console.log(`[Release] 5/5 已指定 --skip-push，略過建立 GitHub Release ${tagName}。`);
+      console.log(`[Release] 5/5 --skip-push set, skipping GitHub Release ${tagName}.`);
     } else {
-      console.log(`[Release] 5/5 發布 GitHub Release ${tagName}...`);
+      console.log(`[Release] 5/5 Publishing GitHub Release ${tagName}...`);
       runCmd('gh', [
         'release',
         'create',
@@ -273,10 +215,7 @@ async function main() {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
-  console.log(`\n[Release] 完成！GitHub Release ${tagName} 已成功發布！`);
+  console.log(`\n[Release] Done! GitHub Release ${tagName} published.`);
 }
 
-main().catch((err) => {
-  console.error('[Release] 失敗:', err instanceof Error ? err.message : String(err));
-  process.exit(1);
-});
+main();

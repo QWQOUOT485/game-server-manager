@@ -154,19 +154,8 @@
 
 ---
 
-## Phase 10：原生 Android 遠端控服與後台指令 App（`GSM Mobile`，規劃中）
-**目標**：打造極簡、省電、原生的 Kotlin + Jetpack Compose 手機端控制台，聚焦一鍵開服／安全關服／重啟／存檔與即時後台日誌指令輸入，支援**家裡 Wi-Fi 區網 + 外網公網 IP/DDNS 免 VPN 直連（內建自簽 HTTPS + TOFU 憑證指紋鎖定）**。完整架構請見 [ANDROID_APP_ARCHITECTURE.zh-TW.md](./ANDROID_APP_ARCHITECTURE.zh-TW.md)。
-
-- [x] **Stage 10.0：PC 端 `AgentServer` 自簽 HTTPS 與純 HMAC 強化（免 VPN 直連前置）**
-  - [x] 實作可選內建自簽 TLS（`AGENT_TLS_ENABLED`）、自動生成憑證與 `tlsFingerprint`、免傳明文 Bearer 的純 HMAC 驗證，以及桌面／Agent 介面一鍵開關、指紋複製與 Vitest 測試。
-- [x] **Stage 10.1：Android 專案骨架與通訊層（Core & Network）**
-  - [x] 建立 `apps/android/` Gradle 工程、Kotlin 資料模型、`HmacSigner`（對齊 PC 端 `signAgentRequest`）、`TlsPinning`（TOFU 憑證指紋嚴格驗證）、`KeystoreVault`（Android Keystore + 指紋儲存）、`GsmApiClient`、`GsmSseClient` 與 JUnit + MockWebServer 單元測試。
-- [x] **Stage 10.2：節點配對、雙位址切換與開關服控制介面（Nodes & Controls UI）**
-  - [x] 實作主機節點新增／切換（支援區網 LAN + 外網公網 IP/DDNS 雙位址自動切換與 TOFU 憑證／節點指紋確認對話框），以及伺服器四態狀態卡片與開服 / 安全關服確認 / 重啟 / 存檔操作。
-- [x] **Stage 10.3：即時後台主控台與指令互動（Live Console & Command Bar）**
-  - [x] 實作歷史日誌載入、SSE 即時日誌著色串流、自動捲動／暫停、關鍵字搜尋，以及底部指令輸入列、近期指令紀錄與快捷指令按鈕。
-- [ ] **Stage 10.4：雙語完善、配對體驗優化與 APK 打包（Polish & Release APK）**
-  - [ ] 補齊繁中／英文雙語介面（已完成 `values/` 與 `values-zh-rTW/` 資源及 Debug APK 建置），評估加入配對 QR Code（與桌面／Agent 連動）與可選區網自動探索，建立簽章 Release APK 發布流程。
+## Phase 10：原生 Android 遠端控服與後台指令 App（`GSM Mobile`）— 已由內建 PWA 取代
+> 已於 **Phase 12（`v0.8.0`）** 改由 `AgentServer` 直接內建響應式 **Mobile HTML PWA** 取代，免安裝、免維護獨立 Android APK。
 
 ---
 
@@ -176,5 +165,13 @@
 - [x] **Stage 11.1：跨遊戲通用模組管理與 Master → Agent 遠端上傳**
   - [x] 擴充 `ServerFilesManager` 支援各遊戲預設目錄／副檔名（Minecraft / Palworld / Valheim / Factorio / 7DTD / Terraria / Satisfactory / Generic）與元資料解析（`fabric.mod.json` / `quilt.mod.json` / `mods.toml` / `info.json`）。
   - [x] 新增 `POST /api/v1/servers/:id/mods/upload`（HMAC、256 MB 上限、SHA-256 校驗、暫存檔原子寫入、`securityLock` 防護），開放桌面端遠端挑檔與拖曳上傳。
+
+## Phase 12：Rust + Tauri v2 後端全重寫與內建手機 HTML PWA（`v0.8.0`） ✅
+**目標**：以零 OpenSSL 的 Rust + Tauri v2 工作區取代 Electron／Node／Android，同時 100% 重用既有桌面與 Agent 的 HTML/CSS/JS 介面。
+
+- [x] 將 `core`、`adapters`、`protocol`、`discord-bot` 完整移植至 `rust/crates/`（`gsm-core`、`gsm-adapters`、`gsm-protocol`、`gsm-discord`），採用 `rustls`（`ring`）與原生 Windows DPAPI（`enc:win-dpapi:`）。
+- [x] 建置 `gsm-master`、`gsm-agent`（Tauri v2）與 `gsm-headless`（CLI），執行檔體積縮減約 **95%**（`277 MB -> 13.2 MB / 12.5 MB / 9.6 MB`）。
+- [x] 內嵌響應式 **Mobile HTML Web UI（PWA）**（由 `AgentServer` 直接於 `/` 與 `/mobile` 提供，純 JS HMAC-SHA256 簽章與 SSE 即時控制台）。
+- [x] 移除過時的 Electron/TypeScript 後端套件、`apps/android` 與舊腳本，保留零依賴的 `node:test` 前端 i18n 守衛測試。
 
 > **備註**：AI 客服模組目前不列入實作排程，架構層已保留事件匯流排與介面擴充點，未來若有需要可作為獨立套件外掛加入。

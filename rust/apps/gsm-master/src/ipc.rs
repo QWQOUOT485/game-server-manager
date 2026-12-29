@@ -7,7 +7,7 @@ use gsm_core::{
     ensure_agent_pairing_key, get_default_quick_commands, import_mods, list_app_runtime_logs,
     list_log_files, list_mods, load_global_config, read_log_file, read_raw_log_file_bytes,
     read_server_properties, resolve_allowed_mod_extensions, resolve_mods_dir,
-    sanitize_discord_embed_theme, spawn_single_exe_self_update, toggle_mod, update_env_values,
+    sanitize_discord_embed_theme, spawn_zip_or_exe_self_update, toggle_mod, update_env_values,
     write_server_properties, AdapterKind, AppUpdater, BackupConfig, ClearAppLogsResult,
     ConsoleLogEvent, InstallMode, LaunchConfig, Locale, LocaleSetting, NetworkConfig,
     NetworkProtocol, ServerProfile, StopOptions, DEFAULT_APP_LOG_KEEP,
@@ -1643,15 +1643,15 @@ pub async fn gsm_download_and_install_update(
         Err(e) => return Ok(serde_json::json!({ "ok": false, "error": e.to_string() })),
     };
 
-    if downloaded
-        .file_name
-        .to_ascii_lowercase()
-        .ends_with(".exe")
-    {
+    let lower_name = downloaded.file_name.to_ascii_lowercase();
+    if lower_name.ends_with(".exe") || lower_name.ends_with(".zip") {
         if let Ok(exe) = std::env::current_exe() {
-            if let Err(e) =
-                spawn_single_exe_self_update(&downloaded.file_path, &exe, std::process::id())
-            {
+            if let Err(e) = spawn_zip_or_exe_self_update(
+                &downloaded.file_path,
+                &exe,
+                std::process::id(),
+                "gsm-last-update.log",
+            ) {
                 return Ok(serde_json::json!({ "ok": false, "error": e.to_string() }));
             }
             let st = state.inner().clone();

@@ -413,27 +413,84 @@ impl AppUpdater {
     }
 }
 
-/// Launches a tiny self-swap script on Windows to replace the single native `.exe`
-/// after this process exits, then relaunches it.
-pub fn spawn_single_exe_self_update(
-    downloaded_exe: &Path,
+/// Launches a detached hidden PowerShell helper on Windows to replace either a single `.exe`
+/// or extract a `.zip` release archive into `target_exe`'s directory without touching user data,
+/// then relaunches `target_exe`.
+pub fn spawn_zip_or_exe_self_update(
+    downloaded_file: &Path,
     target_exe: &Path,
     pid: u32,
+    log_file_name: &str,
 ) -> anyhow::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         let script_path = std::env::temp_dir().join(format!("gsm-self-update-{pid}.ps1"));
+        let log_path = std::env::temp_dir().join(log_file_name);
+        let stage_dir = std::env::temp_dir().join(format!("gsm-upd-stage-{pid}"));
+        let target_dir = target_exe.parent().unwrap_or_else(|| Path::new("."));
+        let target_name = target_exe
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "app.exe".to_string());
+        let is_zip = downloaded_file
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("zip"))
+            .unwrap_or(false);
         let esc = |p: &Path| p.to_string_lossy().replace('\'', "''");
+        let esc_s = |s: &str| s.replace('\'', "''");
         let ps = format!(
-            "$pidToWait = {pid}\r\n\
-             while (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 250 }}\r\n\
-             Copy-Item -LiteralPath '{}' -Destination '{}' -Force\r\n\
-             Start-Process -FilePath '{}'\r\n\
-             Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue\r\n",
-            esc(downloaded_exe),
-            esc(target_exe),
-            esc(target_exe),
+            "$ErrorActionPreference = 'Stop'\r\n\
+             $log = '{log}'\r\n\
+             function Write-Log([string]$m) {{ Add-Content -LiteralPath $log -Value ('[' + (Get-Date -Format o) + '] ' + $m) -Encoding UTF8 }}\r\n\
+             try {{\r\n\
+               Write-Log 'Updater helper started (pid={pid}, isZip={is_zip})'\r\n\
+               $deadline = (Get-Date).AddSeconds(60)\r\n\
+               while ((Get-Process -Id {pid} -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {{ Start-Sleep -Milliseconds 250 }}\r\n\
+               $src = '{src}'\r\n\
+               $dstExe = '{dst_exe}'\r\n\
+               $dstDir = '{dst_dir}'\r\n\
+               if ({is_zip_ps}) {{\r\n\
+                 $stage = '{stage}'\r\n\
+                 if (Test-Path -LiteralPath $stage) {{ Remove-Item -LiteralPath $stage -Recurse -Force }}\r\n\
+                 Expand-Archive -LiteralPath $src -DestinationPath $stage -Force\r\n\
+                 Write-Log 'Archive extracted'\r\n\
+                 $skip = @('gsm-data','profiles','data','logs','backups','crash-logs','remote-logs','.env')\r\n\
+                 Get-ChildItem -LiteralPath $stage -Force | ForEach-Object {{\r\n\
+                   if ($skip -contains $_.Name.ToLowerInvariant()) {{ return }}\r\n\
+                   $dest = Join-Path $dstDir $_.Name\r\n\
+                   if ($_.PSIsContainer) {{\r\n\
+                     Copy-Item -LiteralPath $_.FullName -Destination $dest -Recurse -Force\r\n\
+                   }} else {{\r\n\
+                     Copy-Item -LiteralPath $_.FullName -Destination $dest -Force\r\n\
+                   }}\r\n\
+                 }}\r\n\
+                 $candidate = Join-Path $stage '{target_name}'\r\n\
+                 if (Test-Path -LiteralPath $candidate) {{\r\n\
+                   Copy-Item -LiteralPath $candidate -Destination $dstExe -Force\r\n\
+                 }}\r\n\
+                 Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue\r\n\
+               }} else {{\r\n\
+                 Copy-Item -LiteralPath $src -Destination $dstExe -Force\r\n\
+               }}\r\n\
+               Write-Log 'Files updated, relaunching target'\r\n\
+               Start-Process -FilePath $dstExe -WorkingDirectory $dstDir\r\n\
+               Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue\r\n\
+             }} catch {{\r\n\
+               Write-Log ('FATAL: ' + $_.Exception.Message)\r\n\
+             }} finally {{\r\n\
+               Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue\r\n\
+             }}\r\n",
+            log = esc(&log_path),
+            pid = pid,
+            is_zip = is_zip,
+            is_zip_ps = if is_zip { "$true" } else { "$false" },
+            src = esc(downloaded_file),
+            dst_exe = esc(target_exe),
+            dst_dir = esc(target_dir),
+            stage = esc(&stage_dir),
+            target_name = esc_s(&target_name),
         );
         fs::write(&script_path, ps)?;
         std::process::Command::new("powershell.exe")
@@ -452,7 +509,18 @@ pub fn spawn_single_exe_self_update(
     }
     #[cfg(not(windows))]
     {
-        fs::copy(downloaded_exe, target_exe)?;
+        let _ = (pid, log_file_name);
+        fs::copy(downloaded_file, target_exe)?;
         Ok(())
     }
+}
+
+/// Launches a tiny self-swap script on Windows to replace the single native `.exe`
+/// after this process exits, then relaunches it.
+pub fn spawn_single_exe_self_update(
+    downloaded_exe: &Path,
+    target_exe: &Path,
+    pid: u32,
+) -> anyhow::Result<()> {
+    spawn_zip_or_exe_self_update(downloaded_exe, target_exe, pid, "gsm-last-update.log")
 }

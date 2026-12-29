@@ -112,23 +112,26 @@ npm test
 
 ---
 
-## Repo 結構（Monorepo）
+## Repo 結構
 
 ```text
 game-server-manager/
+├── rust/
+│   ├── crates/
+│   │   ├── gsm-core/           # 核心引擎（ServerManager, ProcessRunner, BackupManager, Scheduler, SmartOps, DPAPI, AppUpdater）
+│   │   ├── gsm-adapters/       # 遊戲適配器（minecraft / palworld / steam / generic / 區網探索）
+│   │   ├── gsm-protocol/       # Master-Agent HMAC-SHA256 HTTP/HTTPS + SSE + 中樞代理 + 內嵌手機 HTML PWA (src/web/)
+│   │   └── gsm-discord/        # 雙語 Discord 機器人（serenity rustls、改名限流佇列、Slash 指令、Standby）
+│   └── apps/
+│       ├── gsm-master/         # Tauri v2 主控端（exe 約 13 MB）
+│       ├── gsm-agent/          # Tauri v2 輕量接收器節點（exe 約 12.5 MB）
+│       └── gsm-headless/       # 獨立無介面常駐 CLI（exe 約 9.6 MB）
 ├── apps/
-│   ├── desktop/                # Electron 主控端（含中樞代理、機台看板、主控台、模組/設定/日誌中心、監控圖表）
-│   ├── agent/                  # Electron 輕量接收器節點（配對金鑰、安全鎖定、基本開關服、獨立自動更新）
-│   ├── android/                # 原生 Kotlin + Jetpack Compose Android 手機端 App（GSM Mobile）
-│   └── headless/               # 無介面背景執行入口（Core + Scheduler + AgentServer + Discord）
-├── packages/
-│   ├── core/                   # 通用核心引擎（ServerManager, ProcessRunner, BackupManager, Scheduler, AppUpdater, i18n）
-│   ├── adapters/               # 遊戲適配器（minecraft / palworld / steam / generic / lan 探索）
-│   ├── agent-protocol/         # Master-Agent HMAC-SHA256 HTTP/HTTPS + SSE + 中樞代理協定
-│   └── discord-bot/            # 通用 Discord 機器人（頻道同步 + Rate-limit 佇列 + Slash 指令）
-├── profiles/                   # 伺服器設定檔範本（實際本機設定檔不入版控）
-├── scripts/                    # Windows + Android 封裝與 GitHub Release 自動化腳本
-├── tests/                      # Vitest 單元與整合測試
+│   ├── desktop/src/renderer/   # 共用主控端 HTML/CSS/JS 介面 + tauri-bridge.js
+│   └── agent/src/renderer/     # 共用 Agent HTML/CSS/JS 介面 + tauri-bridge.js
+├── profiles/                   # 伺服器設定檔範本（*.example.json）
+├── scripts/                    # Rust 封裝（package-rust.mjs）與 GitHub Release 腳本（release.mjs）
+├── tests/                      # 零依賴前端 i18n 與零 CJK 檢查（node:test）
 └── docs/                       # 雙語架構與開發路線文件（繁中 / EN）
 ```
 
@@ -136,7 +139,6 @@ game-server-manager/
 
 - 系統架構與介面設計：[docs/ARCHITECTURE.zh-TW.md](./docs/ARCHITECTURE.zh-TW.md) | [English](./docs/ARCHITECTURE.md)
 - 跨電腦 Master-Agent 架構：[docs/MASTER_AGENT_ARCHITECTURE.zh-TW.md](./docs/MASTER_AGENT_ARCHITECTURE.zh-TW.md) | [English](./docs/MASTER_AGENT_ARCHITECTURE.md)
-- Android 原生遠端控制 App 架構：[docs/ANDROID_APP_ARCHITECTURE.zh-TW.md](./docs/ANDROID_APP_ARCHITECTURE.zh-TW.md) | [English](./docs/ANDROID_APP_ARCHITECTURE.md)
 - 開發里程碑與進度：[docs/ROADMAP.zh-TW.md](./docs/ROADMAP.zh-TW.md) | [English](./docs/ROADMAP.md)
 
 ---
@@ -145,9 +147,9 @@ game-server-manager/
 
 Game Server Manager 是一套**自架（Self-hosted）工具**，開發者**沒有**架設任何雲端後台、帳號系統或中轉伺服器。
 
-- **不收集任何使用資料**：三個 App 皆不包含任何統計或遙測回傳，你的伺服器資訊、後台日誌、指令、玩家名單與各種金鑰都**不會**傳送給開發者。
-- **只在你自己的裝置之間直連**：主控端 ↔ Agent 與手機端 ↔ 主控端都是透過你的區網或你自己的路由器**直接連線**，流量不會經過第三方中轉伺服器。
-- **機密資料只存在你的裝置**：配對金鑰、節點指紋與自簽 TLS 憑證皆於本機生成；Windows 上 `.env` 敏感值以 DPAPI 加密，Android 上配對金鑰以 Android Keystore AES-256-GCM 加密。
+- **不收集任何使用資料**：所有版本皆不包含任何統計或遙測回傳，你的伺服器資訊、後台日誌、指令、玩家名單與各種金鑰都**不會**傳送給開發者。
+- **只在你自己的裝置之間直連**：主控端 ↔ Agent 與手機瀏覽器/PWA ↔ 主控端都是透過你的區網或你自己的路由器**直接連線**，流量不會經過第三方中轉伺服器。
+- **機密資料只存在你的裝置**：配對金鑰、節點指紋與自簽 TLS 憑證皆於本機生成；Windows 上 `.env` 敏感值以原生 Windows DPAPI（`enc:win-dpapi:`）加密，手機 PWA 的登入資訊僅存於瀏覽器本機 `localStorage` / `sessionStorage` 並以 HMAC-SHA256 簽章驗證。
 - **程式僅有的對外連線**：
   - `api.github.com` / `github.com`：檢查與下載本 Repo 的 GitHub Releases 更新（強制以 `SHA256SUMS.txt` 校驗）。
   - `discord.com`：**僅在你自行啟用** Discord 機器人並填入自己的 Bot Token 時才會連線。

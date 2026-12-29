@@ -48,16 +48,18 @@ This project is delivered incrementally so every phase remains independently run
 - [x] **Stage 9.3**: Live `EN / 繁中` switch in both Master Desktop and GSM Agent frontends
 - [x] **Stage 9.4**: Bilingual `README` + `docs/`, i18n key-parity unit tests, GitHub Topics, and `v0.6.0` release
 
-## Phase 10: Native Android Remote Control App (`GSM Mobile`) 🚧
-**Goal**: Deliver a minimalist native Kotlin + Jetpack Compose Android companion app focused on remote Start / Safe Stop / Restart / Save controls and a live interactive console command bar, supporting **zero-VPN direct WAN access (`Public IP / DDNS`) via PC-side self-signed HTTPS + TOFU certificate pinning**. Full architecture in [ANDROID_APP_ARCHITECTURE.md](./ANDROID_APP_ARCHITECTURE.md).
-
-- [x] **Stage 10.0**: PC `AgentServer` opt-in self-signed HTTPS (`AGENT_TLS_ENABLED`), auto-generated certs + `tlsFingerprint`, HMAC-only authentication (no plaintext Bearer over wire), Desktop/Agent UI toggle + fingerprint display, and Vitest tests
-- [x] **Stage 10.1**: Scaffold `apps/android/` (Kotlin + Jetpack Compose + Material 3), protocol DTOs, `HmacSigner`, `TlsPinning` (strict TOFU cert pin check), `KeystoreVault`, `GsmApiClient`, `GsmSseClient`, and JUnit + MockWebServer signature parity tests
-- [x] **Stage 10.2**: Node Pairing & Multi-Host UI (LAN + WAN Public IP/DDNS dual-address fallback + TOFU cert/node fingerprint check) and Server Control Cards (4-state status, latency/players, Start, Safe Stop confirmation, Restart, Save)
-- [x] **Stage 10.3**: Live Console & Command Bar UI (history load, real-time SSE stream, auto-scroll/pause, level coloring, command input, recent command history, and quick-command chips)
-- [ ] **Stage 10.4**: Bilingual (`en` / `zh-TW`) polish (completed in `values/` & `values-zh-rTW/` + Debug APK), optional QR code pairing / LAN discovery, and signed Release APK build pipeline
+## Phase 10: Native Android Remote Control App (`GSM Mobile`) — Superseded
+> Superseded in **Phase 12 (`v0.8.0`)** by the built-in responsive **Mobile HTML PWA** served directly from `AgentServer`, eliminating the need to maintain or sideload a separate Android APK.
 
 ## Phase 11: Cross-Game Remote Mod Upload & Management ✅
 **Goal**: Enable direct Master → Agent cross-game mod uploads with archive metadata inspection and security-locked atomic writes (client-side mod synchronization tool removed to keep GSM focused and minimal).
 
 - [x] **Stage 11.1**: Cross-game `ServerFilesManager` defaults (Minecraft, Palworld, Valheim, Factorio, 7DTD, Terraria, Satisfactory, Generic), pure-Node archive metadata parser (`fabric.mod.json` / `quilt.mod.json` / `mods.toml` / `info.json`), `POST /api/v1/servers/:id/mods/upload` (HMAC, 256 MB cap, SHA-256 verification, atomic rename, `securityLock` 403), and Desktop remote upload UI
+
+## Phase 12: Rust + Tauri v2 Full Backend Rewrite & Built-in Mobile HTML PWA (`v0.8.0`) ✅
+**Goal**: Replace Electron/Node/Android with a lean, zero-OpenSSL Rust + Tauri v2 workspace while reusing 100% of the existing Vanilla HTML/CSS/JS desktop & agent UIs.
+
+- [x] Ported `core`, `adapters`, `protocol`, and `discord-bot` into `rust/crates/` (`gsm-core`, `gsm-adapters`, `gsm-protocol`, `gsm-discord`) using `rustls` (`ring`) and native Windows DPAPI (`enc:win-dpapi:`).
+- [x] Built `gsm-master`, `gsm-agent` (Tauri v2), and `gsm-headless` (CLI) — cutting release sizes by **~95%** (`277 MB -> 13.2 MB / 12.5 MB / 9.6 MB`).
+- [x] Added embedded responsive **Mobile HTML Web UI (PWA)** served directly from `AgentServer` at `/` & `/mobile` with pure-JS HMAC-SHA256 signing and SSE live console.
+- [x] Removed obsolete Electron/TypeScript backend packages, `apps/android`, and legacy scripts; kept zero-dependency `node:test` frontend i18n guard.

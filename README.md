@@ -115,19 +115,22 @@ npm test
 
 ```text
 game-server-manager/
+├── rust/
+│   ├── crates/
+│   │   ├── gsm-core/           # Core engine (ServerManager, ProcessRunner, BackupManager, Scheduler, SmartOps, DPAPI, AppUpdater)
+│   │   ├── gsm-adapters/       # Game adapters (minecraft / palworld / steam / generic / LAN discovery)
+│   │   ├── gsm-protocol/       # Master-Agent HMAC-SHA256 HTTP/HTTPS + SSE + Hub Proxy + embedded Mobile HTML PWA (src/web/)
+│   │   └── gsm-discord/        # Bilingual Discord bot (serenity rustls, rate-limit queue, Slash commands, standby)
+│   └── apps/
+│       ├── gsm-master/         # Tauri v2 Master Control Center (~13 MB exe)
+│       ├── gsm-agent/          # Tauri v2 Lightweight Receiver Node (~12.5 MB exe)
+│       └── gsm-headless/       # Standalone Headless CLI daemon (~9.6 MB exe)
 ├── apps/
-│   ├── desktop/                # Electron Master App (Hub Proxy, Console, Mods, Backups, Telemetry, Nodes Board)
-│   ├── agent/                  # Electron Lightweight Receiver Node (Pairing, Basic Control, Security Lock)
-│   ├── android/                # Native Kotlin + Jetpack Compose Android App (GSM Mobile)
-│   └── headless/               # Headless CLI daemon (Core + Scheduler + AgentServer + Discord)
-├── packages/
-│   ├── core/                   # Core engine (ServerManager, ProcessRunner, BackupManager, AppUpdater, i18n)
-│   ├── adapters/               # Game adapters (minecraft / palworld / steam / generic / lan discovery)
-│   ├── agent-protocol/         # Master-Agent HMAC-SHA256 HTTP/HTTPS + SSE + Hub Proxy protocol
-│   └── discord-bot/            # Bilingual Discord bot (Rate-limit rename queue + Slash commands)
+│   ├── desktop/src/renderer/   # Shared Master HTML/CSS/JS UI + tauri-bridge.js
+│   └── agent/src/renderer/     # Shared Agent HTML/CSS/JS UI + tauri-bridge.js
 ├── profiles/                   # Example server profile templates (*.example.json)
-├── scripts/                    # Windows + Android packaging & automated GitHub Release scripts
-├── tests/                      # Vitest unit & integration test suites
+├── scripts/                    # Rust packaging (package-rust.mjs) & release automation (release.mjs)
+├── tests/                      # Zero-dependency frontend i18n & zero-CJK guard (node:test)
 └── docs/                       # Bilingual architecture & roadmap docs (EN / zh-TW)
 ```
 
@@ -135,7 +138,6 @@ game-server-manager/
 
 - Architecture: [English](./docs/ARCHITECTURE.md) | [繁體中文](./docs/ARCHITECTURE.zh-TW.md)
 - Master–Agent Protocol: [English](./docs/MASTER_AGENT_ARCHITECTURE.md) | [繁體中文](./docs/MASTER_AGENT_ARCHITECTURE.zh-TW.md)
-- Android Remote App Architecture: [English](./docs/ANDROID_APP_ARCHITECTURE.md) | [繁體中文](./docs/ANDROID_APP_ARCHITECTURE.zh-TW.md)
 - Roadmap: [English](./docs/ROADMAP.md) | [繁體中文](./docs/ROADMAP.zh-TW.md)
 
 ---
@@ -144,9 +146,9 @@ game-server-manager/
 
 Game Server Manager is a **self-hosted tool**. The maintainer runs no cloud backend, account system, or relay server.
 
-- **No telemetry or analytics**: None of the 3 apps collect usage data or send your server info, console logs, commands, players, or credentials to the maintainer.
-- **Direct connections only**: Master ↔ Agent and GSM Mobile ↔ Master connect directly between **your own devices** over your LAN or your own router.
-- **Secrets stay on your devices**: Pairing keys, node fingerprints, and self-signed TLS certificates are generated locally. On Windows, sensitive `.env` values are encrypted with DPAPI; on Android, pairing keys are encrypted with Android Keystore AES-256-GCM.
+- **No telemetry or analytics**: None of the apps collect usage data or send your server info, console logs, commands, players, or credentials to the maintainer.
+- **Direct connections only**: Master ↔ Agent and Mobile Browser/PWA ↔ Master connect directly between **your own devices** over your LAN or your own router.
+- **Secrets stay on your devices**: Pairing keys, node fingerprints, and self-signed TLS certificates are generated locally. On Windows, sensitive `.env` values are encrypted with native Windows DPAPI (`enc:win-dpapi:`). On the Mobile PWA, credentials are stored only in your browser's `localStorage` / `sessionStorage` and requests are signed with HMAC-SHA256.
 - **Only outbound connections**:
   - `api.github.com` / `github.com` — checking for and downloading updates from this repository's GitHub Releases (enforces `SHA256SUMS.txt` verification).
   - `discord.com` — only if you enable the Discord bot with your own token.

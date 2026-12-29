@@ -52,6 +52,8 @@ function formatMB(bytes) {
 function main() {
   const args = process.argv.slice(2);
   const skipBuild = args.includes('--skip-build');
+  const outIdx = args.indexOf('--out-dir');
+  const targetOutRoot = outIdx >= 0 && args[outIdx + 1] ? path.resolve(args[outIdx + 1]) : outRoot;
   const version = readVersion();
 
   if (!skipBuild) {
@@ -87,21 +89,21 @@ function main() {
     },
   ];
 
-  fs.rmSync(outRoot, { recursive: true, force: true });
-  fs.mkdirSync(outRoot, { recursive: true });
+  fs.rmSync(targetOutRoot, { recursive: true, force: true });
+  fs.mkdirSync(targetOutRoot, { recursive: true });
 
   const sumLines = [];
   for (const t of targets) {
     if (!fs.existsSync(t.srcExe)) {
       throw new Error(`Missing release binary: ${t.srcExe}`);
     }
-    const stageDir = path.join(outRoot, t.name);
+    const stageDir = path.join(targetOutRoot, t.name);
     fs.mkdirSync(stageDir, { recursive: true });
     const dstExe = path.join(stageDir, t.dstExeName);
     fs.copyFileSync(t.srcExe, dstExe);
     copyTemplates(stageDir);
 
-    const outZip = path.join(outRoot, t.zipName);
+    const outZip = path.join(targetOutRoot, t.zipName);
     zipDir(stageDir, outZip);
 
     const exeSize = fs.statSync(dstExe).size;
@@ -112,9 +114,9 @@ function main() {
     );
   }
 
-  const sumsPath = path.join(outRoot, 'SHA256SUMS.txt');
+  const sumsPath = path.join(targetOutRoot, 'SHA256SUMS.txt');
   fs.writeFileSync(sumsPath, `${sumLines.join('\n')}\n`, 'utf-8');
-  console.log(`[package-rust] Done. Output directory: ${outRoot}`);
+  console.log(`[package-rust] Done. Output directory: ${targetOutRoot}`);
 }
 
 main();

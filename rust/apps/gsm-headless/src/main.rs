@@ -1,34 +1,12 @@
 use gsm_adapters::{create_default_adapters, LanDiscoveryConfig, LanDiscoveryService, LanPeerServerSummary};
 use gsm_core::{
-    ensure_agent_pairing_key, ensure_node_identity, load_global_config, set_global_secret_cipher,
-    AppRuntimeLogger, Scheduler, ServerLifecycleState, ServerManager, SmartOpsGuard,
-    WindowsDpapiCipher, DEFAULT_APP_LOG_KEEP,
+    ensure_agent_pairing_key, ensure_data_templates, ensure_node_identity, load_global_config,
+    resolve_data_root_dir, set_global_secret_cipher, AppRuntimeLogger, Scheduler,
+    ServerLifecycleState, ServerManager, SmartOpsGuard, WindowsDpapiCipher, DEFAULT_APP_LOG_KEEP,
 };
 use gsm_discord::DiscordBotService;
 use gsm_protocol::{ensure_rustls_ring_provider, AgentServer, AgentServerOptions, NodeRole};
-use std::path::PathBuf;
 use std::sync::Arc;
-
-fn resolve_root_dir() -> PathBuf {
-    if let Ok(env_root) = std::env::var("GSM_ROOT_DIR") {
-        let p = PathBuf::from(env_root.trim());
-        if !env_root.trim().is_empty() {
-            return p;
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            if dir.join("profiles").exists() || dir.join(".env").exists() {
-                return dir.to_path_buf();
-            }
-            let data_dir = dir.join("gsm-data");
-            if std::fs::create_dir_all(&data_dir).is_ok() {
-                return data_dir;
-            }
-        }
-    }
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -40,8 +18,12 @@ async fn main() -> anyhow::Result<()> {
     set_global_secret_cipher(Some(Arc::new(WindowsDpapiCipher)));
 
     let app_version = env!("CARGO_PKG_VERSION").to_string();
-    let root_dir = resolve_root_dir();
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let root_dir = resolve_data_root_dir("gsm-headless");
     let _ = std::fs::create_dir_all(&root_dir);
+    ensure_data_templates(exe_dir.as_deref(), &root_dir);
     let node_identity = ensure_node_identity(&root_dir);
     let mut config = load_global_config(&root_dir);
     if config.agent_pairing_key.is_empty() {

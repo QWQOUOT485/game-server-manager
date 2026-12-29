@@ -322,3 +322,54 @@ fn server_properties_and_mods_and_cron_work() {
     assert!(validate_cron_expression("0 */4 * * *"));
     assert!(!validate_cron_expression("99 * * * *"));
 }
+
+#[test]
+fn resolve_data_root_dir_prefers_gsm_data_over_example_profiles() {
+    let tmp = TempDir::new().unwrap();
+    let exe_dir = tmp.path();
+
+    // 1. Only example profiles in exe_dir/profiles -> defaults to exe_dir/gsm-data
+    fs::create_dir_all(exe_dir.join("profiles")).unwrap();
+    fs::write(exe_dir.join("profiles").join("minecraft.example.json"), "{}").unwrap();
+    assert!(!has_real_user_data(exe_dir));
+    assert_eq!(
+        resolve_data_root_dir_for_exe(Some(exe_dir), None, "gsm-agent"),
+        exe_dir.join("gsm-data")
+    );
+
+    // 2. Both gsm-data/ and example profiles exist -> gsm-data/ wins
+    let gsm_data = exe_dir.join("gsm-data");
+    fs::create_dir_all(&gsm_data).unwrap();
+    fs::write(gsm_data.join(".env"), "AGENT_PORT=4000\n").unwrap();
+    assert_eq!(
+        resolve_data_root_dir_for_exe(Some(exe_dir), None, "gsm-agent"),
+        gsm_data
+    );
+
+    // 3. Real .env beside exe and NO gsm-data/ -> legacy flat dir wins
+    let flat_tmp = TempDir::new().unwrap();
+    fs::write(flat_tmp.path().join(".env"), "AGENT_PORT=3456\n").unwrap();
+    assert!(has_real_user_data(flat_tmp.path()));
+    assert_eq!(
+        resolve_data_root_dir_for_exe(Some(flat_tmp.path()), None, "gsm-agent"),
+        flat_tmp.path()
+    );
+
+    // 4. ensure_data_templates copies templates/ into root_dir
+    let tpl_exe = TempDir::new().unwrap();
+    fs::create_dir_all(tpl_exe.path().join("templates").join("profiles")).unwrap();
+    fs::write(
+        tpl_exe
+            .path()
+            .join("templates")
+            .join("profiles")
+            .join("mc.example.json"),
+        "{}",
+    )
+    .unwrap();
+    fs::write(tpl_exe.path().join("templates").join(".env.example"), "FOO=1\n").unwrap();
+    let fresh_root = tpl_exe.path().join("gsm-data");
+    ensure_data_templates(Some(tpl_exe.path()), &fresh_root);
+    assert!(fresh_root.join("profiles").join("mc.example.json").is_file());
+    assert!(fresh_root.join(".env.example").is_file());
+}

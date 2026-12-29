@@ -15,7 +15,7 @@ use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, RwLock};
 
 static SECRET_ENV_RE: LazyLock<Regex> =
@@ -870,4 +870,108 @@ pub fn delete_profile_file(profiles_dir: &Path, profile_id: &str) -> anyhow::Res
         return Ok(true);
     }
     Ok(false)
+}
+
+pub fn has_real_user_data(dir: &Path) -> bool {
+    if dir.join(".env").is_file() {
+        return true;
+    }
+    let profiles_dir = dir.join("profiles");
+    if let Ok(entries) = fs::read_dir(&profiles_dir) {
+        for entry in entries.filter_map(|e| e.ok()) {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if name.ends_with(".json") && !name.ends_with(".example.json") && entry.path().is_file()
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn is_dir_writable(dir: &Path) -> bool {
+    if fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(format!(".gsm-write-probe-{}", std::process::id()));
+    if fs::write(&probe, b"ok").is_ok() {
+        let _ = fs::remove_file(&probe);
+        true
+    } else {
+        false
+    }
+}
+
+pub fn resolve_data_root_dir_for_exe(
+    exe_dir: Option<&Path>,
+    env_override: Option<&str>,
+    fallback_app_name: &str,
+) -> PathBuf {
+    if let Some(raw) = env_override {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    if let Some(dir) = exe_dir {
+        let data_dir = dir.join("gsm-data");
+        // Existing gsm-data/ always takes priority over bundled example files beside the executable.
+        if data_dir.is_dir() && is_dir_writable(&data_dir) {
+            return data_dir;
+        }
+        // Only reuse the flat executable directory when it holds a real .env or non-example profile JSON.
+        if has_real_user_data(dir) && is_dir_writable(dir) {
+            return dir.to_path_buf();
+        }
+        if is_dir_writable(&data_dir) {
+            return data_dir;
+        }
+    }
+    std::env::var("APPDATA")
+        .map(|a| PathBuf::from(a).join(fallback_app_name))
+        .unwrap_or_else(|_| PathBuf::from("gsm-data"))
+}
+
+pub fn resolve_data_root_dir(fallback_app_name: &str) -> PathBuf {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let env_override = std::env::var("GSM_ROOT_DIR").ok();
+    resolve_data_root_dir_for_exe(exe_dir.as_deref(), env_override.as_deref(), fallback_app_name)
+}
+
+pub fn ensure_data_templates(exe_dir: Option<&Path>, root_dir: &Path) {
+    let Some(dir) = exe_dir else {
+        return;
+    };
+    let templates_dir = dir.join("templates");
+    let src_profiles = if templates_dir.join("profiles").is_dir() {
+        templates_dir.join("profiles")
+    } else if dir.join("profiles").is_dir() {
+        dir.join("profiles")
+    } else {
+        return;
+    };
+    let target_profiles = root_dir.join("profiles");
+    if !target_profiles.exists() {
+        let _ = fs::create_dir_all(&target_profiles);
+        if let Ok(entries) = fs::read_dir(&src_profiles) {
+            for entry in entries.filter_map(|e| e.ok()) {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.ends_with(".example.json") && entry.path().is_file() {
+                    let _ = fs::copy(entry.path(), target_profiles.join(&name));
+                }
+            }
+        }
+    }
+    let src_env = if templates_dir.join(".env.example").is_file() {
+        templates_dir.join(".env.example")
+    } else {
+        dir.join(".env.example")
+    };
+    let target_env = root_dir.join(".env.example");
+    if !target_env.exists() && src_env.is_file() {
+        let _ = fs::create_dir_all(root_dir);
+        let _ = fs::copy(&src_env, &target_env);
+    }
 }

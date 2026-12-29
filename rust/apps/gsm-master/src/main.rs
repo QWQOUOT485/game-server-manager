@@ -7,11 +7,12 @@ use gsm_adapters::{
     create_default_adapters, LanDiscoveryConfig, LanDiscoveryService, LanPeerServerSummary,
 };
 use gsm_core::{
-    cleanup_stale_update_work_dirs, ensure_agent_pairing_key, ensure_node_identity,
-    load_global_config, set_global_secret_cipher, AppRuntimeLogger, AppUpdater,
-    GlobalRuntimeConfig, GsmEvent, InstallMode, Locale, PlayerPlaytimeStats, Scheduler,
-    ServerLifecycleState, ServerManager, ServerProfile, ServerSnapshot, SmartOpsGuard,
-    StopOptions, UpdateCheckResult, WindowsDpapiCipher, DEFAULT_APP_LOG_KEEP,
+    cleanup_stale_update_work_dirs, ensure_agent_pairing_key, ensure_data_templates,
+    ensure_node_identity, load_global_config, resolve_data_root_dir, set_global_secret_cipher,
+    AppRuntimeLogger, AppUpdater, GlobalRuntimeConfig, GsmEvent, InstallMode, Locale,
+    PlayerPlaytimeStats, Scheduler, ServerLifecycleState, ServerManager, ServerProfile,
+    ServerSnapshot, SmartOpsGuard, StopOptions, UpdateCheckResult, WindowsDpapiCipher,
+    DEFAULT_APP_LOG_KEEP,
 };
 use gsm_discord::{DiscordBotService, RemoteDiscordServerProvider};
 use gsm_protocol::{
@@ -118,43 +119,6 @@ pub fn open_in_shell(target: &str) -> Result<(), String> {
         let _ = target;
         Ok(())
     }
-}
-
-fn is_dir_writable(dir: &Path) -> bool {
-    if std::fs::create_dir_all(dir).is_err() {
-        return false;
-    }
-    let probe = dir.join(format!(".gsm-write-test-{}", std::process::id()));
-    if std::fs::write(&probe, b"ok").is_ok() {
-        let _ = std::fs::remove_file(&probe);
-        true
-    } else {
-        false
-    }
-}
-
-fn resolve_root_dir() -> PathBuf {
-    if let Ok(env_root) = std::env::var("GSM_ROOT_DIR") {
-        let trimmed = env_root.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed);
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let has_existing = dir.join("profiles").exists() || dir.join(".env").exists();
-            if has_existing && is_dir_writable(dir) {
-                return dir.to_path_buf();
-            }
-            let data_dir = dir.join("gsm-data");
-            if is_dir_writable(&data_dir) {
-                return data_dir;
-            }
-        }
-    }
-    std::env::var("APPDATA")
-        .map(|a| PathBuf::from(a).join("game-server-manager"))
-        .unwrap_or_else(|_| PathBuf::from("gsm-data"))
 }
 
 struct RemoteDiscordBridge {
@@ -503,8 +467,12 @@ fn main() {
     };
 
     set_global_secret_cipher(Some(Arc::new(WindowsDpapiCipher)));
-    let root_dir = resolve_root_dir();
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let root_dir = resolve_data_root_dir("game-server-manager");
     let _ = std::fs::create_dir_all(&root_dir);
+    ensure_data_templates(exe_dir.as_deref(), &root_dir);
     cleanup_stale_update_work_dirs(&std::env::temp_dir(), 86400);
 
     let app_version = env!("CARGO_PKG_VERSION").to_string();

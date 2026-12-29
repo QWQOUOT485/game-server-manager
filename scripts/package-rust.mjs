@@ -15,8 +15,9 @@ function readVersion() {
 }
 
 function copyTemplates(dstDir) {
+  const tplDir = path.join(dstDir, 'templates');
   const profilesSrc = path.join(rootDir, 'profiles');
-  const profilesDst = path.join(dstDir, 'profiles');
+  const profilesDst = path.join(tplDir, 'profiles');
   fs.mkdirSync(profilesDst, { recursive: true });
   if (fs.existsSync(profilesSrc)) {
     for (const f of fs.readdirSync(profilesSrc)) {
@@ -27,7 +28,7 @@ function copyTemplates(dstDir) {
   }
   const envExample = path.join(rootDir, '.env.example');
   if (fs.existsSync(envExample)) {
-    fs.copyFileSync(envExample, path.join(dstDir, '.env.example'));
+    fs.copyFileSync(envExample, path.join(tplDir, '.env.example'));
   }
 }
 

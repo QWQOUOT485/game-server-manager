@@ -6,11 +6,12 @@ use gsm_adapters::{
 };
 use gsm_core::{
     cleanup_stale_update_work_dirs, clear_app_runtime_logs, ensure_agent_pairing_key,
-    ensure_node_identity, list_app_runtime_logs, load_global_config, set_global_secret_cipher,
-    spawn_zip_or_exe_self_update, update_env_values, AdapterKind, AppRuntimeLogger, AppUpdater,
-    BackupConfig, DiscordChannelNames, DiscordProfileConfig, GlobalRuntimeConfig, InstallMode,
-    Locale, LocaleSetting, Scheduler, ServerLifecycleState, ServerManager, ServerProfile,
-    SmartOpsGuard, StopOptions, UpdateCheckResult, WindowsDpapiCipher, DEFAULT_APP_LOG_KEEP,
+    ensure_data_templates, ensure_node_identity, list_app_runtime_logs, load_global_config,
+    resolve_data_root_dir, set_global_secret_cipher, spawn_zip_or_exe_self_update,
+    update_env_values, AdapterKind, AppRuntimeLogger, AppUpdater, BackupConfig,
+    DiscordChannelNames, DiscordProfileConfig, GlobalRuntimeConfig, InstallMode, Locale,
+    LocaleSetting, Scheduler, ServerLifecycleState, ServerManager, ServerProfile, SmartOpsGuard,
+    StopOptions, UpdateCheckResult, WindowsDpapiCipher, DEFAULT_APP_LOG_KEEP,
 };
 use gsm_discord::{
     AgentDiscordStandbyController, AgentDiscordSyncInput, DiscordBotService,
@@ -103,43 +104,6 @@ fn set_open_at_login(enabled: bool) -> bool {
 #[cfg(not(windows))]
 fn set_open_at_login(_enabled: bool) -> bool {
     false
-}
-
-fn is_dir_writable(dir: &Path) -> bool {
-    if std::fs::create_dir_all(dir).is_err() {
-        return false;
-    }
-    let probe = dir.join(format!(".gsm-agent-write-{}", std::process::id()));
-    if std::fs::write(&probe, b"ok").is_ok() {
-        let _ = std::fs::remove_file(&probe);
-        true
-    } else {
-        false
-    }
-}
-
-fn resolve_root_dir() -> PathBuf {
-    if let Ok(env_root) = std::env::var("GSM_ROOT_DIR") {
-        let trimmed = env_root.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed);
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let has_existing = dir.join("profiles").exists() || dir.join(".env").exists();
-            if has_existing && is_dir_writable(dir) {
-                return dir.to_path_buf();
-            }
-            let data_dir = dir.join("gsm-data");
-            if is_dir_writable(&data_dir) {
-                return data_dir;
-            }
-        }
-    }
-    std::env::var("APPDATA")
-        .map(|a| PathBuf::from(a).join("gsm-agent"))
-        .unwrap_or_else(|_| PathBuf::from("gsm-data"))
 }
 
 fn open_in_shell(target: &str) -> Result<(), String> {
@@ -1034,8 +998,12 @@ fn main() {
     };
 
     set_global_secret_cipher(Some(Arc::new(WindowsDpapiCipher)));
-    let root_dir = resolve_root_dir();
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let root_dir = resolve_data_root_dir("gsm-agent");
     let _ = std::fs::create_dir_all(&root_dir);
+    ensure_data_templates(exe_dir.as_deref(), &root_dir);
     cleanup_stale_update_work_dirs(&std::env::temp_dir(), 86400);
 
     let app_version = env!("CARGO_PKG_VERSION").to_string();

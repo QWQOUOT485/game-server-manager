@@ -561,6 +561,7 @@ fn main() {
         DEFAULT_APP_LOG_KEEP,
     );
     app_logger.install_tracing(false);
+    app_logger.install_panic_hook();
     tracing::info!("[Master] Data root: {}", root_dir.display());
 
     tauri::Builder::default()

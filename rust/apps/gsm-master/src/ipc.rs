@@ -1801,9 +1801,9 @@ pub fn gsm_remove_node(state: State<'_, Arc<MasterAppState>>, node_id: String) -
 }
 
 #[tauri::command]
-pub fn gsm_reconnect_node(state: State<'_, Arc<MasterAppState>>, node_id: String) -> bool {
+pub async fn gsm_reconnect_node(state: State<'_, Arc<MasterAppState>>, node_id: String) -> Result<bool, String> {
     state.remote_nodes.reconnect_node(&node_id);
-    true
+    Ok(true)
 }
 
 #[tauri::command]
@@ -1832,7 +1832,7 @@ pub async fn gsm_shutdown_all_nodes(
 }
 
 #[tauri::command]
-pub fn gsm_import_lan_server(
+pub async fn gsm_import_lan_server(
     state: State<'_, Arc<MasterAppState>>,
     target: serde_json::Value,
 ) -> Result<ServerProfile, String> {

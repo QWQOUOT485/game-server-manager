@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "GSM Agent",
-  "version": "0.8.4",
+  "version": "0.8.5",
   "identifier": "com.qwqouot485.gsm.agent",
   "build": {
     "frontendDist": "../../../apps/agent/src/renderer"

@@ -197,6 +197,7 @@ pub struct RemoteNodeManager {
     storage_path: PathBuf,
     nodes: Mutex<HashMap<String, NodeRuntime>>,
     started: RwLock<bool>,
+    rt_handle: RwLock<Option<tokio::runtime::Handle>>,
     events_tx: broadcast::Sender<RemoteNodeEvent>,
 }
 
@@ -207,10 +208,25 @@ impl RemoteNodeManager {
             storage_path,
             nodes: Mutex::new(HashMap::new()),
             started: RwLock::new(false),
+            rt_handle: RwLock::new(None),
             events_tx: tx,
         });
         mgr.load_from_disk();
         mgr
+    }
+
+    fn spawn_task<F>(&self, fut: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let handle = tokio::runtime::Handle::try_current()
+            .ok()
+            .or_else(|| self.rt_handle.read().ok().and_then(|g| g.clone()));
+        if let Some(h) = handle {
+            h.spawn(fut);
+        } else {
+            tracing::error!("[RemoteNodeManager] Cannot spawn task: no Tokio runtime handle available");
+        }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<RemoteNodeEvent> {
@@ -218,6 +234,11 @@ impl RemoteNodeManager {
     }
 
     pub fn start(self: &Arc<Self>) {
+        if let Ok(h) = tokio::runtime::Handle::try_current() {
+            if let Ok(mut g) = self.rt_handle.write() {
+                *g = Some(h);
+            }
+        }
         {
             let Ok(mut started) = self.started.write() else {
                 return;
@@ -230,7 +251,12 @@ impl RemoteNodeManager {
         let ids: Vec<String> = self
             .nodes
             .lock()
-            .map(|m| m.keys().cloned().collect())
+            .map(|mut m| {
+                for rt in m.values_mut() {
+                    rt.stopped = false;
+                }
+                m.keys().cloned().collect()
+            })
             .unwrap_or_default();
         for id in ids {
             self.spawn_connect_loop(&id);
@@ -635,7 +661,7 @@ impl RemoteNodeManager {
 
         let mgr = self.clone();
         let nid = node_id.to_string();
-        tokio::spawn(async move {
+        self.spawn_task(async move {
             let start = Instant::now();
             let info_res = tokio::select! {
                 _ = cancel.cancelled() => return,
@@ -839,7 +865,7 @@ impl RemoteNodeManager {
 
         let mgr = self.clone();
         let nid = node_id.to_string();
-        tokio::spawn(async move {
+        self.spawn_task(async move {
             tokio::time::sleep(Duration::from_millis(delay_ms)).await;
             mgr.spawn_connect_loop(&nid);
         });
@@ -1453,7 +1479,7 @@ impl RemoteNodeManager {
                     last_seen_at: None,
                     cancel: None,
                     reconnect_attempts: 0,
-                    stopped: true,
+                    stopped: false,
                 },
             );
         }

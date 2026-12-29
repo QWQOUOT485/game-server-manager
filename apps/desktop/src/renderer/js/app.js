@@ -280,6 +280,18 @@
         }
       }
       if (
+        !G.state.activeProfileId &&
+        !G.state.isNewDraft &&
+        G.state.remoteServers.length > 0
+      ) {
+        void selectProfile(G.state.remoteServers[0].remoteId);
+        G.renderPairedNodes?.();
+        if (document.getElementById('tab-lan')?.classList.contains('active')) {
+          void G.refreshLanTab?.();
+        }
+        return;
+      }
+      if (
         G.isRemoteServerId(G.state.activeProfileId) &&
         !activeRemoteIds.has(G.state.activeProfileId)
       ) {
@@ -307,6 +319,19 @@
       }
       G.renderSidebar();
       G.renderHeaderAndMetrics();
+      if (
+        G.isRemoteServerId(G.state.activeProfileId) &&
+        activeRemoteIds.has(G.state.activeProfileId) &&
+        !G.state.isNewDraft &&
+        !G.isProfileDirty?.()
+      ) {
+        const active = G.getActiveProfile();
+        if (active) {
+          G.populateProfileForm(active);
+          G.populateScheduleForm(active);
+          G.renderQuickCommands?.();
+        }
+      }
       G.renderPairedNodes?.();
       if (document.getElementById('tab-lan')?.classList.contains('active')) {
         void G.refreshLanTab?.();
@@ -323,6 +348,10 @@
         if (!G.isRemoteServerId(key) && !validLocalIds.has(key)) {
           G.state.snapshots.delete(key);
         }
+      }
+      if (!G.state.activeProfileId && !G.state.isNewDraft && G.state.profiles.length > 0) {
+        void selectProfile(G.state.profiles[0].id);
+        return;
       }
       if (
         G.state.activeProfileId &&

@@ -798,6 +798,7 @@
 
   Object.assign(G, {
     setProfileDirty,
+    isProfileDirty: () => isProfileDirty,
     refreshDirtyHint,
     populateProfileForm,
     saveProfileFromForm,

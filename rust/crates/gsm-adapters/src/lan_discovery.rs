@@ -137,7 +137,7 @@ fn get_windows_ipv4_addresses() -> Vec<String> {
 
     let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
     let mut size: u32 = 15 * 1024;
-    let mut buf = vec![0u8; size as usize];
+    let mut buf: Vec<u64> = vec![0u64; (size as usize).div_ceil(8)];
     let mut ret = unsafe {
         GetAdaptersAddresses(
             AF_INET as u32,
@@ -148,7 +148,7 @@ fn get_windows_ipv4_addresses() -> Vec<String> {
         )
     };
     if ret == ERROR_BUFFER_OVERFLOW {
-        buf.resize(size as usize, 0);
+        buf.resize((size as usize).div_ceil(8), 0);
         ret = unsafe {
             GetAdaptersAddresses(
                 AF_INET as u32,

@@ -35,6 +35,7 @@ async fn main() -> anyhow::Result<()> {
         DEFAULT_APP_LOG_KEEP,
     );
     app_logger.install_tracing(true);
+    app_logger.install_panic_hook();
     tracing::info!("[Headless] Data root: {}", root_dir.display());
 
     let manager = ServerManager::new(config.clone());

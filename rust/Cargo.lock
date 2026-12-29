@@ -1687,7 +1687,7 @@ dependencies = [
 
 [[package]]
 name = "gsm-adapters"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1708,7 +1708,7 @@ dependencies = [
 
 [[package]]
 name = "gsm-agent"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1730,7 +1730,7 @@ dependencies = [
 
 [[package]]
 name = "gsm-core"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1761,7 +1761,7 @@ dependencies = [
 
 [[package]]
 name = "gsm-discord"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1777,7 +1777,7 @@ dependencies = [
 
 [[package]]
 name = "gsm-headless"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "anyhow",
  "gsm-adapters",
@@ -1791,7 +1791,7 @@ dependencies = [
 
 [[package]]
 name = "gsm-master"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1815,7 +1815,7 @@ dependencies = [
 
 [[package]]
 name = "gsm-protocol"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "anyhow",
  "axum",

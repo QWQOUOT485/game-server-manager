@@ -192,3 +192,80 @@ async fn agent_server_security_lock_and_mod_upload_work() {
 
     server.stop().await;
 }
+
+#[tokio::test]
+async fn remote_node_manager_auto_connects_reloaded_node_and_reconnect_from_non_tokio_thread_does_not_panic() {
+    ensure_rustls_ring_provider();
+    let tmp = TempDir::new().unwrap();
+    let cfg = load_global_config(tmp.path());
+    let mgr = ServerManager::new(cfg);
+    for a in create_default_adapters() {
+        mgr.register_adapter(a);
+    }
+
+    let key = "RECON-TEST-1234";
+    let server = AgentServer::new(
+        mgr,
+        AgentServerOptions {
+            host: "127.0.0.1".into(),
+            port: 0,
+            pairing_key: key.into(),
+            role: NodeRole::Agent,
+            app_version: "0.8.5".into(),
+            root_dir: tmp.path().to_path_buf(),
+            crash_logs_dir: None,
+            app_logs_dir: None,
+            active_app_log_path: None,
+            fingerprint: Some("1111-2222-3333".into()),
+            security_lock: false,
+            allow_legacy_bearer: false,
+            tls_enabled: false,
+            tls_cert_pem: None,
+            tls_key_pem: None,
+            remote_node_manager: None,
+            on_clients_change: None,
+            on_profiles_changed: None,
+        },
+    );
+    server.start().await.unwrap();
+    let port = server.get_status().port;
+    let nodes_path = tmp.path().join("nodes.json");
+
+    // Pair node and persist to disk
+    let rnm1 = RemoteNodeManager::new(nodes_path.clone());
+    let added = rnm1
+        .add_node(Some("Local Agent".into()), "127.0.0.1", Some(port), key)
+        .await
+        .unwrap();
+    rnm1.stop();
+
+    // Reload into a fresh manager and ensure start() auto-connects without manual reconnect
+    let rnm2 = RemoteNodeManager::new(nodes_path);
+    rnm2.start();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut went_online = false;
+    while tokio::time::Instant::now() < deadline {
+        if rnm2
+            .get_node_statuses()
+            .iter()
+            .any(|s| s.id == added.id && s.state == RemoteNodeConnectionState::Online)
+        {
+            went_online = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(went_online, "reloaded node should auto-connect on start()");
+
+    // Calling reconnect_node() from a plain non-Tokio OS thread must NOT panic
+    let rnm_thread = rnm2.clone();
+    let nid = added.id.clone();
+    let join_res = std::thread::spawn(move || {
+        rnm_thread.reconnect_node(&nid);
+    })
+    .join();
+    assert!(join_res.is_ok(), "reconnect_node panicked on non-Tokio thread");
+
+    rnm2.stop();
+    server.stop().await;
+}

@@ -464,7 +464,8 @@
             })
           : agent.running
             ? G.t('sidebar.agent.portIdle', { port: agent.port || 3456 })
-            : G.t('sidebar.agent.stopped');
+            : agent.error || G.t('sidebar.agent.stopped');
+      agentDetail.title = !agent.running && agent.error ? agent.error : '';
     }
 
     const dc = G.state.services.discordBot || {};

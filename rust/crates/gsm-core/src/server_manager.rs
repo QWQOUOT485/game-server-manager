@@ -281,10 +281,13 @@ impl ServerManager {
     }
 
     pub fn get_profiles(&self) -> Vec<ServerProfile> {
-        self.servers
+        let mut list: Vec<ServerProfile> = self
+            .servers
             .lock()
             .map(|m| m.values().map(|rt| rt.profile.clone()).collect())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        list.sort_by(|a, b| a.id.cmp(&b.id));
+        list
     }
 
     pub fn get_profile(&self, profile_id: &str) -> Option<ServerProfile> {
@@ -416,7 +419,8 @@ impl ServerManager {
     }
 
     pub fn get_snapshots(&self, public_only: bool) -> Vec<ServerSnapshot> {
-        self.servers
+        let mut list: Vec<ServerSnapshot> = self
+            .servers
             .lock()
             .map(|m| {
                 m.values()
@@ -424,7 +428,9 @@ impl ServerManager {
                     .map(|rt| rt.snapshot.clone())
                     .collect()
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        list.sort_by(|a, b| a.profile_id.cmp(&b.profile_id));
+        list
     }
 
     pub fn get_snapshot(&self, profile_id: &str) -> Option<ServerSnapshot> {

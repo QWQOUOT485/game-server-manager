@@ -139,3 +139,29 @@ fn normalize_tcp_host_handles_ipv6_and_port() {
     assert_eq!(normalize_tcp_host("[::1]:25565"), "::1");
     assert_eq!(normalize_tcp_host("192.168.1.5:25565"), "192.168.1.5");
 }
+
+#[test]
+fn lan_discovery_snapshot_serializes_scanning_and_last_scan_at() {
+    let snap = LanDiscoverySnapshot {
+        local_hostname: "HOST".into(),
+        local_ips: vec!["192.168.1.10".into()],
+        broadcast_active: true,
+        mc_lan_listening: true,
+        scanning: true,
+        last_scan_at: Some("2026-12-29T12:00:00.000Z".into()),
+        peers: vec![],
+        discovered_servers: vec![],
+    };
+    let v = serde_json::to_value(&snap).unwrap();
+    assert_eq!(v["scanning"], true);
+    assert_eq!(v["lastScanAt"], "2026-12-29T12:00:00.000Z");
+}
+
+#[test]
+fn local_ipv4_addresses_are_valid_non_loopback() {
+    for s in get_local_ipv4_addresses() {
+        let ip: std::net::Ipv4Addr = s.parse().expect("valid IPv4");
+        assert!(!ip.is_loopback());
+        assert!(!ip.is_unspecified());
+    }
+}

@@ -127,11 +127,119 @@ impl AppRuntimeLogger {
         }
     }
 
+    pub fn write_raw_line(&self, raw_line: &str) {
+        let Ok(mut st) = self.state.lock() else {
+            return;
+        };
+        if st.capped {
+            return;
+        }
+        let clean = redact_log_secrets(raw_line.trim_end_matches(['\r', '\n']));
+        if clean.is_empty() {
+            return;
+        }
+        let mut line_bytes = format!("{clean}\n").into_bytes();
+        if st.current_bytes + (line_bytes.len() as u64) > self.max_file_bytes {
+            st.capped = true;
+            line_bytes = format!("[{}] [WARN] Log file size cap reached.\n", iso_now()).into_bytes();
+        }
+        if let Ok(mut file) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.current_log_path)
+        {
+            let _ = file.write_all(&line_bytes);
+            st.current_bytes += line_bytes.len() as u64;
+        }
+    }
+
+    pub fn install_tracing(&self, also_stdout: bool) {
+        let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+            tracing_subscriber::EnvFilter::new(
+                "warn,gsm_core=info,gsm_adapters=info,gsm_protocol=info,gsm_discord=info,gsm_master=info,gsm_agent=info,gsm_headless=info,serenity=warn,tokio_tungstenite=warn",
+            )
+        });
+        let maker = AppLogMakeWriter {
+            logger: self.clone(),
+            also_stdout,
+        };
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_ansi(false)
+            .with_target(true)
+            .with_writer(maker)
+            .try_init();
+    }
+
     pub fn reset_after_truncate(&self, new_bytes: u64) {
         if let Ok(mut st) = self.state.lock() {
             st.current_bytes = new_bytes;
             st.capped = false;
         }
+    }
+}
+
+#[derive(Clone)]
+struct AppLogMakeWriter {
+    logger: AppRuntimeLogger,
+    also_stdout: bool,
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for AppLogMakeWriter {
+    type Writer = AppLogWriter;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        AppLogWriter {
+            logger: self.logger.clone(),
+            also_stdout: self.also_stdout,
+            buf: Vec::with_capacity(256),
+        }
+    }
+}
+
+struct AppLogWriter {
+    logger: AppRuntimeLogger,
+    also_stdout: bool,
+    buf: Vec<u8>,
+}
+
+impl AppLogWriter {
+    fn flush_buffer(&mut self) {
+        if self.buf.is_empty() {
+            return;
+        }
+        let text = String::from_utf8_lossy(&self.buf).into_owned();
+        self.buf.clear();
+        for line in text.lines() {
+            self.logger.write_raw_line(line);
+        }
+    }
+}
+
+impl Write for AppLogWriter {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        if self.also_stdout {
+            let _ = std::io::stdout().write_all(data);
+        }
+        self.buf.extend_from_slice(data);
+        if self.buf.contains(&b'\n') {
+            self.flush_buffer();
+        }
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if self.also_stdout {
+            let _ = std::io::stdout().flush();
+        }
+        self.flush_buffer();
+        Ok(())
+    }
+}
+
+impl Drop for AppLogWriter {
+    fn drop(&mut self) {
+        self.flush_buffer();
     }
 }
 

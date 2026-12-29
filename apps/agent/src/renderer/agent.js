@@ -13,7 +13,7 @@
   let discordCountdownTimer = null;
 
   function getModeLabel(mode) {
-    if (mode === 'unpacked') return t('updModeUnpacked');
+    if (mode === 'portable' || mode === 'unpacked') return t('updModeUnpacked');
     if (mode === 'dev') return t('updModeDev');
     return mode;
   }
@@ -231,9 +231,17 @@
   function render(s) {
     state = s;
     document.getElementById('agent-version').textContent = `v${s.appVersion}`;
-    document.getElementById('conn-pill').textContent = s.agentRunning
-      ? t('running', { port: s.agentPort })
-      : t('stopped');
+    const connPill = document.getElementById('conn-pill');
+    if (s.agentRunning) {
+      connPill.textContent = t('running', { port: s.agentPort });
+      connPill.title = '';
+    } else if (s.agentError) {
+      connPill.textContent = `${t('stopped')} (${s.agentError})`;
+      connPill.title = s.agentError;
+    } else {
+      connPill.textContent = t('stopped');
+      connPill.title = '';
+    }
     const fpPart = s.fingerprint ? t('fpPart', { fp: s.fingerprint }) : '';
     document.getElementById('host-info').textContent = t('hostInfo', {
       host: s.hostname,

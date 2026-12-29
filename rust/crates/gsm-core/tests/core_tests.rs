@@ -373,3 +373,68 @@ fn resolve_data_root_dir_prefers_gsm_data_over_example_profiles() {
     assert!(fresh_root.join("profiles").join("mc.example.json").is_file());
     assert!(fresh_root.join(".env.example").is_file());
 }
+
+#[test]
+fn load_global_config_defaults_discord_bot_to_false() {
+    let tmp = TempDir::new().unwrap();
+    // Ensure process env doesn't pollute test
+    let prev = std::env::var("ENABLE_DISCORD_BOT").ok();
+    std::env::remove_var("ENABLE_DISCORD_BOT");
+    let cfg_default = load_global_config(tmp.path());
+    assert!(!cfg_default.enable_discord_bot);
+
+    fs::write(tmp.path().join(".env"), "ENABLE_DISCORD_BOT=true\n").unwrap();
+    let cfg_enabled = load_global_config(tmp.path());
+    assert!(cfg_enabled.enable_discord_bot);
+
+    match prev {
+        Some(v) => std::env::set_var("ENABLE_DISCORD_BOT", v),
+        None => std::env::remove_var("ENABLE_DISCORD_BOT"),
+    }
+}
+
+#[test]
+fn cleanup_stale_update_work_dirs_handles_all_prefixes() {
+    let tmp = TempDir::new().unwrap();
+    let d1 = tmp.path().join("upd-1");
+    let d2 = tmp.path().join("gsm-upd-2");
+    let d3 = tmp.path().join("gsm-master-upd-3");
+    let keep = tmp.path().join("unrelated-dir");
+    for d in [&d1, &d2, &d3, &keep] {
+        fs::create_dir_all(d).unwrap();
+    }
+    let removed = cleanup_stale_update_work_dirs(tmp.path(), 0);
+    assert_eq!(removed, 3);
+    assert!(!d1.exists() && !d2.exists() && !d3.exists());
+    assert!(keep.exists());
+}
+
+#[test]
+fn server_manager_returns_sorted_profiles_and_snapshots() {
+    let tmp = TempDir::new().unwrap();
+    let cfg = load_global_config(tmp.path());
+    let mgr = ServerManager::new(cfg);
+    for id in ["z-srv", "a-srv", "m-srv"] {
+        let p = validate_profile(
+            &serde_json::json!({ "id": id, "name": id, "adapter": "generic" }),
+            &format!("{id}.json"),
+        )
+        .unwrap();
+        mgr.upsert_profile(p).unwrap();
+    }
+    let pids: Vec<String> = mgr.get_profiles().into_iter().map(|p| p.id).collect();
+    let sids: Vec<String> = mgr.get_snapshots(false).into_iter().map(|s| s.profile_id).collect();
+    assert_eq!(pids, vec!["a-srv", "m-srv", "z-srv"]);
+    assert_eq!(sids, vec!["a-srv", "m-srv", "z-srv"]);
+}
+
+#[test]
+fn app_logger_write_raw_line_redacts_secrets() {
+    let tmp = TempDir::new().unwrap();
+    let logger = AppRuntimeLogger::init(tmp.path(), "gsm-agent", "0.8.3", 5);
+    logger.write_raw_line("INFO DISCORD_TOKEN=my_secret_tok_999 hello");
+    let content = fs::read_to_string(&logger.current_log_path).unwrap();
+    assert!(!content.contains("my_secret_tok_999"));
+    assert!(content.contains("[REDACTED]"));
+    assert!(content.contains("hello"));
+}

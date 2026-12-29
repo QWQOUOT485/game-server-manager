@@ -153,6 +153,10 @@
         if (target?.network) {
           target.network.port = res.syncedNetworkPort;
         }
+        const rs = (G.state.remoteServers || []).find((r) => r.remoteId === id);
+        if (rs?.profile?.network) {
+          rs.profile.network.port = res.syncedNetworkPort;
+        }
         const pfIdInput = document.getElementById('pf-id');
         const pfPortInput = document.getElementById('pf-port');
         if (pfPortInput && (!pfIdInput || pfIdInput.value.trim() === id)) {

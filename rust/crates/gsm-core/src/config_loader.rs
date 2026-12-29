@@ -414,7 +414,7 @@ pub fn load_global_config(root_dir: &Path) -> GlobalRuntimeConfig {
         root_dir: root_dir.to_path_buf(),
         profiles_dir: root_dir.join("profiles"),
         crash_logs_dir: root_dir.join("crash-logs"),
-        enable_discord_bot: get("ENABLE_DISCORD_BOT").as_deref() != Some("false"),
+        enable_discord_bot: get("ENABLE_DISCORD_BOT").as_deref() == Some("true"),
         discord_token: get("DISCORD_TOKEN").unwrap_or_default(),
         discord_locale: LocaleSetting::normalize(get("DISCORD_LOCALE").as_deref()),
         discord_admin_role_ids: parse_csv_list(get("DISCORD_ADMIN_ROLE_IDS").as_deref()),

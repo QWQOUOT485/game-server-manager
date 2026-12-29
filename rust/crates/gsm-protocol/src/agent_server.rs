@@ -6,7 +6,7 @@ use crate::types::{
     parse_remote_server_id, AgentHostInfo, AgentRuntimeInfo, NodeRole, REMOTE_ID_PREFIX,
 };
 use axum::body::Body;
-use axum::extract::{Path as AxumPath, Query, Request, State};
+use axum::extract::{ConnectInfo, Path as AxumPath, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -81,11 +81,18 @@ struct PingRateRecord {
     reset_at: Instant,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SseScope {
+    All,
+    NonHubOnly,
+    HubOnly,
+}
+
 #[derive(Clone)]
 struct SseBroadcast {
     event: String,
     data: String,
-    hub_only: bool,
+    scope: SseScope,
 }
 
 struct SharedState {
@@ -209,13 +216,30 @@ impl SharedState {
         })
     }
 
-    fn emit_sse(&self, event: &str, data: &serde_json::Value, hub_only: bool) {
+    fn emit_sse(&self, event: &str, data: &serde_json::Value, scope: SseScope) {
         if let Ok(s) = serde_json::to_string(data) {
             let _ = self.sse_tx.send(SseBroadcast {
                 event: event.to_string(),
                 data: s,
-                hub_only,
+                scope,
             });
+        }
+    }
+
+    fn emit_profiles_sse(&self) {
+        if self.remote_node_manager.is_some() {
+            self.emit_sse(
+                "profiles",
+                &self.get_aggregated_state(false),
+                SseScope::NonHubOnly,
+            );
+            self.emit_sse(
+                "profiles",
+                &self.get_aggregated_state(true),
+                SseScope::HubOnly,
+            );
+        } else {
+            self.emit_sse("profiles", &self.get_aggregated_state(false), SseScope::All);
         }
     }
 
@@ -413,15 +437,9 @@ fn json_err(status: StatusCode, msg: &str) -> Response {
         .into_response()
 }
 
-fn client_ip(headers: &HeaderMap) -> String {
-    headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.split(',').next())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("direct")
-        .to_string()
+fn peer_ip(conn: Option<ConnectInfo<SocketAddr>>) -> String {
+    conn.map(|ConnectInfo(addr)| addr.ip().to_string())
+        .unwrap_or_else(|| "127.0.0.1".to_string())
 }
 
 fn req_path_with_query(req: &Request) -> String {
@@ -520,6 +538,7 @@ impl AgentServer {
             security_lock: self.state.security_lock.load(Ordering::SeqCst),
             tls_enabled: self.state.tls_enabled,
             tls_fingerprint: self.state.tls_fingerprint.read().ok().and_then(|g| g.clone()),
+            error: None,
         }
     }
 
@@ -527,27 +546,28 @@ impl AgentServer {
         if let Some(ref cb) = self.state.on_profiles_changed {
             cb();
         }
-        self.state.emit_sse("profiles", &self.state.get_aggregated_state(false), false);
+        self.state.emit_profiles_sse();
     }
 
     pub fn publish_remote_nodes_changed(&self) {
-        self.state.emit_sse("profiles", &self.state.get_aggregated_state(true), true);
+        self.state
+            .emit_sse("profiles", &self.state.get_aggregated_state(true), SseScope::HubOnly);
     }
 
     pub fn publish_remote_snapshot(&self, snap: &gsm_core::ServerSnapshot) {
         if let Ok(v) = serde_json::to_value(snap) {
-            self.state.emit_sse("snapshot", &v, true);
+            self.state.emit_sse("snapshot", &v, SseScope::HubOnly);
         }
     }
 
     pub fn publish_remote_console_log(&self, evt: &gsm_core::ConsoleLogEvent) {
         if let Ok(v) = serde_json::to_value(evt) {
-            self.state.emit_sse("console", &v, true);
+            self.state.emit_sse("console", &v, SseScope::HubOnly);
         }
     }
 
     pub fn publish_remote_crash(&self, evt: serde_json::Value) {
-        self.state.emit_sse("crash", &evt, true);
+        self.state.emit_sse("crash", &evt, SseScope::HubOnly);
     }
 
     fn build_router(&self) -> Router {
@@ -630,7 +650,7 @@ impl AgentServer {
             tokio::spawn(async move {
                 let _ = axum_server::from_tcp_rustls(std_listener, tls_cfg)
                     .handle(server_handle)
-                    .serve(router.into_make_service())
+                    .serve(router.into_make_service_with_connect_info::<SocketAddr>())
                     .await;
             });
         } else {
@@ -640,7 +660,7 @@ impl AgentServer {
             tokio::spawn(async move {
                 let _ = axum_server::from_tcp(std_listener)
                     .handle(server_handle)
-                    .serve(router.into_make_service())
+                    .serve(router.into_make_service_with_connect_info::<SocketAddr>())
                     .await;
             });
         }
@@ -657,32 +677,32 @@ impl AgentServer {
                 match rx.recv().await {
                     Ok(GsmEvent::SnapshotUpdated(snap)) => {
                         if let Ok(v) = serde_json::to_value(snap) {
-                            st_ev.emit_sse("snapshot", &v, false);
+                            st_ev.emit_sse("snapshot", &v, SseScope::All);
                         }
                     }
                     Ok(GsmEvent::StateChanged(evt)) => {
                         if let Ok(v) = serde_json::to_value(evt) {
-                            st_ev.emit_sse("state", &v, false);
+                            st_ev.emit_sse("state", &v, SseScope::All);
                         }
                     }
                     Ok(GsmEvent::ConsoleLog(evt)) => {
                         if let Ok(v) = serde_json::to_value(evt) {
-                            st_ev.emit_sse("console", &v, false);
+                            st_ev.emit_sse("console", &v, SseScope::All);
                         }
                     }
                     Ok(GsmEvent::BackupCompleted(rec)) => {
                         if let Ok(v) = serde_json::to_value(rec) {
-                            st_ev.emit_sse("backup", &v, false);
+                            st_ev.emit_sse("backup", &v, SseScope::All);
                         }
                     }
                     Ok(GsmEvent::ServerCrashed(evt)) => {
                         if let Ok(v) = serde_json::to_value(evt) {
-                            st_ev.emit_sse("crash", &v, false);
+                            st_ev.emit_sse("crash", &v, SseScope::All);
                         }
                     }
                     Ok(GsmEvent::ServerAlert(alert)) => {
                         if let Ok(v) = serde_json::to_value(alert) {
-                            st_ev.emit_sse("alert", &v, false);
+                            st_ev.emit_sse("alert", &v, SseScope::All);
                         }
                     }
                     Ok(_) => {}
@@ -704,7 +724,7 @@ impl AgentServer {
                         "ts": chrono::Utc::now().timestamp_millis(),
                         "hostInfo": st_hb.collect_host_info(),
                     }),
-                    false,
+                    SseScope::All,
                 );
             }
         });
@@ -780,11 +800,15 @@ async fn serve_mobile_icon() -> Response {
 }
 
 // ---- Auth guard helper ----
-fn guard_request(state: &SharedState, req: &Request) -> Result<(), Response> {
+fn guard_request(
+    state: &SharedState,
+    req: &Request,
+    conn: Option<ConnectInfo<SocketAddr>>,
+) -> Result<(), Response> {
     if !SharedState::check_origin(req.headers()) {
         return Err(json_err(StatusCode::FORBIDDEN, "拒絕跨來源瀏覽器請求"));
     }
-    let ip = client_ip(req.headers());
+    let ip = peer_ip(conn);
     let pwq = req_path_with_query(req);
     state.check_auth(req.headers(), req.method().as_str(), &pwq, &ip)
 }
@@ -801,11 +825,15 @@ async fn read_json_body(req: Request) -> Result<serde_json::Value, Response> {
 }
 
 // ---- Route Handlers ----
-async fn handle_ping(State(state): State<Arc<SharedState>>, headers: HeaderMap) -> Response {
+async fn handle_ping(
+    State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
+    headers: HeaderMap,
+) -> Response {
     if !SharedState::check_origin(&headers) {
         return json_err(StatusCode::FORBIDDEN, "拒絕跨來源瀏覽器請求");
     }
-    let ip = client_ip(&headers);
+    let ip = peer_ip(conn);
     if !state.check_ping_rate(&ip) {
         return json_err(StatusCode::TOO_MANY_REQUESTS, "請求過於頻繁，請稍後再試");
     }
@@ -837,10 +865,11 @@ async fn handle_ping(State(state): State<Arc<SharedState>>, headers: HeaderMap) 
 
 async fn handle_info(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     Query(q): Query<HashMap<String, String>>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let hub = q.get("scope").map(String::as_str) == Some("hub");
@@ -854,10 +883,11 @@ async fn handle_info(
 
 async fn handle_steamcmd_detect(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     Query(q): Query<HashMap<String, String>>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let custom = q.get("customPath").map(String::as_str);
@@ -868,8 +898,12 @@ async fn handle_steamcmd_detect(
     json_ok(v)
 }
 
-async fn handle_shutdown_all(State(state): State<Arc<SharedState>>, req: Request) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+async fn handle_shutdown_all(
+    State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
+    req: Request,
+) -> Response {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let body = match read_json_body(req).await {
@@ -885,8 +919,12 @@ async fn handle_shutdown_all(State(state): State<Arc<SharedState>>, req: Request
     json_ok(serde_json::json!({ "ok": true }))
 }
 
-async fn handle_list_app_logs(State(state): State<Arc<SharedState>>, req: Request) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+async fn handle_list_app_logs(
+    State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
+    req: Request,
+) -> Response {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let files = list_app_runtime_logs(&state.app_logs_dir, state.crash_logs_dir.as_deref());
@@ -897,8 +935,12 @@ async fn handle_list_app_logs(State(state): State<Arc<SharedState>>, req: Reques
     }))
 }
 
-async fn handle_download_app_log(State(state): State<Arc<SharedState>>, req: Request) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+async fn handle_download_app_log(
+    State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
+    req: Request,
+) -> Response {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let body = match read_json_body(req).await {
@@ -928,8 +970,12 @@ async fn handle_download_app_log(State(state): State<Arc<SharedState>>, req: Req
     }
 }
 
-async fn handle_clear_app_logs(State(state): State<Arc<SharedState>>, req: Request) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+async fn handle_clear_app_logs(
+    State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
+    req: Request,
+) -> Response {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let res = clear_app_runtime_logs(
@@ -946,10 +992,11 @@ async fn handle_clear_app_logs(State(state): State<Arc<SharedState>>, req: Reque
 
 async fn handle_sse(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     Query(q): Query<HashMap<String, String>>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let prev = state.sse_clients.load(Ordering::SeqCst);
@@ -1007,8 +1054,11 @@ async fn handle_sse(
                 }
                 match tokio::time::timeout(Duration::from_secs(2), rx.recv()).await {
                     Ok(Ok(msg)) => {
-                        if msg.hub_only && !hub_scope {
-                            continue;
+                        match msg.scope {
+                            SseScope::All => {}
+                            SseScope::HubOnly if !hub_scope => continue,
+                            SseScope::NonHubOnly if hub_scope => continue,
+                            _ => {}
                         }
                         let s = format!("event: {}\ndata: {}\n\n", msg.event, msg.data);
                         return Some((
@@ -1031,8 +1081,12 @@ async fn handle_sse(
     (StatusCode::OK, headers, Body::from_stream(body_stream)).into_response()
 }
 
-async fn handle_upsert_profile(State(state): State<Arc<SharedState>>, req: Request) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+async fn handle_upsert_profile(
+    State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
+    req: Request,
+) -> Response {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let body = match read_json_body(req).await {
@@ -1081,7 +1135,7 @@ async fn handle_upsert_profile(State(state): State<Arc<SharedState>>, req: Reque
             if let Some(ref cb) = state.on_profiles_changed {
                 cb();
             }
-            state.emit_sse("profiles", &state.get_aggregated_state(false), false);
+            state.emit_profiles_sse();
             json_ok(serde_json::json!({ "ok": true, "profile": saved }))
         }
         Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
@@ -1090,11 +1144,12 @@ async fn handle_upsert_profile(State(state): State<Arc<SharedState>>, req: Reque
 
 async fn handle_delete_profile(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     Query(q): Query<HashMap<String, String>>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     if !is_valid_profile_id(&id) {
@@ -1112,7 +1167,7 @@ async fn handle_delete_profile(
             if let Some(ref cb) = state.on_profiles_changed {
                 cb();
             }
-            state.emit_sse("profiles", &state.get_aggregated_state(false), false);
+            state.emit_profiles_sse();
             json_ok(serde_json::json!({ "ok": ok, "deletedFiles": delete_files }))
         }
         Err(e) => json_err(StatusCode::BAD_REQUEST, &e.to_string()),
@@ -1121,10 +1176,11 @@ async fn handle_delete_profile(
 
 async fn handle_start_server(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     if let Some((nid, rpid)) = parse_remote_server_id(&id) {
@@ -1144,10 +1200,11 @@ async fn handle_start_server(
 
 async fn handle_stop_server(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let body = match read_json_body(req).await {
@@ -1172,10 +1229,11 @@ async fn handle_stop_server(
 
 async fn handle_restart_server(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let body = match read_json_body(req).await {
@@ -1200,10 +1258,11 @@ async fn handle_restart_server(
 
 async fn handle_save_world(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     if let Some((nid, rpid)) = parse_remote_server_id(&id) {
@@ -1223,10 +1282,11 @@ async fn handle_save_world(
 
 async fn handle_send_command(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let body = match read_json_body(req).await {
@@ -1280,10 +1340,11 @@ async fn handle_send_command(
 
 async fn handle_broadcast(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let body = match read_json_body(req).await {
@@ -1308,11 +1369,12 @@ async fn handle_broadcast(
 
 async fn handle_get_console(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     Query(q): Query<HashMap<String, String>>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let limit = q
@@ -1346,10 +1408,11 @@ async fn handle_get_console(
 
 async fn handle_list_backups(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     match state.manager.list_backups(&id) {
@@ -1360,10 +1423,11 @@ async fn handle_list_backups(
 
 async fn handle_create_backup(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     match state.manager.create_backup(&id, gsm_core::BackupTrigger::Manual).await {
@@ -1374,10 +1438,11 @@ async fn handle_create_backup(
 
 async fn handle_delete_backup(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath((id, file)): AxumPath<(String, String)>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     match state.manager.delete_backup(&id, &file) {
@@ -1388,10 +1453,11 @@ async fn handle_delete_backup(
 
 async fn handle_get_players(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let Some(profile) = state.manager.get_profile(&id) else {
@@ -1415,10 +1481,11 @@ async fn handle_get_players(
 
 async fn handle_player_action(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let body = match read_json_body(req).await {
@@ -1476,10 +1543,11 @@ async fn handle_player_action(
 
 async fn handle_get_props(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let Some(profile) = state.manager.get_profile(&id) else {
@@ -1494,10 +1562,11 @@ async fn handle_get_props(
 
 async fn handle_put_props(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let Some(mut profile) = state.manager.get_profile(&id) else {
@@ -1528,7 +1597,10 @@ async fn handle_put_props(
                         profile.network.port = next_p;
                         if state.manager.upsert_profile(profile).is_ok() {
                             synced_port = Some(next_p);
-                            state.emit_sse("profiles", &state.get_aggregated_state(false), false);
+                            if let Some(ref cb) = state.on_profiles_changed {
+                                cb();
+                            }
+                            state.emit_profiles_sse();
                         }
                     }
                 }
@@ -1547,10 +1619,11 @@ async fn handle_put_props(
 
 async fn handle_list_mods(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let Some(profile) = state.manager.get_profile(&id) else {
@@ -1565,10 +1638,11 @@ async fn handle_list_mods(
 
 async fn handle_toggle_mod(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     if state.security_lock.load(Ordering::SeqCst) {
@@ -1594,10 +1668,11 @@ async fn handle_toggle_mod(
 
 async fn handle_upload_mod(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     if state.security_lock.load(Ordering::SeqCst) {
@@ -1709,10 +1784,11 @@ async fn handle_upload_mod(
 
 async fn handle_delete_mod(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath((id, file)): AxumPath<(String, String)>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     if state.security_lock.load(Ordering::SeqCst) {
@@ -1732,10 +1808,11 @@ async fn handle_delete_mod(
 
 async fn handle_list_logs(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let Some(profile) = state.manager.get_profile(&id) else {
@@ -1758,10 +1835,11 @@ fn server_allowed_log_dirs(state: &SharedState, working_dir: &str) -> Vec<PathBu
 
 async fn handle_read_log(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let Some(profile) = state.manager.get_profile(&id) else {
@@ -1790,10 +1868,11 @@ async fn handle_read_log(
 
 async fn handle_download_log(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let Some(profile) = state.manager.get_profile(&id) else {
@@ -1825,10 +1904,11 @@ async fn handle_download_log(
 
 async fn handle_delete_log(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let Some(profile) = state.manager.get_profile(&id) else {
@@ -1848,11 +1928,12 @@ async fn handle_delete_log(
 
 async fn handle_telemetry(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     Query(q): Query<HashMap<String, String>>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     let range_h = if q.get("rangeHours").and_then(|s| s.parse::<u32>().ok()) == Some(24) {
@@ -1869,10 +1950,11 @@ async fn handle_telemetry(
 
 async fn handle_steam_update(
     State(state): State<Arc<SharedState>>,
+    conn: Option<ConnectInfo<SocketAddr>>,
     AxumPath(id): AxumPath<String>,
     req: Request,
 ) -> Response {
-    if let Err(r) = guard_request(&state, &req) {
+    if let Err(r) = guard_request(&state, &req, conn) {
         return r;
     }
     match state.manager.run_steam_update(&id).await {

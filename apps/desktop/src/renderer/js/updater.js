@@ -5,7 +5,7 @@
   let isDownloading = false;
 
   function getModeLabel(mode) {
-    if (mode === 'unpacked') return G.t('upd.mode.unpacked');
+    if (mode === 'portable' || mode === 'unpacked') return G.t('upd.mode.unpacked');
     if (mode === 'dev') return G.t('upd.mode.dev');
     return mode;
   }

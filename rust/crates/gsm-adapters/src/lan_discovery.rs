@@ -104,6 +104,9 @@ pub struct LanDiscoverySnapshot {
     pub broadcast_active: bool,
     #[serde(rename = "mcLanListening")]
     pub mc_lan_listening: bool,
+    pub scanning: bool,
+    #[serde(rename = "lastScanAt", skip_serializing_if = "Option::is_none")]
+    pub last_scan_at: Option<String>,
     pub peers: Vec<LanPeerNode>,
     #[serde(rename = "discoveredServers")]
     pub discovered_servers: Vec<LanDiscoveredServer>,
@@ -115,8 +118,93 @@ pub struct LocalIpv4Iface {
     pub address: String,
 }
 
+fn is_rfc1918(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    o[0] == 10 || (o[0] == 172 && (16..=31).contains(&o[1])) || (o[0] == 192 && o[1] == 168)
+}
+
+#[cfg(windows)]
+fn get_windows_ipv4_addresses() -> Vec<String> {
+    use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
+        GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+
+    // IfOperStatusUp == 1
+    const IF_OPER_STATUS_UP: i32 = 1;
+
+    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    let mut size: u32 = 15 * 1024;
+    let mut buf = vec![0u8; size as usize];
+    let mut ret = unsafe {
+        GetAdaptersAddresses(
+            AF_INET as u32,
+            flags,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH,
+            &mut size,
+        )
+    };
+    if ret == ERROR_BUFFER_OVERFLOW {
+        buf.resize(size as usize, 0);
+        ret = unsafe {
+            GetAdaptersAddresses(
+                AF_INET as u32,
+                flags,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH,
+                &mut size,
+            )
+        };
+    }
+    if ret != NO_ERROR {
+        return Vec::new();
+    }
+
+    let mut found: Vec<Ipv4Addr> = Vec::new();
+    let mut adapter = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+    unsafe {
+        while !adapter.is_null() {
+            let a = &*adapter;
+            if a.OperStatus == IF_OPER_STATUS_UP {
+                let mut uni = a.FirstUnicastAddress;
+                while !uni.is_null() {
+                    let u = &*uni;
+                    let sa = u.Address.lpSockaddr;
+                    if !sa.is_null() && (*sa).sa_family == AF_INET {
+                        let sin = &*(sa as *const SOCKADDR_IN);
+                        let raw = sin.sin_addr.S_un.S_addr;
+                        let ip = Ipv4Addr::from(u32::from_ne_bytes(raw.to_be_bytes()));
+                        let o = ip.octets();
+                        if !ip.is_loopback()
+                            && !ip.is_unspecified()
+                            && !(o[0] == 169 && o[1] == 254)
+                            && !found.contains(&ip)
+                        {
+                            found.push(ip);
+                        }
+                    }
+                    uni = u.Next;
+                }
+            }
+            adapter = a.Next;
+        }
+    }
+    found.sort_by_key(|ip| (!is_rfc1918(*ip), ip.octets()));
+    found.into_iter().map(|ip| ip.to_string()).collect()
+}
+
 pub fn get_local_ipv4_addresses() -> Vec<String> {
-    // Use UDP connect trick to determine primary outbound LAN IP without external traffic
+    #[cfg(windows)]
+    {
+        let addrs = get_windows_ipv4_addresses();
+        if !addrs.is_empty() {
+            return addrs;
+        }
+    }
+    // Fallback UDP connect trick to determine primary outbound LAN IP without external traffic
     let mut ips = Vec::new();
     if let Ok(sock) = StdUdpSocket::bind("0.0.0.0:0") {
         if sock.connect("8.8.8.8:80").is_ok() {
@@ -175,6 +263,8 @@ pub struct LanDiscoveryConfig {
 struct DiscoveryState {
     broadcast_active: bool,
     mc_lan_listening: bool,
+    scanning: bool,
+    last_scan_at: Option<String>,
     peers: HashMap<String, (LanPeerNode, Instant)>,
     mc_lan_servers: HashMap<String, (LanDiscoveredServer, Instant)>,
     subnet_servers: HashMap<String, (LanDiscoveredServer, Instant)>,
@@ -198,6 +288,8 @@ impl LanDiscoveryService {
             state: Arc::new(Mutex::new(DiscoveryState {
                 broadcast_active: false,
                 mc_lan_listening: false,
+                scanning: false,
+                last_scan_at: None,
                 peers: HashMap::new(),
                 mc_lan_servers: HashMap::new(),
                 subnet_servers: HashMap::new(),
@@ -214,6 +306,8 @@ impl LanDiscoveryService {
                 local_ips,
                 broadcast_active: false,
                 mc_lan_listening: false,
+                scanning: false,
+                last_scan_at: None,
                 peers: Vec::new(),
                 discovered_servers: Vec::new(),
             };
@@ -254,6 +348,8 @@ impl LanDiscoveryService {
             local_ips,
             broadcast_active: st.broadcast_active,
             mc_lan_listening: st.mc_lan_listening,
+            scanning: st.scanning,
+            last_scan_at: st.last_scan_at.clone(),
             peers,
             discovered_servers: discovered,
         }
@@ -509,13 +605,28 @@ impl LanDiscoveryService {
     }
 
     pub async fn scan_subnet(&self, ports: Option<Vec<u16>>) -> LanDiscoverySnapshot {
+        if let Ok(mut st) = self.state.lock() {
+            st.scanning = true;
+        }
+        self.emit_update();
+
         let target_ports = ports.unwrap_or_else(|| vec![25565, 3456]);
         let ips = get_local_ipv4_addresses();
         let Some(primary_ip) = ips.first() else {
+            if let Ok(mut st) = self.state.lock() {
+                st.scanning = false;
+                st.last_scan_at = Some(iso_now());
+            }
+            self.emit_update();
             return self.get_snapshot();
         };
         let octets: Vec<&str> = primary_ip.split('.').collect();
         if octets.len() != 4 {
+            if let Ok(mut st) = self.state.lock() {
+                st.scanning = false;
+                st.last_scan_at = Some(iso_now());
+            }
+            self.emit_update();
             return self.get_snapshot();
         }
         let prefix = format!("{}.{}.{}.", octets[0], octets[1], octets[2]);
@@ -601,6 +712,8 @@ impl LanDiscoveryService {
                 st.subnet_servers
                     .insert(item.key.clone(), (item, Instant::now()));
             }
+            st.scanning = false;
+            st.last_scan_at = Some(iso_now());
         }
         self.emit_update();
         self.get_snapshot()

@@ -176,6 +176,7 @@ impl AgentDiscordStandbyController {
             if bs.as_ref().map(|b| b.running).unwrap_or(false) {
                 inner.last_error = None;
             } else if let Some(err) = bs.and_then(|b| b.error) {
+                inner.active = false;
                 inner.last_error = Some(err);
             }
         }
@@ -184,6 +185,15 @@ impl AgentDiscordStandbyController {
 
     pub async fn sync(self: &Arc<Self>, input: AgentDiscordSyncInput) -> AgentDiscordStandbyState {
         let _guard = self.op_lock.lock().await;
+        tracing::info!(
+            "[AgentDiscord] sync enabled={} has_token={} standby={} clients={} immediate={} force_restart={}",
+            input.enabled,
+            input.has_token,
+            input.standby_enabled,
+            input.connected_clients,
+            input.immediate,
+            input.force_restart
+        );
         let (should_stop_for_restart, active_now) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.last_input = Some(input.clone());
@@ -199,6 +209,11 @@ impl AgentDiscordStandbyController {
         }
 
         if !input.enabled || !input.has_token {
+            tracing::info!(
+                "[AgentDiscord] disabled (enabled={}, has_token={})",
+                input.enabled,
+                input.has_token
+            );
             self.clear_timer();
             if let Ok(mut inner) = self.inner.lock() {
                 inner.last_error = None;
@@ -215,6 +230,10 @@ impl AgentDiscordStandbyController {
         }
 
         if input.standby_enabled && input.connected_clients > 0 {
+            tracing::info!(
+                "[AgentDiscord] entering standby (connected_clients={})",
+                input.connected_clients
+            );
             self.clear_timer();
             if let Ok(mut inner) = self.inner.lock() {
                 inner.last_error = None;
@@ -232,6 +251,10 @@ impl AgentDiscordStandbyController {
 
         let is_active = self.inner.lock().map(|i| i.active).unwrap_or(false);
         if input.standby_enabled && input.connected_clients == 0 && !is_active && !input.immediate {
+            tracing::info!(
+                "[AgentDiscord] starting takeover countdown ({}s)",
+                self.delay.as_secs()
+            );
             let spawn_gen = {
                 let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 if !inner.timer_active {

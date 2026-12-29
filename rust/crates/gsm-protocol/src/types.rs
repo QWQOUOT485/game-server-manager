@@ -49,6 +49,8 @@ pub struct AgentRuntimeInfo {
     pub tls_enabled: bool,
     #[serde(rename = "tlsFingerprint", skip_serializing_if = "Option::is_none")]
     pub tls_fingerprint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

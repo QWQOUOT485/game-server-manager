@@ -88,6 +88,8 @@ pub fn bt_raw(locale: Locale, key: &str) -> &'static str {
             "errUnknownChannel" => "找不到頻道：請確認頻道 ID 是否正確，且機器人已加入該 Discord 伺服器",
             "errMissingAccess" => "無法存取該頻道：請確認機器人有權檢視與管理該頻道",
             "errInvalidForm" => "頻道名稱格式不合 Discord 規範: {msg}",
+            "errInvalidToken" => "Discord Bot Token 無效或已重設，請重新檢查並貼上正確的 Token",
+            "errGatewayClosed" => "Discord Gateway 連線異常中斷，請檢查網路環境或 Bot Intents 設定",
             _ => "",
         },
         Locale::En => match key {
@@ -163,6 +165,8 @@ pub fn bt_raw(locale: Locale, key: &str) -> &'static str {
             "errUnknownChannel" => "Unknown Channel: Check the channel ID and verify the bot is in that guild.",
             "errMissingAccess" => "Missing Access: Ensure the bot can view and manage that channel.",
             "errInvalidForm" => "Invalid channel name format: {msg}",
+            "errInvalidToken" => "Invalid Discord Bot Token. Please verify and re-paste your bot token.",
+            "errGatewayClosed" => "Discord Gateway disconnected unexpectedly. Check network or Bot Intents settings.",
             _ => "",
         },
     }
@@ -188,6 +192,13 @@ pub fn bt(locale: Locale, key: &str, params: &[(&str, &str)]) -> String {
 
 pub fn format_discord_error(err: &str, locale: Locale) -> String {
     let lower = err.to_ascii_lowercase();
+    if lower.contains("401")
+        || lower.contains("unauthorized")
+        || lower.contains("invalid authentication")
+        || lower.contains("invalid token")
+    {
+        return bt(locale, "errInvalidToken", &[]);
+    }
     if lower.contains("missing permissions") {
         return bt(locale, "errMissingPerms", &[]);
     }

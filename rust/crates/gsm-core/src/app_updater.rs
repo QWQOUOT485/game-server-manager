@@ -93,7 +93,10 @@ pub fn cleanup_stale_update_work_dirs(updates_root: &Path, max_age_secs: u64) ->
     let mut removed = 0;
     for entry in entries.filter_map(|e| e.ok()) {
         let name = entry.file_name().to_string_lossy().to_string();
-        if !name.starts_with("upd-") {
+        if !name.starts_with("upd-")
+            && !name.starts_with("gsm-upd-")
+            && !name.starts_with("gsm-master-upd-")
+        {
             continue;
         }
         let p = entry.path();
@@ -441,14 +444,31 @@ pub fn spawn_zip_or_exe_self_update(
         let esc = |p: &Path| p.to_string_lossy().replace('\'', "''");
         let esc_s = |s: &str| s.replace('\'', "''");
         let ps = format!(
-            "$ErrorActionPreference = 'Stop'\r\n\
+             "$ErrorActionPreference = 'Stop'\r\n\
              $log = '{log}'\r\n\
              function Write-Log([string]$m) {{ Add-Content -LiteralPath $log -Value ('[' + (Get-Date -Format o) + '] ' + $m) -Encoding UTF8 }}\r\n\
+             function Copy-WithRetry([string]$from, [string]$to, [bool]$isDir) {{\r\n\
+               $maxTries = 25\r\n\
+               for ($i = 1; $i -le $maxTries; $i++) {{\r\n\
+                 try {{\r\n\
+                   if ($isDir) {{\r\n\
+                     Copy-Item -LiteralPath $from -Destination $to -Recurse -Force\r\n\
+                   }} else {{\r\n\
+                     Copy-Item -LiteralPath $from -Destination $to -Force\r\n\
+                   }}\r\n\
+                   return\r\n\
+                 }} catch {{\r\n\
+                   if ($i -eq $maxTries) {{ throw }}\r\n\
+                   Start-Sleep -Milliseconds 400\r\n\
+                 }}\r\n\
+               }}\r\n\
+             }}\r\n\
+             $src = '{src}'\r\n\
              try {{\r\n\
                Write-Log 'Updater helper started (pid={pid}, isZip={is_zip})'\r\n\
                $deadline = (Get-Date).AddSeconds(60)\r\n\
                while ((Get-Process -Id {pid} -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {{ Start-Sleep -Milliseconds 250 }}\r\n\
-               $src = '{src}'\r\n\
+               Start-Sleep -Milliseconds 500\r\n\
                $dstExe = '{dst_exe}'\r\n\
                $dstDir = '{dst_dir}'\r\n\
                if ({is_zip_ps}) {{\r\n\
@@ -460,19 +480,15 @@ pub fn spawn_zip_or_exe_self_update(
                  Get-ChildItem -LiteralPath $stage -Force | ForEach-Object {{\r\n\
                    if ($skip -contains $_.Name.ToLowerInvariant()) {{ return }}\r\n\
                    $dest = Join-Path $dstDir $_.Name\r\n\
-                   if ($_.PSIsContainer) {{\r\n\
-                     Copy-Item -LiteralPath $_.FullName -Destination $dest -Recurse -Force\r\n\
-                   }} else {{\r\n\
-                     Copy-Item -LiteralPath $_.FullName -Destination $dest -Force\r\n\
-                   }}\r\n\
+                   Copy-WithRetry $_.FullName $dest ([bool]$_.PSIsContainer)\r\n\
                  }}\r\n\
                  $candidate = Join-Path $stage '{target_name}'\r\n\
                  if (Test-Path -LiteralPath $candidate) {{\r\n\
-                   Copy-Item -LiteralPath $candidate -Destination $dstExe -Force\r\n\
+                   Copy-WithRetry $candidate $dstExe $false\r\n\
                  }}\r\n\
                  Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue\r\n\
                }} else {{\r\n\
-                 Copy-Item -LiteralPath $src -Destination $dstExe -Force\r\n\
+                 Copy-WithRetry $src $dstExe $false\r\n\
                }}\r\n\
                Write-Log 'Files updated, relaunching target'\r\n\
                Start-Process -FilePath $dstExe -WorkingDirectory $dstDir\r\n\
@@ -480,6 +496,13 @@ pub fn spawn_zip_or_exe_self_update(
              }} catch {{\r\n\
                Write-Log ('FATAL: ' + $_.Exception.Message)\r\n\
              }} finally {{\r\n\
+               $srcParent = Split-Path -Parent $src\r\n\
+               if ($srcParent -and (Test-Path -LiteralPath $srcParent)) {{\r\n\
+                 $leaf = Split-Path -Leaf $srcParent\r\n\
+                 if ($leaf -like 'gsm-upd-*' -or $leaf -like 'gsm-master-upd-*') {{\r\n\
+                   Remove-Item -LiteralPath $srcParent -Recurse -Force -ErrorAction SilentlyContinue\r\n\
+                 }}\r\n\
+               }}\r\n\
                Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue\r\n\
              }}\r\n",
             log = esc(&log_path),

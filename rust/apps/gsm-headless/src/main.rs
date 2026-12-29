@@ -11,9 +11,6 @@ use std::sync::Arc;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     ensure_rustls_ring_provider();
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env().add_directive("info".parse()?))
-        .try_init();
 
     set_global_secret_cipher(Some(Arc::new(WindowsDpapiCipher)));
 
@@ -37,6 +34,8 @@ async fn main() -> anyhow::Result<()> {
         &app_version,
         DEFAULT_APP_LOG_KEEP,
     );
+    app_logger.install_tracing(true);
+    tracing::info!("[Headless] Data root: {}", root_dir.display());
 
     let manager = ServerManager::new(config.clone());
     for adapter in create_default_adapters() {

@@ -804,7 +804,20 @@ impl DiscordBotService {
         if self.client_task.lock().map(|g| g.is_some()).unwrap_or(false) {
             return self.get_status();
         }
-        let token = self.shared.config.discord_token.trim().to_string();
+        let raw_token = self
+            .shared
+            .config
+            .discord_token
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'')
+            .trim();
+        let token = raw_token
+            .strip_prefix("Bot ")
+            .or_else(|| raw_token.strip_prefix("bot "))
+            .unwrap_or(raw_token)
+            .trim()
+            .to_string();
         if token.is_empty() {
             if let Ok(mut e) = self.shared.last_error.write() {
                 *e = Some(bt(self.shared.locale, "missingToken", &[]));
@@ -816,6 +829,7 @@ impl DiscordBotService {
         if let Ok(mut e) = self.shared.last_error.write() {
             *e = None;
         }
+        tracing::info!("[DiscordBot] Connecting to Discord...");
         let intents = GatewayIntents::GUILDS | GatewayIntents::GUILD_MESSAGES;
         let handler = Handler {
             shared: self.shared.clone(),
@@ -824,6 +838,7 @@ impl DiscordBotService {
             Ok(c) => c,
             Err(err) => {
                 let friendly = format_discord_error(&err.to_string(), self.shared.locale);
+                tracing::error!("[DiscordBot] Client build failed: {err}");
                 if let Ok(mut e) = self.shared.last_error.write() {
                     *e = Some(friendly);
                 }
@@ -831,6 +846,26 @@ impl DiscordBotService {
                 return self.get_status();
             }
         };
+
+        // Immediately validate token and Discord HTTPS reachability before opening the gateway.
+        match client.http.get_current_user().await {
+            Ok(user) => {
+                tracing::info!(
+                    "[DiscordBot] Token verified for {} (id={}); opening gateway...",
+                    user.tag(),
+                    user.id
+                );
+            }
+            Err(err) => {
+                let friendly = format_discord_error(&err.to_string(), self.shared.locale);
+                tracing::error!("[DiscordBot] Token/HTTP validation failed: {err}");
+                if let Ok(mut e) = self.shared.last_error.write() {
+                    *e = Some(friendly);
+                }
+                self.shared.emit_status();
+                return self.get_status();
+            }
+        }
 
         let http = client.http.clone();
         if let Ok(mut h) = self.shared.http.write() {
@@ -974,11 +1009,28 @@ impl DiscordBotService {
 
         let sh_cl = self.shared.clone();
         let cl_task = tokio::spawn(async move {
-            if let Err(err) = client.start().await {
-                let friendly = format_discord_error(&err.to_string(), sh_cl.locale);
-                tracing::error!("[DiscordBot] client stopped with error: {friendly}");
-                if let Ok(mut e) = sh_cl.last_error.write() {
-                    *e = Some(friendly);
+            match client.start().await {
+                Ok(()) => {
+                    let was_running = sh_cl.running.read().map(|r| *r).unwrap_or(false);
+                    let has_err = sh_cl
+                        .last_error
+                        .read()
+                        .map(|e| e.is_some())
+                        .unwrap_or(false);
+                    if !was_running && !has_err {
+                        let msg = bt(sh_cl.locale, "errGatewayClosed", &[]);
+                        tracing::warn!("[DiscordBot] client exited before ready");
+                        if let Ok(mut e) = sh_cl.last_error.write() {
+                            *e = Some(msg);
+                        }
+                    }
+                }
+                Err(err) => {
+                    let friendly = format_discord_error(&err.to_string(), sh_cl.locale);
+                    tracing::error!("[DiscordBot] client stopped with error: {err}");
+                    if let Ok(mut e) = sh_cl.last_error.write() {
+                        *e = Some(friendly);
+                    }
                 }
             }
             if let Ok(mut r) = sh_cl.running.write() {

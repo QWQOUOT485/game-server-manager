@@ -152,10 +152,19 @@ fn set_open_at_login(_enabled: bool) -> bool {
 fn open_in_shell(target: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
-        std::process::Command::new("explorer.exe")
-            .arg(target)
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        let trimmed = target.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("http://") || lower.starts_with("https://") {
+            std::process::Command::new("rundll32.exe")
+                .args(["url.dll,FileProtocolHandler", trimmed])
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        } else {
+            std::process::Command::new("explorer.exe")
+                .arg(trimmed)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
     #[cfg(not(windows))]
@@ -177,6 +186,8 @@ struct AgentAppState {
     smart_ops: Arc<SmartOpsGuard>,
     lan_discovery: Arc<LanDiscoveryService>,
     agent_server: RwLock<Arc<AgentServer>>,
+    agent_server_error: RwLock<Option<String>>,
+    bot_slot: Arc<Mutex<Option<Arc<DiscordBotService>>>>,
     discord_controller: Arc<AgentDiscordStandbyController>,
     updater: Mutex<AppUpdater>,
     latest_update_check: RwLock<Option<UpdateCheckResult>>,
@@ -217,6 +228,7 @@ impl AgentAppState {
             "localIps": local_ips,
             "agentPort": st.port,
             "agentRunning": st.running,
+            "agentError": self.agent_server_error.read().unwrap_or_else(|e| e.into_inner()).clone(),
             "connectedClients": st.connected_clients,
             "pairingKey": cfg.agent_pairing_key,
             "fingerprint": self.fingerprint,
@@ -468,6 +480,9 @@ async fn agent_set_tls_enabled(
     }
     if let Ok(mut g) = state.agent_server.write() {
         *g = next_srv;
+    }
+    if let Ok(mut e) = state.agent_server_error.write() {
+        *e = None;
     }
     if let Ok(mut c) = state.config.write() {
         c.agent_tls_enabled = enabled;
@@ -769,6 +784,19 @@ fn agent_upsert_profile(
         .map_err(|e| e.to_string())?;
     state.scheduler.reload_profiles();
     state.current_server().notify_profiles_changed();
+    if let Some(bot) = state.bot_slot.lock().ok().and_then(|g| g.clone()) {
+        let sid = saved.id.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = bot.sync_profile_channel(&sid, false).await;
+        });
+    }
+    {
+        let mgr = state.manager.clone();
+        let sid = saved.id.clone();
+        tauri::async_runtime::spawn(async move {
+            mgr.poll_single_server(&sid).await;
+        });
+    }
     state.emit_state();
     Ok(saved)
 }
@@ -975,18 +1003,49 @@ async fn agent_install_update(
     let lower_name = downloaded.file_name.to_ascii_lowercase();
     if lower_name.ends_with(".exe") || lower_name.ends_with(".zip") {
         if let Ok(exe) = std::env::current_exe() {
+            let _ = state.app_handle.emit(
+                "agent:updateProgress",
+                serde_json::json!({
+                    "stage": "installing",
+                    "percent": 100,
+                    "transferredBytes": downloaded.size_bytes,
+                    "totalBytes": downloaded.size_bytes,
+                    "message": "Stopping servers & applying update...",
+                }),
+            );
+            state.is_quitting.store(true, Ordering::SeqCst);
+            state.smart_ops.stop();
+            state.scheduler.stop();
+            state.lan_discovery.stop();
+            state.manager.stop_monitoring();
+            if state.manager.has_running_managed_servers() {
+                state.manager.shutdown_all_managed(5).await;
+            }
+            state.current_server().stop().await;
+            state.discord_controller.stop_all().await;
             if let Err(e) = spawn_zip_or_exe_self_update(
                 &downloaded.file_path,
                 &exe,
                 std::process::id(),
                 AGENT_UPDATE_LOG_FILE,
             ) {
+                state.is_quitting.store(false, Ordering::SeqCst);
+                state.manager.start_monitoring();
+                state.scheduler.start();
+                state.smart_ops.start();
+                state.lan_discovery.start();
+                if let Err(err) = state.current_server().start().await {
+                    if let Ok(mut g) = state.agent_server_error.write() {
+                        *g = Some(format!("Port {}: {err}", state.current_server().get_status().port));
+                    }
+                }
+                state.sync_discord(false, false).await;
+                state.emit_state();
                 return Ok(serde_json::json!({ "ok": false, "error": e.to_string() }));
             }
             let st = state.inner().clone();
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(350)).await;
-                st.is_quitting.store(true, Ordering::SeqCst);
                 let h = *st.mutex_handle.lock().unwrap_or_else(|e| e.into_inner());
                 release_single_instance_mutex(h);
                 st.app_handle.exit(0);
@@ -1069,6 +1128,8 @@ fn main() {
         &app_version,
         DEFAULT_APP_LOG_KEEP,
     );
+    app_logger.install_tracing(false);
+    tracing::info!("[Agent] Data root: {}", root_dir.display());
 
     tauri::Builder::default()
         .setup(move |app| {
@@ -1109,13 +1170,18 @@ fn main() {
             let mgr_lan = manager.clone();
             let ver_lan = app_version.clone();
             let fp_lan = node_identity.fingerprint.clone();
-            let srv_lan = initial_srv.clone();
+            let h_lan = handle.clone();
+            let default_port = config.agent_port;
             let lan_discovery = LanDiscoveryService::new(LanDiscoveryConfig {
                 role: "agent".to_string(),
                 app_version: Arc::new(move || ver_lan.clone()),
                 get_agent_info: Arc::new(move || {
-                    let st = srv_lan.get_status();
-                    (st.running, st.port)
+                    if let Some(st) = h_lan.try_state::<Arc<AgentAppState>>() {
+                        let info = st.current_server().get_status();
+                        (info.running, info.port)
+                    } else {
+                        (false, default_port)
+                    }
                 }),
                 get_fingerprint: Arc::new(move || Some(fp_lan.clone())),
                 get_local_servers: Arc::new(move || {
@@ -1153,9 +1219,12 @@ fn main() {
             });
 
             let bot_slot: Arc<Mutex<Option<Arc<DiscordBotService>>>> = Arc::new(Mutex::new(None));
+            let ctrl_weak_slot: Arc<Mutex<Option<std::sync::Weak<AgentDiscordStandbyController>>>> =
+                Arc::new(Mutex::new(None));
             let bs_start = bot_slot.clone();
             let bs_stop = bot_slot.clone();
             let bs_status = bot_slot.clone();
+            let cw_cb = ctrl_weak_slot.clone();
             let mgr_dc = manager.clone();
             let cfg_shared = Arc::new(RwLock::new(config.clone()));
             let cfg_dc = cfg_shared.clone();
@@ -1164,10 +1233,21 @@ fn main() {
                 Duration::from_secs(15),
                 Arc::new(move || {
                     let bs = bs_start.clone();
+                    let cw = cw_cb.clone();
                     let mgr = mgr_dc.clone();
                     let cfg = cfg_dc.read().unwrap_or_else(|e| e.into_inner()).clone();
                     Box::pin(async move {
-                        let bot = DiscordBotService::new(mgr, cfg, None, None);
+                        let bot = DiscordBotService::new(
+                            mgr,
+                            cfg,
+                            None,
+                            Some(Arc::new(move |_bs| {
+                                let weak = cw.lock().ok().and_then(|g| g.clone());
+                                if let Some(ctrl) = weak.and_then(|w| w.upgrade()) {
+                                    ctrl.notify_bot_status_change();
+                                }
+                            })),
+                        );
                         if let Ok(mut g) = bs.lock() {
                             *g = Some(bot.clone());
                         }
@@ -1195,6 +1275,9 @@ fn main() {
                     }
                 })),
             );
+            if let Ok(mut g) = ctrl_weak_slot.lock() {
+                *g = Some(Arc::downgrade(&discord_controller));
+            }
 
             let updater = AppUpdater::new(
                 &config.update_repo,
@@ -1215,6 +1298,8 @@ fn main() {
                 smart_ops: smart_ops.clone(),
                 lan_discovery: lan_discovery.clone(),
                 agent_server: RwLock::new(initial_srv),
+                agent_server_error: RwLock::new(None),
+                bot_slot: bot_slot.clone(),
                 discord_controller,
                 updater: Mutex::new(updater),
                 latest_update_check: RwLock::new(None),
@@ -1297,8 +1382,18 @@ fn main() {
                 st_boot.smart_ops.start();
                 st_boot.lan_discovery.start();
 
-                if let Err(err) = st_boot.current_server().start().await {
-                    tracing::error!("[Agent] AgentServer start failed: {err}");
+                match st_boot.current_server().start().await {
+                    Ok(()) => {
+                        if let Ok(mut g) = st_boot.agent_server_error.write() {
+                            *g = None;
+                        }
+                    }
+                    Err(err) => {
+                        tracing::error!("[Agent] AgentServer start failed: {err}");
+                        if let Ok(mut g) = st_boot.agent_server_error.write() {
+                            *g = Some(format!("Port {}: {err}", st_boot.current_server().get_status().port));
+                        }
+                    }
                 }
                 let immediate = st_boot
                     .config

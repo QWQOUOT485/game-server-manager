@@ -184,18 +184,25 @@ async fn tick_scheduler(mgr: &Arc<ServerManager>, state: &Arc<Mutex<SchedulerSta
         let sched = profile.schedules.clone().unwrap_or_default();
 
         // Auto-save interval check
-        if sched.auto_save_interval_min > 0 && is_online {
+        if !is_online {
+            if let Ok(mut st) = state.lock() {
+                st.last_save_at.remove(&profile.id);
+            }
+        } else if sched.auto_save_interval_min > 0 {
             let should_save = if let Ok(mut st) = state.lock() {
-                let due = st
-                    .last_save_at
-                    .get(&profile.id)
-                    .map(|t| t.elapsed().as_secs() >= sched.auto_save_interval_min * 60)
-                    .unwrap_or(true);
-                if due {
+                if let Some(last) = st.last_save_at.get(&profile.id).copied() {
+                    if last.elapsed().as_secs() >= sched.auto_save_interval_min * 60 {
+                        st.last_save_at
+                            .insert(profile.id.clone(), std::time::Instant::now());
+                        true
+                    } else {
+                        false
+                    }
+                } else {
                     st.last_save_at
                         .insert(profile.id.clone(), std::time::Instant::now());
+                    false
                 }
-                due
             } else {
                 false
             };

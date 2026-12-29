@@ -241,10 +241,16 @@ impl ProcessRunner {
         if !spec.cwd.trim().is_empty() && !Path::new(&spec.cwd).exists() {
             anyhow::bail!("找不到伺服器工作目錄: {}", spec.cwd);
         }
-        if (spec.command.contains('\\') || spec.command.contains('/'))
-            && !Path::new(&spec.command).exists()
-        {
-            anyhow::bail!("找不到啟動執行檔: {}", spec.command);
+        if spec.command.contains('\\') || spec.command.contains('/') {
+            let cmd_path = Path::new(&spec.command);
+            let resolved = if cmd_path.is_relative() && !spec.cwd.trim().is_empty() {
+                Path::new(&spec.cwd).join(cmd_path)
+            } else {
+                cmd_path.to_path_buf()
+            };
+            if !resolved.exists() {
+                anyhow::bail!("找不到啟動執行檔: {}", spec.command);
+            }
         }
 
         let is_win_batch = cfg!(windows)
@@ -338,20 +344,34 @@ impl ProcessRunner {
         let on_line_out = on_line.clone();
         let out_task = tokio::spawn(async move {
             if let Some(pipe) = stdout {
-                let mut reader = BufReader::new(pipe).lines();
-                while let Ok(Some(raw)) = reader.next_line().await {
-                    let clean = strip_ansi(&raw).trim_end().to_string();
-                    if clean.is_empty() {
-                        continue;
+                let mut reader = BufReader::new(pipe);
+                let mut buf = Vec::with_capacity(512);
+                loop {
+                    buf.clear();
+                    match reader.read_until(b'\n', &mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {
+                            if buf.len() > 64 * 1024 {
+                                buf.truncate(64 * 1024);
+                            }
+                            while buf.last().is_some_and(|&b| b == b'\n' || b == b'\r') {
+                                buf.pop();
+                            }
+                            let raw = String::from_utf8_lossy(&buf);
+                            let clean = strip_ansi(&raw).trim_end().to_string();
+                            if clean.is_empty() {
+                                continue;
+                            }
+                            let evt = ConsoleLogEvent {
+                                profile_id: runner_for_out.profile_id.clone(),
+                                timestamp: iso_now(),
+                                level: classify_log_level(&clean, false),
+                                line: clean,
+                            };
+                            runner_for_out.record_line(&evt);
+                            on_line_out(evt);
+                        }
                     }
-                    let evt = ConsoleLogEvent {
-                        profile_id: runner_for_out.profile_id.clone(),
-                        timestamp: iso_now(),
-                        level: classify_log_level(&clean, false),
-                        line: clean,
-                    };
-                    runner_for_out.record_line(&evt);
-                    on_line_out(evt);
                 }
             }
         });
@@ -360,20 +380,34 @@ impl ProcessRunner {
         let on_line_err = on_line.clone();
         let err_task = tokio::spawn(async move {
             if let Some(pipe) = stderr {
-                let mut reader = BufReader::new(pipe).lines();
-                while let Ok(Some(raw)) = reader.next_line().await {
-                    let clean = strip_ansi(&raw).trim_end().to_string();
-                    if clean.is_empty() {
-                        continue;
+                let mut reader = BufReader::new(pipe);
+                let mut buf = Vec::with_capacity(512);
+                loop {
+                    buf.clear();
+                    match reader.read_until(b'\n', &mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {
+                            if buf.len() > 64 * 1024 {
+                                buf.truncate(64 * 1024);
+                            }
+                            while buf.last().is_some_and(|&b| b == b'\n' || b == b'\r') {
+                                buf.pop();
+                            }
+                            let raw = String::from_utf8_lossy(&buf);
+                            let clean = strip_ansi(&raw).trim_end().to_string();
+                            if clean.is_empty() {
+                                continue;
+                            }
+                            let evt = ConsoleLogEvent {
+                                profile_id: runner_for_err.profile_id.clone(),
+                                timestamp: iso_now(),
+                                level: classify_log_level(&clean, true),
+                                line: clean,
+                            };
+                            runner_for_err.record_line(&evt);
+                            on_line_err(evt);
+                        }
                     }
-                    let evt = ConsoleLogEvent {
-                        profile_id: runner_for_err.profile_id.clone(),
-                        timestamp: iso_now(),
-                        level: classify_log_level(&clean, true),
-                        line: clean,
-                    };
-                    runner_for_err.record_line(&evt);
-                    on_line_err(evt);
                 }
             }
         });

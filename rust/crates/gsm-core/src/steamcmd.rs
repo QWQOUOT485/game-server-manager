@@ -197,17 +197,31 @@ where
     let cb1 = cb.clone();
     let t1 = tokio::spawn(async move {
         if let Some(p) = stdout {
-            let mut r = BufReader::new(p).lines();
-            while let Ok(Some(line)) = r.next_line().await {
-                let clean = line.trim_end().to_string();
-                if clean.is_empty() {
-                    continue;
-                }
-                cb1(&clean);
-                if let Ok(mut g) = l1.lock() {
-                    g.push(clean);
-                    if g.len() > 500 {
-                        g.remove(0);
+            let mut r = BufReader::new(p);
+            let mut buf = Vec::with_capacity(512);
+            loop {
+                buf.clear();
+                match r.read_until(b'\n', &mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        if buf.len() > 64 * 1024 {
+                            buf.truncate(64 * 1024);
+                        }
+                        while buf.last().is_some_and(|&b| b == b'\n' || b == b'\r') {
+                            buf.pop();
+                        }
+                        let raw = String::from_utf8_lossy(&buf);
+                        let clean = raw.trim_end().to_string();
+                        if clean.is_empty() {
+                            continue;
+                        }
+                        cb1(&clean);
+                        if let Ok(mut g) = l1.lock() {
+                            g.push(clean);
+                            if g.len() > 500 {
+                                g.remove(0);
+                            }
+                        }
                     }
                 }
             }
@@ -218,17 +232,31 @@ where
     let cb2 = cb.clone();
     let t2 = tokio::spawn(async move {
         if let Some(p) = stderr {
-            let mut r = BufReader::new(p).lines();
-            while let Ok(Some(line)) = r.next_line().await {
-                let clean = line.trim_end().to_string();
-                if clean.is_empty() {
-                    continue;
-                }
-                cb2(&clean);
-                if let Ok(mut g) = l2.lock() {
-                    g.push(clean);
-                    if g.len() > 500 {
-                        g.remove(0);
+            let mut r = BufReader::new(p);
+            let mut buf = Vec::with_capacity(512);
+            loop {
+                buf.clear();
+                match r.read_until(b'\n', &mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        if buf.len() > 64 * 1024 {
+                            buf.truncate(64 * 1024);
+                        }
+                        while buf.last().is_some_and(|&b| b == b'\n' || b == b'\r') {
+                            buf.pop();
+                        }
+                        let raw = String::from_utf8_lossy(&buf);
+                        let clean = raw.trim_end().to_string();
+                        if clean.is_empty() {
+                            continue;
+                        }
+                        cb2(&clean);
+                        if let Ok(mut g) = l2.lock() {
+                            g.push(clean);
+                            if g.len() > 500 {
+                                g.remove(0);
+                            }
+                        }
                     }
                 }
             }

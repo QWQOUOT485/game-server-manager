@@ -252,7 +252,8 @@ impl RemoteNodeManager {
     }
 
     pub fn get_node_statuses(&self) -> Vec<RemoteNodeStatus> {
-        self.nodes
+        let mut list: Vec<RemoteNodeStatus> = self
+            .nodes
             .lock()
             .map(|m| {
                 m.values()
@@ -297,7 +298,9 @@ impl RemoteNodeManager {
                     })
                     .collect()
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        list.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+        list
     }
 
     pub fn get_remote_servers(&self) -> Vec<RemoteServerEntry> {
@@ -338,6 +341,11 @@ impl RemoteNodeManager {
                 });
             }
         }
+        out.sort_by(|a, b| {
+            a.node_name
+                .cmp(&b.node_name)
+                .then_with(|| a.profile.id.cmp(&b.profile.id))
+        });
         out
     }
 

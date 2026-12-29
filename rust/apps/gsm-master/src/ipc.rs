@@ -569,6 +569,13 @@ pub async fn gsm_upsert_profile(
             let _ = bot.sync_profile_channel(&sid, false).await;
         });
     }
+    {
+        let mgr = state.manager.clone();
+        let sid = saved.id.clone();
+        tokio::spawn(async move {
+            mgr.poll_single_server(&sid).await;
+        });
+    }
     state.refresh_tray();
     Ok(saved)
 }
@@ -1646,18 +1653,49 @@ pub async fn gsm_download_and_install_update(
     let lower_name = downloaded.file_name.to_ascii_lowercase();
     if lower_name.ends_with(".exe") || lower_name.ends_with(".zip") {
         if let Ok(exe) = std::env::current_exe() {
+            let _ = state.app_handle.emit(
+                "gsm:updateProgress",
+                serde_json::json!({
+                    "stage": "installing",
+                    "percent": 100,
+                    "transferredBytes": downloaded.size_bytes,
+                    "totalBytes": downloaded.size_bytes,
+                    "message": "Stopping servers & applying update...",
+                }),
+            );
+            state.is_quitting.store(true, Ordering::SeqCst);
+            state.smart_ops.stop();
+            state.scheduler.stop();
+            state.remote_nodes.stop();
+            state.lan_discovery.stop();
+            state.manager.stop_monitoring();
+            if state.manager.has_running_managed_servers() {
+                state.manager.shutdown_all_managed(5).await;
+            }
+            if let Some(bot) = state.get_discord_bot() {
+                bot.stop().await;
+            }
+            if let Some(srv) = state.get_agent_server() {
+                srv.stop().await;
+            }
             if let Err(e) = spawn_zip_or_exe_self_update(
                 &downloaded.file_path,
                 &exe,
                 std::process::id(),
                 "gsm-last-update.log",
             ) {
+                state.is_quitting.store(false, Ordering::SeqCst);
+                state.manager.start_monitoring();
+                state.scheduler.start();
+                state.smart_ops.start();
+                state.remote_nodes.start();
+                state.lan_discovery.start();
+                state.inner().sync_integrations().await;
                 return Ok(serde_json::json!({ "ok": false, "error": e.to_string() }));
             }
             let st = state.inner().clone();
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(350)).await;
-                st.is_quitting.store(true, Ordering::SeqCst);
                 let h = *st.mutex_handle.lock().unwrap_or_else(|e| e.into_inner());
                 crate::release_single_instance_mutex(h);
                 st.app_handle.exit(0);
@@ -1670,13 +1708,23 @@ pub async fn gsm_download_and_install_update(
 
 #[tauri::command]
 pub fn gsm_skip_update_version(state: State<'_, Arc<MasterAppState>>, version: String) -> bool {
+    let fresh = load_global_config(&state.root_dir);
     let u = AppUpdater::new(
-        "QWQOUOT485/game-server-manager",
-        "",
+        &fresh.update_repo,
+        &fresh.github_update_token,
         "GameServerManager",
         Some(state.root_dir.join("data").join("updater-state.json")),
     );
     u.skip_version(&version);
+    let clean = version.trim().trim_start_matches(['v', 'V']);
+    if let Ok(mut g) = state.latest_update_check.write() {
+        if let Some(ref mut cur) = *g {
+            if cur.latest_version == clean {
+                cur.has_update = false;
+                cur.skipped = true;
+            }
+        }
+    }
     true
 }
 
@@ -1860,6 +1908,16 @@ pub fn gsm_import_lan_server(
         .upsert_profile(prof)
         .map_err(|e| e.to_string())?;
     state.scheduler.reload_profiles();
+    if let Some(srv) = state.get_agent_server() {
+        srv.notify_profiles_changed();
+    }
+    {
+        let mgr = state.manager.clone();
+        let sid = saved.id.clone();
+        tokio::spawn(async move {
+            mgr.poll_single_server(&sid).await;
+        });
+    }
     state.refresh_tray();
     Ok(saved)
 }

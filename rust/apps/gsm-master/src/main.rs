@@ -151,10 +151,19 @@ pub fn set_open_at_login(_enabled: bool) -> bool {
 pub fn open_in_shell(target: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
-        std::process::Command::new("explorer.exe")
-            .arg(target)
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        let trimmed = target.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("http://") || lower.starts_with("https://") {
+            std::process::Command::new("rundll32.exe")
+                .args(["url.dll,FileProtocolHandler", trimmed])
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        } else {
+            std::process::Command::new("explorer.exe")
+                .arg(trimmed)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
     #[cfg(not(windows))]
@@ -246,6 +255,7 @@ pub struct MasterAppState {
     pub remote_nodes: Arc<RemoteNodeManager>,
     pub lan_discovery: Arc<LanDiscoveryService>,
     pub agent_server: RwLock<Option<Arc<AgentServer>>>,
+    pub agent_server_error: RwLock<Option<String>>,
     pub discord_bot: RwLock<Option<Arc<DiscordBotService>>>,
     pub latest_update_check: RwLock<Option<UpdateCheckResult>>,
     pub sync_lock: AsyncMutex<()>,
@@ -282,6 +292,11 @@ impl MasterAppState {
             return srv.get_status();
         }
         let cfg = self.config.read().unwrap_or_else(|e| e.into_inner());
+        let error = self
+            .agent_server_error
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         AgentRuntimeInfo {
             running: false,
             host: cfg.agent_host.clone(),
@@ -292,6 +307,7 @@ impl MasterAppState {
             security_lock: cfg.agent_security_lock,
             tls_enabled: cfg.agent_tls_enabled,
             tls_fingerprint: None,
+            error,
         }
     }
 
@@ -351,6 +367,9 @@ impl MasterAppState {
         if let Some(s) = old_srv {
             s.stop().await;
         }
+        if let Ok(mut e) = self.agent_server_error.write() {
+            *e = None;
+        }
         if cfg.enable_agent_server {
             let st_c = self.clone();
             let st_p = self.clone();
@@ -400,6 +419,9 @@ impl MasterAppState {
                 }
                 Err(err) => {
                     tracing::error!("[Master] AgentServer start failed: {err}");
+                    if let Ok(mut e) = self.agent_server_error.write() {
+                        *e = Some(format!("Port {}: {err}", cfg.agent_port));
+                    }
                     srv.stop().await;
                 }
             }
@@ -538,6 +560,8 @@ fn main() {
         &app_version,
         DEFAULT_APP_LOG_KEEP,
     );
+    app_logger.install_tracing(false);
+    tracing::info!("[Master] Data root: {}", root_dir.display());
 
     tauri::Builder::default()
         .setup(move |app| {
@@ -620,6 +644,7 @@ fn main() {
                 remote_nodes,
                 lan_discovery,
                 agent_server: RwLock::new(None),
+                agent_server_error: RwLock::new(None),
                 discord_bot: RwLock::new(None),
                 latest_update_check: RwLock::new(None),
                 sync_lock: AsyncMutex::new(()),

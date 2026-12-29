@@ -447,15 +447,11 @@ pub fn spawn_zip_or_exe_self_update(
              "$ErrorActionPreference = 'Stop'\r\n\
              $log = '{log}'\r\n\
              function Write-Log([string]$m) {{ Add-Content -LiteralPath $log -Value ('[' + (Get-Date -Format o) + '] ' + $m) -Encoding UTF8 }}\r\n\
-             function Copy-WithRetry([string]$from, [string]$to, [bool]$isDir) {{\r\n\
+             function Copy-WithRetry([string]$from, [string]$to) {{\r\n\
                $maxTries = 25\r\n\
                for ($i = 1; $i -le $maxTries; $i++) {{\r\n\
                  try {{\r\n\
-                   if ($isDir) {{\r\n\
-                     Copy-Item -LiteralPath $from -Destination $to -Recurse -Force\r\n\
-                   }} else {{\r\n\
-                     Copy-Item -LiteralPath $from -Destination $to -Force\r\n\
-                   }}\r\n\
+                   Copy-Item -LiteralPath $from -Destination $to -Force\r\n\
                    return\r\n\
                  }} catch {{\r\n\
                    if ($i -eq $maxTries) {{ throw }}\r\n\
@@ -476,19 +472,31 @@ pub fn spawn_zip_or_exe_self_update(
                  if (Test-Path -LiteralPath $stage) {{ Remove-Item -LiteralPath $stage -Recurse -Force }}\r\n\
                  Expand-Archive -LiteralPath $src -DestinationPath $stage -Force\r\n\
                  Write-Log 'Archive extracted'\r\n\
+                 $stageRoot = (Resolve-Path -LiteralPath $stage).Path.TrimEnd('\\','/')\r\n\
                  $skip = @('gsm-data','profiles','data','logs','backups','crash-logs','remote-logs','.env')\r\n\
-                 Get-ChildItem -LiteralPath $stage -Force | ForEach-Object {{\r\n\
-                   if ($skip -contains $_.Name.ToLowerInvariant()) {{ return }}\r\n\
-                   $dest = Join-Path $dstDir $_.Name\r\n\
-                   Copy-WithRetry $_.FullName $dest ([bool]$_.PSIsContainer)\r\n\
+                 Get-ChildItem -LiteralPath $stageRoot -Recurse -File -Force | ForEach-Object {{\r\n\
+                   $rel = $_.FullName.Substring($stageRoot.Length).TrimStart('\\','/')\r\n\
+                   $top = ($rel -split '[\\\\/]')[0].ToLowerInvariant()\r\n\
+                   if ($skip -contains $top) {{ return }}\r\n\
+                   $dest = Join-Path $dstDir $rel\r\n\
+                   $destParent = Split-Path -Parent $dest\r\n\
+                   if ($destParent -and -not (Test-Path -LiteralPath $destParent)) {{\r\n\
+                     New-Item -ItemType Directory -Path $destParent -Force | Out-Null\r\n\
+                   }}\r\n\
+                   Copy-WithRetry $_.FullName $dest\r\n\
                  }}\r\n\
-                 $candidate = Join-Path $stage '{target_name}'\r\n\
+                 $candidate = Join-Path $stageRoot '{target_name}'\r\n\
                  if (Test-Path -LiteralPath $candidate) {{\r\n\
-                   Copy-WithRetry $candidate $dstExe $false\r\n\
+                   Copy-WithRetry $candidate $dstExe\r\n\
+                 }} else {{\r\n\
+                   $rootExes = @(Get-ChildItem -LiteralPath $stageRoot -File -Filter '*.exe')\r\n\
+                   if ($rootExes.Count -eq 1) {{\r\n\
+                     Copy-WithRetry $rootExes[0].FullName $dstExe\r\n\
+                   }}\r\n\
                  }}\r\n\
                  Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue\r\n\
                }} else {{\r\n\
-                 Copy-WithRetry $src $dstExe $false\r\n\
+                 Copy-WithRetry $src $dstExe\r\n\
                }}\r\n\
                Write-Log 'Files updated, relaunching target'\r\n\
                Start-Process -FilePath $dstExe -WorkingDirectory $dstDir\r\n\
@@ -516,7 +524,23 @@ pub fn spawn_zip_or_exe_self_update(
             target_name = esc_s(&target_name),
         );
         fs::write(&script_path, ps)?;
-        std::process::Command::new("powershell.exe")
+        if let Ok(mut lf) = fs::OpenOptions::new().create(true).append(true).open(&log_path) {
+            let _ = writeln!(
+                lf,
+                "[{}] [Rust] Spawning updater helper pid={} script={} target={}",
+                iso_now(),
+                pid,
+                script_path.display(),
+                target_exe.display()
+            );
+        }
+        let sys_ps = Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+        let ps_exe: &Path = if sys_ps.is_file() {
+            sys_ps
+        } else {
+            Path::new("powershell.exe")
+        };
+        let mut child = std::process::Command::new(ps_exe)
             .args([
                 "-NoProfile",
                 "-ExecutionPolicy",
@@ -526,8 +550,24 @@ pub fn spawn_zip_or_exe_self_update(
                 "-File",
             ])
             .arg(&script_path)
-            .creation_flags(0x0800_0000 | 0x0000_0008) // CREATE_NO_WINDOW | DETACHED_PROCESS
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            // IMPORTANT: Do NOT combine CREATE_NO_WINDOW (0x0800_0000) with DETACHED_PROCESS (0x0000_0008);
+            // Windows PowerShell silently aborts before executing line 1 under that flag combo.
+            .creation_flags(0x0800_0000 | 0x0000_0200) // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
             .spawn()?;
+        std::thread::sleep(Duration::from_millis(250));
+        if let Ok(Some(status)) = child.try_wait() {
+            if !status.success() {
+                let msg = format!("更新腳本啟動失敗 (exit={status})");
+                if let Ok(mut lf) = fs::OpenOptions::new().create(true).append(true).open(&log_path)
+                {
+                    let _ = writeln!(lf, "[{}] [Rust] {msg}", iso_now());
+                }
+                anyhow::bail!("{msg}");
+            }
+        }
         Ok(())
     }
     #[cfg(not(windows))]

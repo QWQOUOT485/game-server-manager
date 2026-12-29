@@ -438,3 +438,91 @@ fn app_logger_write_raw_line_redacts_secrets() {
     assert!(content.contains("[REDACTED]"));
     assert!(content.contains("hello"));
 }
+
+#[cfg(windows)]
+#[test]
+fn self_update_zip_replaces_exe_preserves_user_data_and_avoids_nested_templates() {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let tmp = TempDir::new().unwrap();
+    let target_dir = tmp.path().join("target");
+    fs::create_dir_all(target_dir.join("gsm-data")).unwrap();
+    fs::create_dir_all(target_dir.join("templates").join("profiles")).unwrap();
+
+    let whoami = fs::read(r"C:\Windows\System32\whoami.exe").unwrap();
+    let hostname = fs::read(r"C:\Windows\System32\hostname.exe").unwrap();
+    assert_ne!(whoami, hostname);
+
+    let target_exe = target_dir.join("DummyApp.exe");
+    fs::write(&target_exe, &whoami).unwrap();
+    fs::write(target_dir.join("gsm-data").join(".env"), "KEEP_ME=1\n").unwrap();
+    fs::write(
+        target_dir.join("templates").join("profiles").join("old.example.json"),
+        r#"{"old":true}"#,
+    )
+    .unwrap();
+
+    let upd_dir = tmp.path().join("gsm-upd-99999");
+    fs::create_dir_all(&upd_dir).unwrap();
+    let zip_path = upd_dir.join("DummyApp-0.8.4.zip");
+    {
+        let f = fs::File::create(&zip_path).unwrap();
+        let mut zw = zip::ZipWriter::new(f);
+        let opts = SimpleFileOptions::default();
+        zw.start_file("DummyApp.exe", opts).unwrap();
+        zw.write_all(&hostname).unwrap();
+        zw.start_file("templates/profiles/new.example.json", opts).unwrap();
+        zw.write_all(br#"{"new":true}"#).unwrap();
+        zw.start_file("gsm-data/.env", opts).unwrap();
+        zw.write_all(b"OVERWRITE_ATTEMPT=1\n").unwrap();
+        zw.finish().unwrap();
+    }
+
+    let mut short_child = std::process::Command::new("cmd.exe")
+        .args(["/c", "exit", "0"])
+        .spawn()
+        .unwrap();
+    let exited_pid = short_child.id();
+    let _ = short_child.wait();
+
+    let log_name = "gsm-e2e-self-update-test.log";
+    let log_path = std::env::temp_dir().join(log_name);
+    let _ = fs::remove_file(&log_path);
+
+    spawn_zip_or_exe_self_update(&zip_path, &target_exe, exited_pid, log_name).unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let mut updated = false;
+    while std::time::Instant::now() < deadline {
+        if fs::read(&target_exe).ok().as_deref() == Some(hostname.as_slice()) {
+            updated = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(600));
+
+    let log_content = fs::read_to_string(&log_path).unwrap_or_default();
+    let _ = fs::remove_file(&log_path);
+
+    assert!(updated, "DummyApp.exe was not replaced. Log:\n{log_content}");
+    assert_eq!(
+        fs::read_to_string(target_dir.join("gsm-data").join(".env")).unwrap(),
+        "KEEP_ME=1\n"
+    );
+    assert!(target_dir
+        .join("templates")
+        .join("profiles")
+        .join("new.example.json")
+        .is_file());
+    assert!(!target_dir.join("templates").join("templates").exists());
+    assert!(
+        log_content.contains("Updater helper started"),
+        "Missing helper start log:\n{log_content}"
+    );
+    assert!(
+        log_content.contains("Files updated, relaunching target"),
+        "Missing completion log:\n{log_content}"
+    );
+}

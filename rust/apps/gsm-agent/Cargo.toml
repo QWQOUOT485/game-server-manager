@@ -1,0 +1,31 @@
+[package]
+name = "gsm-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow.workspace = true
+arboard = "3"
+gsm-adapters = { path = "../../crates/gsm-adapters" }
+gsm-core = { path = "../../crates/gsm-core" }
+gsm-discord = { path = "../../crates/gsm-discord" }
+gsm-protocol = { path = "../../crates/gsm-protocol" }
+rfd = "0.15"
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tokio.workspace = true
+tracing.workspace = true
+urlencoding = "2.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading"] }
+winreg = "0.52"

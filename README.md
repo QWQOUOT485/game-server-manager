@@ -3,20 +3,20 @@
 **English** | [繁體中文](./README.zh-TW.md)
 
 ![AI-Assisted](https://img.shields.io/badge/Developed%20with-AI%20Collaboration-6366f1?style=flat-square)
-![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Android%208.0%2B-0078D6?style=flat-square)
-![Stack](https://img.shields.io/badge/Stack-Electron%20%C2%B7%20TypeScript%20%C2%B7%20Kotlin%20Compose-3178C6?style=flat-square)
+![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Mobile%20PWA-0078D6?style=flat-square)
+![Stack](https://img.shields.io/badge/Stack-Rust%20%C2%B7%20Tauri%20v2%20%C2%B7%20WebView2-dea584?style=flat-square)
 ![i18n](https://img.shields.io/badge/Language-EN%20%7C%20%E7%B9%81%E4%B8%AD-10b981?style=flat-square)
 
 A **game-agnostic**, self-hosted universal game server management suite consisting of **3 companion apps**:
 
 1. **`GSM Desktop` (Master Control Center)** — Full-featured Windows control center & Master Hub for local + remote servers and Discord integration.
 2. **`GSM Agent` (Receiver Node)** — Lightweight Windows node app for secondary PCs hosting game servers.
-3. **`GSM Mobile` (Native Android App)** — Kotlin + Jetpack Compose companion app for one-tap server power control and live console commands from anywhere.
+3. **`GSM Mobile Web UI` (Built-in HTML/PWA)** — Zero-install responsive mobile web interface served directly by `GSM Master` / `GSM Agent` on port `3456` (replaces the standalone Android APK).
 
 ```mermaid
 flowchart LR
-  Mobile["GSM Mobile (Android)"] -->|"HTTPS (Self-Signed TLS + TOFU Pinning) + HMAC-SHA256"| Master["GSM Desktop (Main PC Hub)"]
-  Master -->|"LAN HTTP + HMAC-SHA256"| Agent["GSM Agent (Other PCs)"]
+  Mobile["Mobile Browser / PWA (iOS & Android)"] -->|"HTTP(S) + HMAC-SHA256"| Master["GSM Master (Rust + Tauri v2, ~13.2 MB)"]
+  Master -->|"LAN HTTP(S) + HMAC-SHA256"| Agent["GSM Agent (Rust + Tauri v2, ~12.5 MB)"]
   Master -->|"Local Processes / RCON"| LocalGames["Main PC Game Servers"]
   Agent -->|"Local Processes / RCON"| RemoteGames["Remote PC Game Servers"]
 ```
@@ -29,9 +29,10 @@ flowchart LR
 
 | App | Download Asset | Best For | Key Capabilities |
 | :--- | :--- | :--- | :--- |
-| **GSM Desktop** (Master) | `GameServerManager-<ver>-win-x64.zip` | Your **Main PC** | Full local + remote server management, Master Hub proxy (`?scope=hub`), Console, Players, Mods, `server.properties`, Hot Backups, Telemetry, Schedules, Smart Ops, Discord Bot, Built-in HTTPS, Auto-Updater |
-| **GSM Agent** (Receiver) | `GSM-Agent-<ver>-win-x64.zip` | **Secondary PCs** hosting servers | Minimalist UI, 16-char pairing key, Security Lock, local server path picker, Start/Save/Restart/Stop, optional HTTPS, Debug Logs, Auto-Updater |
-| **GSM Mobile** (Android) | `GSM-Mobile-<ver>.apk` | **Your Phone** (Android 8.0+) | Pair **Master Hub** to control ALL PCs in one list, LAN + WAN auto-fallback, TOFU cert pinning, Keystore-encrypted keys, Start/Safe Stop/Restart/Save, Live SSE Console & Commands, In-App OTA Updater |
+| **GSM Desktop** (Master) | `GameServerManager-<ver>-win-x64.zip` (~13.2 MB exe) | Your **Main PC** | Full local + remote server management, Master Hub proxy (`?scope=hub`), Console, Players, Mods, `server.properties`, Hot Backups, Telemetry, Schedules, Smart Ops, Discord Bot, Built-in HTTPS, Embedded Mobile PWA |
+| **GSM Agent** (Receiver) | `GSM-Agent-<ver>-win-x64.zip` (~12.5 MB exe) | **Secondary PCs** hosting servers | Minimalist UI, 16-char pairing key, Security Lock, local server path picker, Start/Save/Restart/Stop, optional HTTPS, Debug Logs, Embedded Mobile PWA |
+| **GSM Headless** (CLI) | `GSM-Headless-<ver>-win-x64.zip` (~9.6 MB exe) | **Servers / CLI** | Lightweight headless daemon with zero GUI overhead, DPAPI, Scheduler, Smart Ops, Agent/Mobile API |
+| **GSM Mobile Web UI** (PWA) | Built into Master & Agent (`http(s)://<IP>:3456/`) | **Any Phone / Browser** | Zero-install iOS & Android PWA, works over HTTP LAN & HTTPS WAN with pure-JS HMAC-SHA256, Start/Save/Restart/Stop, Live SSE Console, Quick Commands |
 
 ---
 
@@ -69,30 +70,14 @@ flowchart LR
 
 ---
 
-## 3. GSM Mobile (Native Android App)
+## 3. GSM Mobile Web UI (Built-in HTML/PWA)
 
-### Key Features
-- **Master Hub Support (One Node Controls All PCs)**: Pair just your **Main PC (Master)** to view and control servers on both your Main PC and every paired Agent PC, grouped cleanly by host.
-- **Zero-VPN Direct WAN + LAN Dual-Address Fallback**: Configure both a LAN URL and a WAN HTTPS URL; the app automatically tries LAN Wi-Fi first and falls back to WAN when you are outside on 4G/5G.
-- **Forgiving Input & Persistent Hints**: Format hints (`http://IP:3456`, `https://host:3456`, `XXXX-XXXX-XXXX-XXXX`) stay visible while typing, pairing keys are case-insensitive, and bare IPs/hostnames auto-complete with a live connection preview.
-- **Zero-Trust Mobile Security**:
-  - **HMAC-SHA256-only authentication** (never sends plaintext Bearer tokens).
-  - **Strict TOFU TLS SHA-256 Pinning** for self-signed PC certs (plus node fingerprint verification).
-  - **Android Keystore AES-256-GCM** encrypted storage for pairing keys.
-  - **LAN-only HTTP guard**: Public WAN addresses strictly require HTTPS.
-- **Power Controls & Foreground Live Console**: 4-state cards with **Start**, **Save World**, **Restart** (confirm dialog), **Safe Stop** (confirm dialog), plus a live SSE console (`limit=200` history + real-time stream, keyword search, command history, quick-command chips).
-- **In-App Self-Updater**: Automatically checks GitHub Releases on launch (or manually via the update icon), verifies `SHA256SUMS.txt` before installing, and launches the Android package installer.
+No APK or app store install required! Open `http://<PC-IP>:3456/` (or `https://<PC-IP-or-DDNS>:3456/` when TLS is enabled) on any phone or tablet browser:
 
-### Usage
-- **Home LAN Wi-Fi**:
-  1. Install `GSM-Mobile-<ver>.apk` on Android 8.0+.
-  2. Open **Nodes** → **`+`** → enter your Main PC's LAN IP (e.g. `192.168.0.199` or `https://192.168.0.199:3456` if HTTPS is enabled) and Main PC's Pairing Key.
-  3. Tap **Test & Pair**, confirm the fingerprint matches your PC, and tap **Trust & Save**.
-- **Zero-VPN Direct WAN (4G/5G outside home)**:
-  1. On **Main PC (Master)** → **Global Settings** → enable **Built-in HTTPS** and save (note the `TLS SHA-256` fingerprint). *Secondary Agent PCs do NOT need HTTPS or port forwarding.*
-  2. On your **home router** → assign a static LAN IP to Main PC and forward **TCP Port `3456`** → Main PC `:3456` (optionally set up free DDNS if your public IP changes).
-  3. Ensure **Windows Firewall** allows inbound **TCP `3456`**.
-  4. In **GSM Mobile** → enter both **LAN URL** (`https://<Main-PC-LAN-IP>:3456`) and **WAN URL** (`https://<Public-IP-or-DDNS>:3456`) + Pairing Key, test WAN while on **4G/5G** (off home Wi-Fi), verify the `TLS SHA-256` fingerprint, and save.
+- **Master Hub Support**: Opening the Master PC's URL shows and controls both local and every paired Agent PC's servers.
+- **Full HMAC-SHA256 Auth in Browser**: Pure-JS SHA-256 & HMAC-SHA256 signing works on both plain HTTP LAN and HTTPS WAN (never sends plaintext Bearer tokens).
+- **Installable PWA**: Use **Add to Home Screen** on iOS Safari or Android Chrome for an app-like experience.
+- **Controls & Console**: Start / Save / Restart / Stop (with confirm modal), live SSE console with keyword filter, and Quick Commands with `{placeholder}` auto-fill.
 
 ---
 
@@ -109,19 +94,19 @@ flowchart LR
 
 ## Build from Source
 
+### Rust + Tauri v2 (Recommended — ~13 MB binaries, zero Electron)
 ```powershell
-npm install
-node .\node_modules\electron\install.js   # if npm allow-scripts skipped Electron
-npm run build
-npm test
+cd rust
+cargo test --workspace
+cargo build --release --workspace
+cd ..
+node scripts/package-rust.mjs --skip-build   # outputs to release-rust/
 ```
 
-Package Windows builds (`GameServerManager` + `GSM-Agent`) and Android APK:
-
+### Frontend / Legacy TypeScript Checks
 ```powershell
-npm run package:win
-cd apps\android
-.\gradlew.bat testDebugUnitTest assembleDebug
+npm install
+npm test
 ```
 
 ---

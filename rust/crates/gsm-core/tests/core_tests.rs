@@ -1,0 +1,324 @@
+use gsm_core::*;
+use std::collections::HashMap;
+use std::fs;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::Arc;
+use tempfile::TempDir;
+
+#[test]
+fn env_round_trip_and_dpapi_cipher() {
+    let tmp = TempDir::new().unwrap();
+    let cipher = Arc::new(WindowsDpapiCipher);
+    set_global_secret_cipher(Some(cipher.clone()));
+
+    let mut updates = HashMap::new();
+    updates.insert("DISCORD_TOKEN".to_string(), "tok_super_secret".to_string());
+    updates.insert("SECRET_CUSTOM_KEY".to_string(), "val\"with'quotes".to_string());
+    updates.insert("PLAIN_VAL".to_string(), "hello # world".to_string());
+    update_env_values(tmp.path(), &updates).unwrap();
+
+    let raw_env = fs::read_to_string(tmp.path().join(".env")).unwrap();
+    assert!(!raw_env.contains("tok_super_secret"));
+    assert!(raw_env.contains("enc:win-dpapi:") || !cfg!(windows));
+
+    let loaded = load_env_file(tmp.path());
+    assert_eq!(loaded.get("DISCORD_TOKEN").map(String::as_str), Some("tok_super_secret"));
+    assert_eq!(loaded.get("SECRET_CUSTOM_KEY").map(String::as_str), Some("val\"with'quotes"));
+    assert_eq!(loaded.get("PLAIN_VAL").map(String::as_str), Some("hello # world"));
+
+    // Legacy Electron enc:dpapi: must be cleared cleanly
+    fs::write(tmp.path().join(".env"), "DISCORD_TOKEN=enc:dpapi:LEGACYBLOB==\n").unwrap();
+    let loaded_legacy = load_env_file(tmp.path());
+    assert_eq!(loaded_legacy.get("DISCORD_TOKEN").map(String::as_str), Some(""));
+
+    set_global_secret_cipher(None);
+}
+
+#[test]
+fn profile_validation_uses_adapter_default_protocol_and_port() {
+    let pal = serde_json::json!({
+        "id": "pal-1",
+        "name": "Palworld",
+        "adapter": "palworld",
+    });
+    let p = validate_profile(&pal, "pal-1.json").unwrap();
+    assert_eq!(p.network.protocol, NetworkProtocol::Udp);
+    assert_eq!(p.network.port, 8211);
+
+    let mc = serde_json::json!({
+        "id": "mc-1",
+        "name": "Minecraft",
+        "adapter": "minecraft",
+    });
+    let m = validate_profile(&mc, "mc-1.json").unwrap();
+    assert_eq!(m.network.protocol, NetworkProtocol::Tcp);
+    assert_eq!(m.network.port, 25565);
+    assert!(m.quick_commands.unwrap().len() >= 5);
+}
+
+#[test]
+fn quick_command_placeholders_ignore_json_braces() {
+    let tpl = r#"tellraw @a {"text":"Hello {player}!"} && say {msg}"#;
+    let ph = extract_command_placeholders(tpl);
+    assert_eq!(ph, vec!["player".to_string(), "msg".to_string()]);
+    let mut vals = HashMap::new();
+    vals.insert("player".to_string(), "Red".to_string());
+    vals.insert("msg".to_string(), "Welcome".to_string());
+    let rendered = render_command_lines(tpl, &vals);
+    assert_eq!(rendered.len(), 1);
+    assert!(rendered[0].contains(r#"{"text":"Hello Red!"}"#));
+}
+
+#[test]
+fn app_logger_redacts_secrets_and_resets_after_clear() {
+    let tmp = TempDir::new().unwrap();
+    let logger = AppRuntimeLogger::init(tmp.path(), "gsm-master", "0.8.0", 5);
+    logger.write(
+        "INFO",
+        r#"Authorization: Bearer tok123 Basic dXNlcjpwYXNz {"password":"pw!"} DISCORD_TOKEN=dt enc:dpapi:OLD== enc:win-dpapi:NEW=="#,
+    );
+    let content = fs::read_to_string(&logger.current_log_path).unwrap();
+    for secret in ["tok123", "dXNlcjpwYXNz", "pw!", "=dt", "OLD==", "NEW=="] {
+        assert!(!content.contains(secret), "leaked secret: {secret}\n{content}");
+    }
+    assert!(content.contains("[REDACTED]"));
+    assert!(content.contains("[REDACTED_DPAPI]"));
+
+    let res = clear_app_runtime_logs(tmp.path(), Some(&logger.current_log_path), None);
+    assert!(res.truncated_current);
+    logger.write("INFO", "after-clear-line");
+    let after = fs::read_to_string(&logger.current_log_path).unwrap();
+    assert!(after.contains("after-clear-line"));
+}
+
+#[tokio::test]
+async fn backup_manager_creates_rotates_and_guards_nested_output() {
+    let tmp = TempDir::new().unwrap();
+    let work = tmp.path().join("srv");
+    let world = work.join("world");
+    fs::create_dir_all(&world).unwrap();
+    fs::write(world.join("level.dat"), b"world-data").unwrap();
+    fs::write(world.join("session.lock"), b"locked").unwrap();
+
+    let bm = BackupManager::new(Some(tmp.path().join("backups")));
+    let mut profile = validate_profile(
+        &serde_json::json!({
+            "id": "bak-test",
+            "name": "Bak Test",
+            "adapter": "minecraft",
+            "launch": { "workingDir": work.to_string_lossy() },
+            "backup": { "enabled": true, "sourceDirs": ["world"], "outputDir": "", "maxKeep": 2 }
+        }),
+        "bak.json",
+    )
+    .unwrap();
+
+    let r1 = bm
+        .create_backup::<std::future::Ready<anyhow::Result<()>>, std::future::Ready<anyhow::Result<()>>>(
+            &profile,
+            BackupTrigger::Manual,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(r1.size_bytes > 0);
+    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    bm.create_backup::<std::future::Ready<anyhow::Result<()>>, std::future::Ready<anyhow::Result<()>>>(
+        &profile,
+        BackupTrigger::Manual,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    bm.create_backup::<std::future::Ready<anyhow::Result<()>>, std::future::Ready<anyhow::Result<()>>>(
+        &profile,
+        BackupTrigger::Manual,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(bm.list_backups(&profile).len(), 2);
+
+    // Output inside source dir must be rejected
+    profile.backup.output_dir = world.join("nested").to_string_lossy().to_string();
+    assert!(bm
+        .create_backup::<std::future::Ready<anyhow::Result<()>>, std::future::Ready<anyhow::Result<()>>>(
+            &profile,
+            BackupTrigger::Manual,
+            None,
+            None,
+        )
+        .await
+        .is_err());
+}
+
+#[test]
+fn telemetry_grace_period_and_unknown_count_guard() {
+    let store = TelemetryStore::new(None);
+    let make_snap = |players: Vec<PlayerInfo>, pc: usize, known: Option<bool>, err: Option<&str>| ServerSnapshot {
+        profile_id: "mc".into(),
+        name: "MC".into(),
+        adapter: AdapterKind::Minecraft,
+        state: ServerLifecycleState::Online,
+        managed_by_app: true,
+        pid: None,
+        version: None,
+        motd: None,
+        players,
+        player_count: pc,
+        player_count_known: known,
+        max_players: Some(20),
+        latency_ms: Some(15),
+        probe_error: err.map(str::to_string),
+        port: Some(25565),
+        metrics: None,
+        closing: None,
+        backing_up: None,
+        checked_at: iso_now(),
+    };
+
+    let t0 = 1_000_000;
+    store.record_snapshot_at(&make_snap(vec![PlayerInfo { name: "Red".into(), id: None, level: None }], 1, Some(true), None), t0);
+    // Transient empty with playerCountKnown = false should NOT evict Red
+    store.record_snapshot_at(&make_snap(vec![], 0, Some(false), None), t0 + 120_000);
+    assert!(store.get_player_stats("mc", 10)[0].sessions == 1);
+    // Healthy re-appearance should remain same session
+    store.record_snapshot_at(&make_snap(vec![PlayerInfo { name: "Red".into(), id: None, level: None }], 1, Some(true), None), t0 + 150_000);
+    assert_eq!(store.get_player_stats("mc", 10)[0].sessions, 1);
+    // Healthy empty for >= 90s evicts Red, so next join starts session 2
+    store.record_snapshot_at(&make_snap(vec![], 0, Some(true), None), t0 + 160_000);
+    store.record_snapshot_at(&make_snap(vec![], 0, Some(true), None), t0 + 260_000);
+    store.record_snapshot_at(&make_snap(vec![PlayerInfo { name: "Red".into(), id: None, level: None }], 1, Some(true), None), t0 + 270_000);
+    assert_eq!(store.get_player_stats("mc", 10)[0].sessions, 2);
+}
+
+#[tokio::test]
+async fn smart_ops_pauses_idle_on_probe_error_and_triggers_after_healthy_minutes() {
+    let tmp = TempDir::new().unwrap();
+    let cfg = load_global_config(tmp.path());
+    let mgr = ServerManager::new(cfg);
+    mgr.upsert_profile(
+        validate_profile(
+            &serde_json::json!({
+                "id": "idle-mc",
+                "name": "Idle MC",
+                "adapter": "minecraft",
+                "smartOps": {
+                    "autoRestartOnCrash": false,
+                    "maxCrashRestarts": 3,
+                    "crashWindowMin": 10,
+                    "idleShutdownMin": 5,
+                    "allowDiscordWakeStart": false,
+                    "alertMemoryThresholdMB": 0,
+                    "alertLatencyThresholdMs": 0,
+                    "alertDiskMinFreeGB": 0
+                }
+            }),
+            "idle.json",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+
+    let fake_now = Arc::new(AtomicI64::new(1_000_000));
+    let now_clone = fake_now.clone();
+    let guard = SmartOpsGuard::with_hooks(
+        mgr.clone(),
+        Arc::new(move || now_clone.load(Ordering::SeqCst)),
+        None,
+        600_000,
+        vec![100],
+    );
+    guard.start();
+    let mut rx = mgr.events.subscribe();
+
+    let emit = |known: Option<bool>, err: Option<&str>| {
+        mgr.events.emit(GsmEvent::SnapshotUpdated(ServerSnapshot {
+            profile_id: "idle-mc".into(),
+            name: "Idle MC".into(),
+            adapter: AdapterKind::Minecraft,
+            state: ServerLifecycleState::Online,
+            managed_by_app: true,
+            pid: None,
+            version: None,
+            motd: None,
+            players: vec![],
+            player_count: 0,
+            player_count_known: known,
+            max_players: Some(20),
+            latency_ms: Some(10),
+            probe_error: err.map(str::to_string),
+            port: Some(25565),
+            metrics: None,
+            closing: None,
+            backing_up: None,
+            checked_at: iso_now(),
+        }));
+    };
+
+    emit(Some(true), None);
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    fake_now.fetch_add(3 * 60_000, Ordering::SeqCst);
+    emit(Some(true), None);
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+
+    // Outage pauses accumulation
+    fake_now.fetch_add(5 * 60_000, Ordering::SeqCst);
+    emit(Some(false), Some("timeout"));
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    // Resume (still only 3m accumulated)
+    fake_now.fetch_add(60_000, Ordering::SeqCst);
+    emit(Some(true), None);
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+
+    // Add 2 more healthy minutes -> triggers IdleShutdown
+    fake_now.fetch_add(2 * 60_000, Ordering::SeqCst);
+    emit(Some(true), None);
+
+    let mut saw_idle = false;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    while tokio::time::Instant::now() < deadline {
+        match tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv()).await {
+            Ok(Ok(GsmEvent::ServerAlert(a))) if a.kind == AlertKind::IdleShutdown => {
+                saw_idle = true;
+                break;
+            }
+            Ok(Ok(_)) => continue,
+            _ => continue,
+        }
+    }
+    guard.stop();
+    assert!(saw_idle, "expected IdleShutdown alert after 5 healthy idle minutes");
+}
+
+#[test]
+fn server_properties_and_mods_and_cron_work() {
+    let tmp = TempDir::new().unwrap();
+    let prop_path = tmp.path().join("server.properties");
+    fs::write(&prop_path, "# Header comment\nmotd=Old\nserver-port=25565\n").unwrap();
+    let read = read_server_properties(&tmp.path().to_string_lossy());
+    assert!(read.exists);
+    assert_eq!(read.raw_map.get("motd").map(String::as_str), Some("Old"));
+
+    let mut updates = HashMap::new();
+    updates.insert("motd".to_string(), "New MOTD".to_string());
+    let wr = write_server_properties(&tmp.path().to_string_lossy(), &updates).unwrap();
+    assert_eq!(wr.changed_keys, vec!["motd".to_string()]);
+    assert!(fs::read_to_string(&prop_path).unwrap().contains("# Header comment"));
+
+    // Mod toggle & path traversal guard
+    let mods_dir = tmp.path().join("mods");
+    fs::create_dir_all(&mods_dir).unwrap();
+    fs::write(mods_dir.join("test.jar"), b"fake").unwrap();
+    assert!(assert_safe_mod_file_name(&mods_dir, "../evil.jar", &[".jar".into()]).is_err());
+    let t = toggle_mod(&tmp.path().to_string_lossy(), "test.jar", false, AdapterKind::Minecraft).unwrap();
+    assert_eq!(t.file_name, "test.jar.disabled");
+    assert!(!t.enabled);
+
+    assert!(validate_cron_expression("0 */4 * * *"));
+    assert!(!validate_cron_expression("99 * * * *"));
+}

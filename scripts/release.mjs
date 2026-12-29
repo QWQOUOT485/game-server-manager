@@ -42,102 +42,6 @@ function updatePackageLockVersions(lockPath, newVersion) {
   fs.writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`, 'utf-8');
 }
 
-function updateAndroidGradleVersion(gradlePath, newVersion) {
-  if (!fs.existsSync(gradlePath)) return false;
-  const parts = newVersion.split('-')[0].split('.').map((n) => Number(n) || 0);
-  const major = parts[0] ?? 0;
-  const minor = parts[1] ?? 0;
-  const patch = parts[2] ?? 0;
-  if (minor < 0 || minor >= 100 || patch < 0 || patch >= 100) {
-    throw new Error(`Invalid SemVer minor/patch for Android versionCode (<100 required): ${newVersion}`);
-  }
-  const code = Math.max(1, major * 10000 + minor * 100 + patch);
-  let src = fs.readFileSync(gradlePath, 'utf-8');
-  src = src.replace(/versionCode\s*=\s*\d+/, `versionCode = ${code}`);
-  src = src.replace(/versionName\s*=\s*"[^"]+"/, `versionName = "${newVersion}"`);
-  fs.writeFileSync(gradlePath, src, 'utf-8');
-  return true;
-}
-
-function resolveAndroidBuildEnv() {
-  const env = { ...process.env };
-  if (!env.JAVA_HOME && process.platform === 'win32') {
-    const adoptiumDir = 'C:\\Program Files\\Eclipse Adoptium';
-    if (fs.existsSync(adoptiumDir)) {
-      const jdk = fs
-        .readdirSync(adoptiumDir)
-        .find((d) => /^jdk-17/i.test(d) && fs.existsSync(path.join(adoptiumDir, d, 'bin', 'javac.exe')));
-      if (jdk) env.JAVA_HOME = path.join(adoptiumDir, jdk);
-    }
-  }
-  if (!env.ANDROID_HOME && process.platform === 'win32' && env.LOCALAPPDATA) {
-    const sdk = path.join(env.LOCALAPPDATA, 'Android', 'Sdk');
-    if (fs.existsSync(sdk)) env.ANDROID_HOME = sdk;
-  }
-  return env;
-}
-
-function hasValidAndroidReleaseSigning(androidDir) {
-  let props = {};
-  const propsPath = path.join(androidDir, 'keystore.properties');
-  if (fs.existsSync(propsPath)) {
-    const content = fs.readFileSync(propsPath, 'utf-8');
-    for (const rawLine of content.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line || line.startsWith('#') || !line.includes('=')) continue;
-      const idx = line.indexOf('=');
-      props[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
-    }
-  }
-  const storeFile = process.env.GSM_ANDROID_KEYSTORE_PATH || props.storeFile || '';
-  const storePassword = process.env.GSM_ANDROID_KEYSTORE_PASSWORD || props.storePassword || '';
-  const keyAlias = process.env.GSM_ANDROID_KEY_ALIAS || props.keyAlias || '';
-  const keyPassword = process.env.GSM_ANDROID_KEY_PASSWORD || props.keyPassword || '';
-  if (!storeFile || !storePassword || !keyAlias || !keyPassword) {
-    return false;
-  }
-  const resolvedStore = path.isAbsolute(storeFile)
-    ? storeFile
-    : path.resolve(androidDir, storeFile);
-  return fs.existsSync(resolvedStore);
-}
-
-function buildAndroidApk(androidDir) {
-  const hasReleaseSigning = hasValidAndroidReleaseSigning(androidDir);
-  const task = hasReleaseSigning ? 'assembleRelease' : 'assembleDebug';
-  const apkRelPath = hasReleaseSigning
-    ? path.join('app', 'build', 'outputs', 'apk', 'release', 'app-release.apk')
-    : path.join('app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk');
-
-  const isWin = process.platform === 'win32';
-  const gradlew = path.join(androidDir, isWin ? 'gradlew.bat' : 'gradlew');
-  if (!fs.existsSync(gradlew)) {
-    throw new Error(`找不到 Gradle Wrapper：${gradlew}`);
-  }
-
-  console.log(`[Release] 正在建置 Android APK (${task})...`);
-  const res = isWin
-    ? spawnSync('cmd.exe', ['/c', gradlew, task, '--no-daemon'], {
-        cwd: androidDir,
-        env: resolveAndroidBuildEnv(),
-        stdio: 'inherit',
-      })
-    : spawnSync(gradlew, [task, '--no-daemon'], {
-        cwd: androidDir,
-        env: resolveAndroidBuildEnv(),
-        stdio: 'inherit',
-      });
-  if (res.status !== 0) {
-    throw new Error(`Android APK 建置失敗 (${res.status})`);
-  }
-
-  const outApk = path.join(androidDir, apkRelPath);
-  if (!fs.existsSync(outApk)) {
-    throw new Error(`Android 建置完成但找不到輸出檔案：${outApk}`);
-  }
-  return outApk;
-}
-
 function generateChangelog(root) {
   try {
     execFileSync('git', ['fetch', '--tags'], { cwd: root, stdio: 'ignore' });
@@ -190,6 +94,7 @@ async function main() {
   const dryRun = args.includes('--dry-run');
   const skipPush = args.includes('--skip-push');
   const allowDirty = args.includes('--allow-dirty');
+  const useRust = args.includes('--rust');
 
   let notesFileArg = '';
   const notesIdx = args.indexOf('--notes-file');
@@ -239,11 +144,14 @@ async function main() {
       '---',
       '',
       '## 下載說明（Windows x64）',
-      `- \`GameServerManager-${versionArg}-win-x64.zip\`：主控端綠色免安裝版`,
+      `- \`GameServerManager-${versionArg}-win-x64.zip\`：主控端綠色免安裝版（內建手機 HTML Web UI）`,
       `- \`GSM-Agent-${versionArg}-win-x64.zip\`：接收器節點綠色免安裝版`,
+      useRust ? `- \`GSM-Headless-${versionArg}-win-x64.zip\`：Rust 無介面常駐節點` : '',
       '- `SHA256SUMS.txt`：SHA-256 檔案完整性校驗碼',
       '',
-    ].join('\n');
+    ]
+      .filter((l) => l !== '')
+      .join('\n');
   }
 
   if (dryRun) {
@@ -267,55 +175,60 @@ async function main() {
     'utf-8'
   );
   updatePackageLockVersions(path.join(rootDir, 'package-lock.json'), versionArg);
-  const androidGradlePath = path.join(rootDir, 'apps', 'android', 'app', 'build.gradle.kts');
-  const androidUpdated = updateAndroidGradleVersion(androidGradlePath, versionArg);
 
   console.log('[Release] 2/5 執行建置、型別檢查與全部測試...');
   runCmd('npm', ['run', 'build']);
   runCmd('npm', ['run', 'typecheck']);
   runCmd('npm', ['test']);
 
-  console.log('[Release] 3/5 封裝 Windows 雙版本綠色免安裝執行檔（Master + Agent）...');
-  runCmd('npm', ['run', 'package:win']);
-
-  const releaseDir = path.join(rootDir, 'release');
-  const masterDir = path.join(releaseDir, 'master', 'win-unpacked');
-  const agentDir = path.join(releaseDir, 'agent', 'win-unpacked');
-  if (!fs.existsSync(masterDir) || !fs.existsSync(agentDir)) {
-    throw new Error('找不到封裝產物 release/master/win-unpacked 或 release/agent/win-unpacked');
-  }
-
+  let releaseAssets = [];
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `gsm-release-${versionArg}-`));
   try {
-    const masterZip = path.join(tmpDir, `GameServerManager-${versionArg}-win-x64.zip`);
-    const agentZip = path.join(tmpDir, `GSM-Agent-${versionArg}-win-x64.zip`);
     const notesPath = path.join(tmpDir, 'notes.md');
     const sumsPath = path.join(tmpDir, 'SHA256SUMS.txt');
 
-    // Exclude any local gsm-data directory when creating release archives
-    const escPs = (s) => String(s).replace(/'/g, "''");
-    const zipCmd = (srcDir, outZip) =>
-      `Add-Type -AssemblyName System.IO.Compression.FileSystem; $tmpStage = Join-Path ([System.IO.Path]::GetTempPath()) ('gsm-zip-' + [guid]::NewGuid().ToString('N')); try { robocopy '${escPs(srcDir)}' $tmpStage /E /NP /NFL /NDL /XD gsm-data profiles backups data logs crash-logs remote-logs /XF .env | Out-Null; if ($LASTEXITCODE -ge 8) { exit $LASTEXITCODE }; [System.IO.Compression.ZipFile]::CreateFromDirectory($tmpStage, '${escPs(outZip)}') } finally { if (Test-Path -LiteralPath $tmpStage) { Remove-Item -LiteralPath $tmpStage -Recurse -Force -ErrorAction SilentlyContinue } }`;
+    if (useRust) {
+      console.log('[Release] 3/5 封裝 Rust + Tauri v2 Windows 版本（Master + Agent + Headless）...');
+      runCmd('node', [path.join(rootDir, 'scripts', 'package-rust.mjs')]);
+      const rustReleaseDir = path.join(rootDir, 'release-rust');
+      const names = [
+        `GameServerManager-${versionArg}-win-x64.zip`,
+        `GSM-Agent-${versionArg}-win-x64.zip`,
+        `GSM-Headless-${versionArg}-win-x64.zip`,
+      ];
+      releaseAssets = names.map((n) => path.join(rustReleaseDir, n));
+      fs.copyFileSync(path.join(rustReleaseDir, 'SHA256SUMS.txt'), sumsPath);
+    } else {
+      console.log('[Release] 3/5 封裝 Windows 雙版本綠色免安裝執行檔（Master + Agent）...');
+      runCmd('npm', ['run', 'package:win']);
 
-    runCmd('powershell.exe', ['-NoProfile', '-Command', zipCmd(masterDir, masterZip)]);
-    runCmd('powershell.exe', ['-NoProfile', '-Command', zipCmd(agentDir, agentZip)]);
+      const releaseDir = path.join(rootDir, 'release');
+      const masterDir = path.join(releaseDir, 'master', 'win-unpacked');
+      const agentDir = path.join(releaseDir, 'agent', 'win-unpacked');
+      if (!fs.existsSync(masterDir) || !fs.existsSync(agentDir)) {
+        throw new Error('找不到封裝產物 release/master/win-unpacked 或 release/agent/win-unpacked');
+      }
 
-    const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-    const releaseAssets = [masterZip, agentZip];
-    const sumsLines = [
-      `${sha(masterZip)}  ${path.basename(masterZip)}`,
-      `${sha(agentZip)}  ${path.basename(agentZip)}`,
-    ];
+      const masterZip = path.join(tmpDir, `GameServerManager-${versionArg}-win-x64.zip`);
+      const agentZip = path.join(tmpDir, `GSM-Agent-${versionArg}-win-x64.zip`);
 
-    const androidDir = path.join(rootDir, 'apps', 'android');
-    if (fs.existsSync(androidDir)) {
-      const builtApk = buildAndroidApk(androidDir);
-      const releaseApk = path.join(tmpDir, `GSM-Mobile-${versionArg}.apk`);
-      fs.copyFileSync(builtApk, releaseApk);
-      releaseAssets.push(releaseApk);
-      sumsLines.push(`${sha(releaseApk)}  ${path.basename(releaseApk)}`);
+      // Exclude any local gsm-data directory when creating release archives
+      const escPs = (s) => String(s).replace(/'/g, "''");
+      const zipCmd = (srcDir, outZip) =>
+        `Add-Type -AssemblyName System.IO.Compression.FileSystem; $tmpStage = Join-Path ([System.IO.Path]::GetTempPath()) ('gsm-zip-' + [guid]::NewGuid().ToString('N')); try { robocopy '${escPs(srcDir)}' $tmpStage /E /NP /NFL /NDL /XD gsm-data profiles backups data logs crash-logs remote-logs /XF .env | Out-Null; if ($LASTEXITCODE -ge 8) { exit $LASTEXITCODE }; [System.IO.Compression.ZipFile]::CreateFromDirectory($tmpStage, '${escPs(outZip)}') } finally { if (Test-Path -LiteralPath $tmpStage) { Remove-Item -LiteralPath $tmpStage -Recurse -Force -ErrorAction SilentlyContinue } }`;
+
+      runCmd('powershell.exe', ['-NoProfile', '-Command', zipCmd(masterDir, masterZip)]);
+      runCmd('powershell.exe', ['-NoProfile', '-Command', zipCmd(agentDir, agentZip)]);
+
+      const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+      releaseAssets = [masterZip, agentZip];
+      const sumsLines = [
+        `${sha(masterZip)}  ${path.basename(masterZip)}`,
+        `${sha(agentZip)}  ${path.basename(agentZip)}`,
+        '',
+      ];
+      fs.writeFileSync(sumsPath, sumsLines.join('\n'), 'utf-8');
     }
-    sumsLines.push('');
 
     if (!skipPush) {
       console.log(`[Release] 4/5 提交並推送 ${tagName} 至 GitHub main...`);
@@ -328,9 +241,6 @@ async function main() {
       if (fs.existsSync(path.join(rootDir, 'package-lock.json'))) {
         stageFiles.push('package-lock.json');
       }
-      if (androidUpdated) {
-        stageFiles.push('apps/android/app/build.gradle.kts');
-      }
       runCmd('git', ['add', ...stageFiles]);
       const diffRes = spawnSync('git', ['diff', '--cached', '--quiet'], { cwd: rootDir });
       if (diffRes.status !== 0) {
@@ -339,7 +249,6 @@ async function main() {
       runCmd('git', ['push', 'origin', 'main']);
     }
 
-    fs.writeFileSync(sumsPath, sumsLines.join('\n'), 'utf-8');
     fs.writeFileSync(notesPath, notesBody, 'utf-8');
 
     if (skipPush) {

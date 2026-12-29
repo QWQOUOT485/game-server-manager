@@ -1,1 +1,0 @@
--keepclassmembers class com.gsm.mobile.core.network.** { *; }

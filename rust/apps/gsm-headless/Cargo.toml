@@ -1,0 +1,15 @@
+[package]
+name = "gsm-headless"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+gsm-adapters = { path = "../../crates/gsm-adapters" }
+gsm-core = { path = "../../crates/gsm-core" }
+gsm-discord = { path = "../../crates/gsm-discord" }
+gsm-protocol = { path = "../../crates/gsm-protocol" }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

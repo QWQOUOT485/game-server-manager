@@ -3,20 +3,20 @@
 [English](./README.md) | **繁體中文**
 
 ![AI-Assisted](https://img.shields.io/badge/Developed%20with-AI%20Collaboration-6366f1?style=flat-square)
-![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Android%208.0%2B-0078D6?style=flat-square)
-![Stack](https://img.shields.io/badge/Stack-Electron%20%C2%B7%20TypeScript%20%C2%B7%20Kotlin%20Compose-3178C6?style=flat-square)
+![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Mobile%20PWA-0078D6?style=flat-square)
+![Stack](https://img.shields.io/badge/Stack-Rust%20%C2%B7%20Tauri%20v2%20%C2%B7%20WebView2-dea584?style=flat-square)
 ![i18n](https://img.shields.io/badge/Language-EN%20%7C%20%E7%B9%81%E4%B8%AD-10b981?style=flat-square)
 
 一套**不綁定特定遊戲**的自架伺服器管理平台，由 **三個互補 App** 組成：
 
 1. **`GSM Desktop`（主控端 / Master Control Center）**：主力 Windows 桌面管理中心，同時作為「中樞（Hub）」代理所有遠端電腦。
 2. **`GSM Agent`（接收器節點 / Receiver Node）**：安裝在另一台遊戲主機的輕量節點程式。
-3. **`GSM Mobile`（原生 Android 手機端 App）**：Kotlin + Jetpack Compose 原生 App，連上主電腦就能在手機一鍵開關全部電腦的伺服器並打指令。
+3. **`GSM Mobile Web UI`（內建 HTML/PWA 手機網頁介面）**：直接由 `GSM Master` / `GSM Agent` 在 `3456` 埠內嵌提供，免裝 APK，iOS／Android 瀏覽器開網址即可控服並可加入主畫面。
 
 ```mermaid
 flowchart LR
-  Mobile["GSM Mobile (手機端 Android)"] -->|"HTTPS (自簽憑證 + TOFU 指紋鎖定) + HMAC-SHA256"| Master["GSM Desktop (主電腦中樞)"]
-  Master -->|"區網 HTTP + HMAC-SHA256"| Agent["GSM Agent (其他電腦節點)"]
+  Mobile["手機瀏覽器 / PWA (iOS & Android)"] -->|"HTTP(S) + HMAC-SHA256"| Master["GSM Master (Rust + Tauri v2, 約 13.2 MB)"]
+  Master -->|"區網 HTTP(S) + HMAC-SHA256"| Agent["GSM Agent (Rust + Tauri v2, 約 12.5 MB)"]
   Master -->|"本機程序 / RCON"| LocalGames["主電腦遊戲伺服器"]
   Agent -->|"本機程序 / RCON"| RemoteGames["遠端電腦遊戲伺服器"]
 ```
@@ -29,9 +29,10 @@ flowchart LR
 
 | App | 下載檔案 | 裝在哪裡 | 核心定位與功能 |
 | :--- | :--- | :--- | :--- |
-| **GSM Desktop**（主控端） | `GameServerManager-<ver>-win-x64.zip` | **主電腦**（Windows） | 完整管理本機＋遠端節點、主電腦中樞代理（`?scope=hub`）、即時控制台、玩家管理、模組與 `server.properties`、熱備份、跨機拉取日誌、監控圖表、排程、智慧維運、Discord 機器人、內建 HTTPS、自動更新 |
-| **GSM Agent**（接收器節點） | `GSM-Agent-<ver>-win-x64.zip` | **其他開服電腦**（Windows） | 輕量琉璃介面、16 碼配對金鑰、安全鎖定（防遠端改路徑／刪檔）、指定伺服器路徑、基本開關服、可選 HTTPS、除錯日誌、獨立自動更新 |
-| **GSM Mobile**（手機端） | `GSM-Mobile-<ver>.apk` | **手機**（Android 8.0+） | 只要配對**主電腦**即可控管全部電腦（依主機分組）、區網＋外網雙位址自動切換、永久格式提示與自動補全、TOFU 憑證指紋鎖定、Keystore 加密金鑰、開服 / 安全關服確認 / 重啟 / 存檔、即時 SSE 控制台與指令輸入、App 內建自動更新 |
+| **GSM Desktop**（主控端） | `GameServerManager-<ver>-win-x64.zip`（exe 約 13.2 MB） | **主電腦**（Windows） | 完整管理本機＋遠端節點、主電腦中樞代理（`?scope=hub`）、即時控制台、玩家管理、模組與 `server.properties`、熱備份、跨機拉取日誌、監控圖表、排程、智慧維運、Discord 機器人、內建 HTTPS、內建手機 Web UI |
+| **GSM Agent**（接收器節點） | `GSM-Agent-<ver>-win-x64.zip`（exe 約 12.5 MB） | **其他開服電腦**（Windows） | 輕量琉璃介面、16 碼配對金鑰、安全鎖定、指定伺服器路徑、基本開關服、可選 HTTPS、除錯日誌、內建手機 Web UI |
+| **GSM Headless**（CLI） | `GSM-Headless-<ver>-win-x64.zip`（exe 約 9.6 MB） | **純後台主機** | 無視窗極輕量常駐節點（內建 DPAPI、排程、智慧維運與手機/Agent API） |
+| **GSM Mobile Web UI**（PWA） | 內建於 Master 與 Agent（`http(s)://<IP>:3456/`） | **手機／平板瀏覽器** | 免裝 APK、支援 iOS 與 Android、純 JS HMAC-SHA256 簽章驗證、開服 / 安全關服確認 / 重啟 / 存檔、即時 SSE 控制台與快捷指令 |
 
 ---
 
@@ -69,31 +70,14 @@ flowchart LR
 
 ---
 
-## 3. GSM Mobile（原生 Android 手機端 App）
+## 3. GSM Mobile Web UI（內建 HTML/PWA 手機介面）
 
-### 功能介紹
-- **單節點中樞控制**：手機只要配對**主電腦（Master）**這一個節點，伺服器列表就會自動依「主電腦 (本機)」與各遠端電腦分組顯示，一次控制全部電腦（離線或無伺服器的遠端電腦也會明確標示）。
-- **區網＋外網雙位址自動切換**：同時填寫區網與外網位址後，在家連 Wi-Fi 自動走區網低延遲，出門切 4G/5G 自動切換外網 HTTPS。
-- **常駐格式提示與防呆自動補全**：輸入框下方的格式提示（`http://IP:3456`、`https://網域:3456`、`XXXX-XXXX-XXXX-XXXX`）在打字後不會消失；配對金鑰大小寫皆可；只打 IP 或網域也會自動補齊協定與 `:3456` 並即時預覽連線位址。
-- **高規格行動端資安**：
-  - **純 HMAC-SHA256 簽章驗證**（網路封包永遠不傳送明文金鑰）。
-  - **TOFU 嚴格憑證指紋釘選**：自簽憑證的 `TLS SHA-256` 與節點指紋會由使用者首次確認後鎖定，遭中間人替換立即中斷連線。
-  - **Android Keystore AES-256-GCM**：配對金鑰加密儲存於手機硬體／系統金鑰庫。
-  - **公網明文 HTTP 阻斷**：僅私人區網／Tailscale 網段允許 HTTP，公網位址強制要求 HTTPS。
-- **即時控服與後台指令**：一鍵**開啟 / 存檔 / 重啟（確認框）/ 安全關服（防誤觸確認框）**，以及僅於前景維持連線的 SSE 即時控制台（支援歷史載入 `limit=200`、關鍵字搜尋、自動捲動／暫停、指令歷史上下切換、快捷指令按鈕）。
-- **手機端內建自動更新**：啟動時背景檢查 GitHub Releases（或點右上角／節點管理頁「檢查更新」），強制下載並校驗 `SHA256SUMS.txt` 無誤後直接喚起系統安裝升級。
+已移除原本需要安裝 APK 的 Android 專案，改由 `GSM Master` 與 `GSM Agent` 內建提供響應式 **HTML5 PWA 手機控制網頁**。只需用手機瀏覽器開啟 `http://<電腦IP>:3456/`（開啟 HTTPS 時為 `https://<IP或DDNS>:3456/`）即可使用：
 
-### 用法
-- **在家連 Wi-Fi（區網直連）**：
-  1. 手機安裝 `GSM-Mobile-<ver>.apk`（支援 Android 8.0 以上）。
-  2. 打開 App → 點右上角電腦圖示進入 **「節點管理」** → 右下角 **`＋`** 新增節點。
-  3. **LAN URL** 填主電腦區網 IP（如 `192.168.0.199`；若主電腦已開 HTTPS 請填 `https://192.168.0.199:3456`），填入主電腦的 **配對金鑰**。
-  4. 點 **「測試並配對」** → 核對畫面上顯示的節點／TLS 指紋是否與主電腦一致 → 點 **「信任並儲存」**。
-- **出門用 4G/5G（免 VPN 外網直連）**：
-  1. 在 **主電腦** GSM Desktop → **全域整合設定** → 勾選 **「啟用內建 HTTPS 加密」** 並儲存（可查看並複製 `TLS SHA-256` 指紋）。*（副機 `GSM Agent` 不需要開 HTTPS，也不用設路由器轉發。）*
-  2. 到 **家用路由器／數據機** 設定頁：固定主電腦的區網 IP，並新增一條 **TCP 連接埠轉發規則**：外部 Port `3456` → 主電腦區網 IP 的 Port `3456`（若浮動 IP 可順便綁定免費 DDNS 網域）。
-  3. 確認主電腦 **Windows 防火牆** 允許 **TCP `3456` 入站**。
-  4. 在手機 App 同時填入 **LAN URL**（`https://<主電腦區網IP>:3456`）與 **WAN URL**（`https://<公網IP或DDNS>:3456`）及配對金鑰，**關掉手機 Wi-Fi 用 4G/5G** 點「測試並配對」核對 `TLS SHA-256` 指紋後儲存即可。
+- **單節點中樞控制**：連上主電腦（Master）即可同時看到並操作本機與所有已配對 Agent 電腦的伺服器。
+- **純 JS HMAC-SHA256 簽章驗證**：HTTP 區網與 HTTPS 外網皆可使用，絕不傳送明文配對金鑰。
+- **可加入主畫面（PWA）**：支援 iOS Safari 與 Android Chrome「加入主畫面」獲得類原生體驗。
+- **完整控服與即時控制台**：一鍵開啟 / 存檔 / 重啟 / 安全關服（含二次確認）、即時 SSE 控制台、關鍵字過濾與快捷指令（支援 `{placeholder}` 自動填入）。
 
 ---
 
@@ -111,19 +95,19 @@ flowchart LR
 
 ## 從原始碼自行建置
 
+### Rust + Tauri v2（推薦：單一執行檔約 13 MB，零 Electron 依賴）
 ```powershell
-npm install
-node .\node_modules\electron\install.js   # 若全域 npm allow-scripts 阻擋 Electron 下載時補跑
-npm run build
-npm test
+cd rust
+cargo test --workspace
+cargo build --release --workspace
+cd ..
+node scripts/package-rust.mjs --skip-build   # 封裝至 release-rust/
 ```
 
-打包 Windows 雙版本與 Android APK：
-
+### 前端與測試檢查
 ```powershell
-npm run package:win
-cd apps\android
-.\gradlew.bat testDebugUnitTest assembleDebug
+npm install
+npm test
 ```
 
 ---

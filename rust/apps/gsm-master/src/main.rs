@@ -28,8 +28,51 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use tokio::sync::Mutex as AsyncMutex;
 
+const WAKE_EVENT_NAME: &str = "Local\\GSM_Master_Tauri_WakeEvent";
 const RUN_REG_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE_NAME: &str = "Game Server Manager";
+
+#[cfg(windows)]
+fn signal_wake_event(name: &str) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent};
+    const EVENT_MODIFY_STATE: u32 = 0x0002;
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    let handle = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, wide.as_ptr()) };
+    if !handle.is_null() {
+        unsafe {
+            SetEvent(handle);
+            CloseHandle(handle);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn signal_wake_event(_name: &str) {}
+
+#[cfg(windows)]
+fn spawn_wake_listener(name: &'static str, app_handle: AppHandle) {
+    std::thread::spawn(move || {
+        use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+        use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        let handle = unsafe { CreateEventW(std::ptr::null(), 0, 0, wide.as_ptr()) };
+        if handle.is_null() {
+            return;
+        }
+        loop {
+            let res = unsafe { WaitForSingleObject(handle, INFINITE) };
+            if res == WAIT_OBJECT_0 {
+                show_main_window(&app_handle);
+            } else {
+                break;
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn spawn_wake_listener(_name: &'static str, _app_handle: AppHandle) {}
 
 #[cfg(windows)]
 fn acquire_single_instance_mutex(name: &str) -> Option<isize> {
@@ -452,17 +495,23 @@ impl MasterAppState {
 }
 
 fn show_main_window(app: &AppHandle) {
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_focus();
-    }
+    let app_clone = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = app_clone.get_webview_window("main") {
+            let _ = win.show();
+            let _ = win.unminimize();
+            let _ = win.set_always_on_top(true);
+            let _ = win.set_always_on_top(false);
+            let _ = win.set_focus();
+        }
+    });
 }
 
 fn main() {
     ensure_rustls_ring_provider();
     let Some(mutex_handle) = acquire_single_instance_mutex("Local\\GSM_Master_Tauri_SingleInstance")
     else {
+        signal_wake_event(WAKE_EVENT_NAME);
         return;
     };
 
@@ -493,6 +542,7 @@ fn main() {
     tauri::Builder::default()
         .setup(move |app| {
             let handle = app.handle().clone();
+            spawn_wake_listener(WAKE_EVENT_NAME, handle.clone());
             let manager = ServerManager::new(config.clone());
             for adapter in create_default_adapters() {
                 manager.register_adapter(adapter);
@@ -591,6 +641,8 @@ fn main() {
 
             let tray_state = state.clone();
             let mut tray_builder = TrayIconBuilder::with_id("main-tray")
+                .tooltip("Game Server Manager")
+                .show_menu_on_left_click(false)
                 .menu(&menu)
                 .on_menu_event(move |app, ev| match ev.id().as_ref() {
                     "open" => show_main_window(app),
@@ -602,18 +654,25 @@ fn main() {
                     }
                     _ => {}
                 })
-                .on_tray_icon_event(|tray, ev| {
-                    if let TrayIconEvent::Click {
+                .on_tray_icon_event(|tray, ev| match ev {
+                    TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
                         ..
-                    } = ev
-                    {
+                    }
+                    | TrayIconEvent::DoubleClick {
+                        button: MouseButton::Left,
+                        ..
+                    } => {
                         show_main_window(tray.app_handle());
                     }
+                    _ => {}
                 });
-            if let Some(icon) = app.default_window_icon() {
-                tray_builder = tray_builder.icon(icon.clone());
+            let tray_icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))
+                .ok()
+                .or_else(|| app.default_window_icon().cloned());
+            if let Some(icon) = tray_icon {
+                tray_builder = tray_builder.icon(icon);
             }
             let _ = tray_builder.build(app)?;
 

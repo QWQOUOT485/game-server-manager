@@ -63,6 +63,7 @@ pub struct ChannelRenameQueue {
     window: Duration,
     max_per_window: usize,
     debounce: Duration,
+    rt_handle: Option<tokio::runtime::Handle>,
     inner: Mutex<Inner>,
 }
 
@@ -73,6 +74,7 @@ impl ChannelRenameQueue {
             window: opts.window,
             max_per_window: opts.max_per_window,
             debounce: opts.debounce,
+            rt_handle: tokio::runtime::Handle::try_current().ok(),
             inner: Mutex::new(Inner {
                 buckets: HashMap::new(),
                 disposed: false,
@@ -173,8 +175,17 @@ impl ChannelRenameQueue {
     }
 
     fn spawn_flush(self: &Arc<Self>, channel_id: String, expected_timer_gen: u64, delay: Duration) {
+        let Some(handle) = tokio::runtime::Handle::try_current()
+            .ok()
+            .or_else(|| self.rt_handle.clone())
+        else {
+            tracing::warn!(
+                "[ChannelRenameQueue] no tokio runtime available; skipping rename flush for {channel_id}"
+            );
+            return;
+        };
         let q = self.clone();
-        tokio::spawn(async move {
+        handle.spawn(async move {
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
             }

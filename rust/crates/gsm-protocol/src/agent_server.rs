@@ -455,6 +455,7 @@ pub struct AgentServer {
     configured_port: u16,
     bound_port: RwLock<u16>,
     handle: Mutex<Option<axum_server::Handle>>,
+    server_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
 }
 
@@ -494,6 +495,7 @@ impl AgentServer {
             configured_port: opts.port,
             bound_port: RwLock::new(opts.port),
             handle: Mutex::new(None),
+            server_task: Mutex::new(None),
             tasks: Mutex::new(Vec::new()),
         })
     }
@@ -636,7 +638,7 @@ impl AgentServer {
         let handle = axum_server::Handle::new();
         let server_handle = handle.clone();
 
-        if self.state.tls_enabled {
+        let srv_task = if self.state.tls_enabled {
             let material = ensure_self_signed_tls_cert(&self.state.root_dir.join("data"))?;
             let fp = compute_pem_fingerprint256(&material.cert_pem)?;
             if let Ok(mut tfp) = self.state.tls_fingerprint.write() {
@@ -652,7 +654,7 @@ impl AgentServer {
                     .handle(server_handle)
                     .serve(router.into_make_service_with_connect_info::<SocketAddr>())
                     .await;
-            });
+            })
         } else {
             if let Ok(mut tfp) = self.state.tls_fingerprint.write() {
                 *tfp = None;
@@ -662,9 +664,12 @@ impl AgentServer {
                     .handle(server_handle)
                     .serve(router.into_make_service_with_connect_info::<SocketAddr>())
                     .await;
-            });
-        }
+            })
+        };
 
+        if let Ok(mut st) = self.server_task.lock() {
+            *st = Some(srv_task);
+        }
         if let Ok(mut h) = self.handle.lock() {
             *h = Some(handle);
         }
@@ -749,9 +754,25 @@ impl AgentServer {
                 cb(0);
             }
         }
-        if let Ok(mut h) = self.handle.lock() {
-            if let Some(handle) = h.take() {
-                handle.graceful_shutdown(Some(Duration::from_millis(1200)));
+        let handle_opt = self.handle.lock().ok().and_then(|mut h| h.take());
+        let srv_task_opt = self.server_task.lock().ok().and_then(|mut s| s.take());
+        if let Some(ref handle) = handle_opt {
+            handle.graceful_shutdown(Some(Duration::from_millis(800)));
+        }
+        if let Some(mut srv_task) = srv_task_opt {
+            if tokio::time::timeout(Duration::from_millis(1200), &mut srv_task)
+                .await
+                .is_err()
+            {
+                if let Some(ref handle) = handle_opt {
+                    handle.shutdown();
+                }
+                if tokio::time::timeout(Duration::from_millis(500), &mut srv_task)
+                    .await
+                    .is_err()
+                {
+                    srv_task.abort();
+                }
             }
         }
     }
@@ -1960,5 +1981,91 @@ async fn handle_steam_update(
     match state.manager.run_steam_update(&id).await {
         Ok(res) => json_ok(serde_json::to_value(res).unwrap()),
         Err(e) => json_err(StatusCode::BAD_REQUEST, &e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gsm_core::{DiscordEmbedTheme, GlobalRuntimeConfig, LocaleSetting};
+    use std::path::Path;
+
+    fn make_test_server(root_dir: &Path, port: u16, tls_enabled: bool) -> Arc<AgentServer> {
+        let cfg = GlobalRuntimeConfig {
+            root_dir: root_dir.to_path_buf(),
+            profiles_dir: root_dir.join("profiles"),
+            crash_logs_dir: root_dir.join("logs").join("crashes"),
+            enable_discord_bot: false,
+            discord_token: String::new(),
+            discord_locale: LocaleSetting::Auto,
+            discord_admin_role_ids: Vec::new(),
+            discord_admin_user_ids: Vec::new(),
+            discord_embed_theme: DiscordEmbedTheme::default(),
+            enable_agent_server: true,
+            agent_host: "127.0.0.1".to_string(),
+            agent_port: port,
+            agent_pairing_key: "TEST-KEY1-KEY2-KEY3".to_string(),
+            agent_security_lock: false,
+            agent_tls_enabled: tls_enabled,
+            agent_discord_standby: false,
+            poll_interval_ms: 60_000,
+            app_locale: LocaleSetting::Auto,
+            auto_check_updates: false,
+            update_repo: String::new(),
+            github_update_token: String::new(),
+        };
+        let manager = ServerManager::new(cfg);
+        AgentServer::new(
+            manager,
+            AgentServerOptions {
+                host: "127.0.0.1".to_string(),
+                port,
+                pairing_key: "TEST-KEY1-KEY2-KEY3".to_string(),
+                role: NodeRole::Agent,
+                app_version: "0.0.0-test".to_string(),
+                root_dir: root_dir.to_path_buf(),
+                crash_logs_dir: None,
+                app_logs_dir: None,
+                active_app_log_path: None,
+                fingerprint: None,
+                security_lock: false,
+                allow_legacy_bearer: false,
+                tls_enabled,
+                tls_cert_pem: None,
+                tls_key_pem: None,
+                remote_node_manager: None,
+                on_clients_change: None,
+                on_profiles_changed: None,
+            },
+        )
+    }
+
+    #[tokio::test]
+    async fn agent_server_stop_releases_port_immediately_for_restart() {
+        let dir = std::env::temp_dir().join(format!(
+            "gsm-agent-stop-test-{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+
+        let srv1 = make_test_server(&dir, 0, false);
+        srv1.start().await.expect("srv1 start");
+        let port = srv1.get_status().port;
+        assert!(port > 0);
+        srv1.stop().await;
+
+        let srv2 = make_test_server(&dir, port, false);
+        srv2.start()
+            .await
+            .expect("srv2 should bind same HTTP port immediately after stop");
+        srv2.stop().await;
+
+        let srv3 = make_test_server(&dir, port, true);
+        srv3.start()
+            .await
+            .expect("srv3 should bind same HTTPS port immediately after stop");
+        srv3.stop().await;
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

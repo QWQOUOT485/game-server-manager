@@ -107,11 +107,13 @@ fn check_win_udp_port(target_port: u16) -> bool {
         if size == 0 {
             return false;
         }
-        let mut buf = vec![0u8; size as usize];
+        let word_count = ((size as usize).saturating_add(3)) / 4;
+        let mut buf = vec![0u32; word_count];
+        let mut buf_bytes = (buf.len() * std::mem::size_of::<u32>()) as u32;
         let ret2 = unsafe {
             GetExtendedUdpTable(
                 buf.as_mut_ptr() as *mut _,
-                &mut size,
+                &mut buf_bytes,
                 0,
                 af,
                 UDP_TABLE_BASIC,
@@ -121,18 +123,18 @@ fn check_win_udp_port(target_port: u16) -> bool {
         if ret2 != NO_ERROR {
             return false;
         }
+        let actual_len = (buf_bytes as usize).min(buf.len() * std::mem::size_of::<u32>());
         if af == AF_INET as u32 {
-            if buf.len() < std::mem::size_of::<u32>() {
+            if actual_len < std::mem::size_of::<u32>() {
                 return false;
             }
             let table = buf.as_ptr() as *const MIB_UDPTABLE;
             let count = unsafe { (*table).dwNumEntries as usize };
             let rows_ptr = unsafe { (*table).table.as_ptr() };
+            let base_ptr = buf.as_ptr() as *const u8;
             for i in 0..count {
-                let offset = unsafe {
-                    (rows_ptr.add(i) as *const u8).offset_from(buf.as_ptr()) as usize
-                };
-                if offset + 8 > buf.len() {
+                let offset = unsafe { (rows_ptr.add(i) as *const u8).offset_from(base_ptr) as usize };
+                if offset + 8 > actual_len {
                     break;
                 }
                 let local_port_net = unsafe { (*rows_ptr.add(i)).dwLocalPort };
@@ -144,21 +146,22 @@ fn check_win_udp_port(target_port: u16) -> bool {
         } else {
             // MIB_UDP6TABLE starts with u32 dwNumEntries, followed by rows of:
             // [16 bytes ucLocalAddr][4 bytes dwLocalScopeId][4 bytes dwLocalPort] = 24 bytes
-            if buf.len() < 4 {
+            let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, actual_len) };
+            if bytes.len() < 4 {
                 return false;
             }
-            let count = u32::from_ne_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
+            let count = u32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
             let row_size = 24usize;
             for i in 0..count {
                 let base = 4 + i * row_size;
-                if base + row_size > buf.len() {
+                if base + row_size > bytes.len() {
                     break;
                 }
                 let port_net = u32::from_ne_bytes([
-                    buf[base + 20],
-                    buf[base + 21],
-                    buf[base + 22],
-                    buf[base + 23],
+                    bytes[base + 20],
+                    bytes[base + 21],
+                    bytes[base + 22],
+                    bytes[base + 23],
                 ]);
                 let port = u16::from_be(port_net as u16);
                 if port == target_port {

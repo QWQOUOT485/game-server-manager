@@ -154,8 +154,17 @@ pub fn gsm_set_locale(state: State<'_, Arc<MasterAppState>>, locale: String) -> 
     let mut map = HashMap::new();
     map.insert("APP_LOCALE".to_string(), setting.as_str().to_string());
     let _ = update_env_values(&state.root_dir, &map);
-    if let Ok(mut c) = state.config.write() {
+    let should_resync_discord = if let Ok(mut c) = state.config.write() {
         c.app_locale = setting;
+        c.enable_discord_bot && c.discord_locale == LocaleSetting::Auto
+    } else {
+        false
+    };
+    if should_resync_discord {
+        let st = state.inner().clone();
+        tauri::async_runtime::spawn(async move {
+            st.sync_integrations().await;
+        });
     }
     state.refresh_tray();
     state.get_locale().as_str().to_string()
@@ -758,8 +767,16 @@ pub async fn gsm_update_global_settings(
 #[tauri::command]
 pub fn gsm_regenerate_agent_key(state: State<'_, Arc<MasterAppState>>) -> String {
     let next = ensure_agent_pairing_key(&state.root_dir, true);
+    if let Ok(mut c) = state.config.write() {
+        c.agent_pairing_key = next.clone();
+    }
     if let Some(srv) = state.get_agent_server() {
         srv.set_pairing_key(&next);
+    }
+    if let Ok(mut sig) = state.active_agent_sig.write() {
+        if let Some(ref mut s) = *sig {
+            s.pairing_key = next.clone();
+        }
     }
     state.refresh_tray();
     next

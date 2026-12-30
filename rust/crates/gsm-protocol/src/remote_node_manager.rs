@@ -467,23 +467,16 @@ impl RemoteNodeManager {
             anyhow::bail!("請輸入配對金鑰");
         }
 
-        let (existing_id, existing_added, existing_tls, existing_tls_fp) = self
+        let (existing_id, existing_added) = self
             .nodes
             .lock()
             .ok()
             .and_then(|m| {
                 m.values()
                     .find(|n| n.config.host == host && n.config.port == port)
-                    .map(|n| {
-                        (
-                            Some(n.config.id.clone()),
-                            Some(n.config.added_at.clone()),
-                            n.config.tls_enabled,
-                            n.config.tls_fingerprint.clone(),
-                        )
-                    })
+                    .map(|n| (Some(n.config.id.clone()), Some(n.config.added_at.clone())))
             })
-            .unwrap_or((None, None, None, None));
+            .unwrap_or((None, None));
 
         let start = Instant::now();
         let (resp, used_tls, observed_fp) = Self::fetch_with_tls_discovery(
@@ -493,8 +486,8 @@ impl RemoteNodeManager {
             "/api/v1/agent/info",
             &pairing_key,
             None,
-            existing_tls,
-            existing_tls_fp.as_deref(),
+            None,
+            None,
             Duration::from_secs(4),
         )
         .await?;

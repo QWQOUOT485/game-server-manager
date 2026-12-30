@@ -129,6 +129,35 @@ pub enum LocaleSetting {
     En,
 }
 
+pub fn detect_system_locale() -> String {
+    #[cfg(windows)]
+    {
+        let mut buf = [0u16; 128];
+        let len = unsafe {
+            windows_sys::Win32::Globalization::GetUserDefaultLocaleName(
+                buf.as_mut_ptr(),
+                buf.len() as i32,
+            )
+        };
+        if len > 1 {
+            return String::from_utf16_lossy(&buf[..(len as usize - 1)]);
+        }
+        return "en".to_string();
+    }
+    #[cfg(not(windows))]
+    {
+        for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+            if let Ok(val) = std::env::var(key) {
+                let clean = val.trim();
+                if !clean.is_empty() {
+                    return clean.to_string();
+                }
+            }
+        }
+        "en".to_string()
+    }
+}
+
 impl LocaleSetting {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -154,7 +183,10 @@ impl LocaleSetting {
             Self::ZhTw => Locale::ZhTw,
             Self::En => Locale::En,
             Self::Auto => {
-                let sys = system_locale.unwrap_or("en").trim().to_ascii_lowercase();
+                let sys = system_locale
+                    .map(str::to_string)
+                    .unwrap_or_else(detect_system_locale);
+                let sys = sys.trim().to_ascii_lowercase();
                 if sys.starts_with("zh") {
                     Locale::ZhTw
                 } else {
@@ -606,4 +638,16 @@ pub struct StopOptions {
     pub is_restart: Option<bool>,
     #[serde(rename = "skipPreShutdownBackup", skip_serializing_if = "Option::is_none")]
     pub skip_pre_shutdown_backup: Option<bool>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{detect_system_locale, Locale, LocaleSetting};
+
+    #[test]
+    fn locale_auto_resolves_explicit_and_os_locale() {
+        assert_eq!(LocaleSetting::Auto.resolve(Some("zh-TW")), Locale::ZhTw);
+        assert_eq!(LocaleSetting::Auto.resolve(Some("en-US")), Locale::En);
+        assert!(!detect_system_locale().trim().is_empty());
+    }
 }

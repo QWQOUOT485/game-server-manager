@@ -419,16 +419,55 @@
     if (state.autoScroll) container.scrollTop = container.scrollHeight;
   }
 
+  function getDefaultQuickCommands(adapter) {
+    switch (String(adapter || '').toLowerCase()) {
+      case 'minecraft':
+        return [
+          { label: t('list'), command: 'list' },
+          { label: t('save'), command: 'save-all flush' },
+        ];
+      case 'palworld':
+        return [
+          { label: t('save'), command: 'save' },
+        ];
+      case 'terraria':
+        return [
+          { label: t('players'), command: 'playing' },
+          { label: t('save'), command: 'save' },
+        ];
+      case 'valheim':
+        return [
+          { label: t('save'), command: 'save' },
+          { label: 'Info', command: 'info' },
+        ];
+      case 'satisfactory':
+        return [
+          { label: t('save'), command: 'server.SaveGame {name}', fillOnly: true },
+        ];
+      case '7dtd':
+        return [
+          { label: t('players'), command: 'listplayers' },
+          { label: t('save'), command: 'saveworld' },
+        ];
+      case 'factorio':
+        return [
+          { label: t('players'), command: '/players online' },
+          { label: t('save'), command: '/server-save' },
+        ];
+      default:
+        return [
+          { label: t('save'), command: 'save' },
+        ];
+    }
+  }
+
   function renderQuickChips() {
     const wrap = $('quick-chips');
     wrap.innerHTML = '';
     const p = state.profiles.find((x) => x.id === state.activeProfileId);
     const items = (p && Array.isArray(p.quickCommands) && p.quickCommands.length > 0)
       ? p.quickCommands
-      : [
-          { label: t('list'), command: 'list' },
-          { label: t('save'), command: 'save-all' },
-        ];
+      : getDefaultQuickCommands(p?.adapter);
     for (const qc of items) {
       const btn = document.createElement('button');
       btn.type = 'button';

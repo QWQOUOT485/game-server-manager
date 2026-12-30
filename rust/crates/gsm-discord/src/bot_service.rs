@@ -775,7 +775,10 @@ impl DiscordBotService {
         remote_provider: Option<Arc<dyn RemoteDiscordServerProvider>>,
         on_status_change: Option<BotStatusCallback>,
     ) -> Arc<Self> {
-        let locale = config.discord_locale.resolve(None);
+        let locale = match config.discord_locale {
+            gsm_core::LocaleSetting::Auto => config.app_locale.resolve(None),
+            other => other.resolve(None),
+        };
         Arc::new(Self {
             shared: Arc::new(BotShared {
                 manager,
@@ -804,20 +807,9 @@ impl DiscordBotService {
         if self.client_task.lock().map(|g| g.is_some()).unwrap_or(false) {
             return self.get_status();
         }
-        let raw_token = self
-            .shared
-            .config
-            .discord_token
-            .trim()
-            .trim_matches('"')
-            .trim_matches('\'')
-            .trim();
-        let token = raw_token
-            .strip_prefix("Bot ")
-            .or_else(|| raw_token.strip_prefix("bot "))
-            .unwrap_or(raw_token)
-            .trim()
-            .to_string();
+        let token = crate::bot_appearance::normalize_discord_bot_token(
+            &self.shared.config.discord_token,
+        );
         if token.is_empty() {
             if let Ok(mut e) = self.shared.last_error.write() {
                 *e = Some(bt(self.shared.locale, "missingToken", &[]));

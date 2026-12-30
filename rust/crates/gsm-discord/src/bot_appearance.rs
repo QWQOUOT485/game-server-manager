@@ -53,12 +53,22 @@ struct DiscordAppResp {
     icon: Option<String>,
 }
 
+pub fn normalize_discord_bot_token(raw: &str) -> String {
+    let trimmed = raw.trim().trim_matches('"').trim_matches('\'').trim();
+    trimmed
+        .strip_prefix("Bot ")
+        .or_else(|| trimmed.strip_prefix("bot "))
+        .unwrap_or(trimmed)
+        .trim()
+        .to_string()
+}
+
 fn require_token(token: &str) -> anyhow::Result<String> {
-    let clean = token.trim();
+    let clean = normalize_discord_bot_token(token);
     if clean.is_empty() {
         anyhow::bail!("請先設定並儲存有效的 Discord Bot Token");
     }
-    Ok(clean.to_string())
+    Ok(clean)
 }
 
 fn build_avatar_url(user_id: &str, hash: Option<&str>) -> Option<String> {
@@ -253,4 +263,17 @@ pub async fn update_discord_bot_profile(
         app_name,
         icon_hash: app.icon,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_discord_bot_token;
+
+    #[test]
+    fn normalize_discord_bot_token_strips_quotes_and_prefix() {
+        assert_eq!(normalize_discord_bot_token("  Bot abc.def.ghi  "), "abc.def.ghi");
+        assert_eq!(normalize_discord_bot_token("\"bot abc.def.ghi\""), "abc.def.ghi");
+        assert_eq!(normalize_discord_bot_token("'  abc.def.ghi  '"), "abc.def.ghi");
+        assert_eq!(normalize_discord_bot_token("   "), "");
+    }
 }

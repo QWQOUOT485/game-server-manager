@@ -49,22 +49,31 @@ fn pack_packet(packet_id: u32, payload: &[u8]) -> Vec<u8> {
     full
 }
 
-fn extract_motd(desc: &serde_json::Value) -> String {
-    let mut out = String::new();
+fn extract_motd_raw(desc: &serde_json::Value, out: &mut String) {
     match desc {
         serde_json::Value::String(s) => out.push_str(s),
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                extract_motd_raw(item, out);
+            }
+        }
         serde_json::Value::Object(map) => {
             if let Some(t) = map.get("text").and_then(|v| v.as_str()) {
                 out.push_str(t);
             }
             if let Some(extra) = map.get("extra").and_then(|v| v.as_array()) {
                 for item in extra {
-                    out.push_str(&extract_motd(item));
+                    extract_motd_raw(item, out);
                 }
             }
         }
         _ => {}
     }
+}
+
+fn extract_motd(desc: &serde_json::Value) -> String {
+    let mut out = String::new();
+    extract_motd_raw(desc, &mut out);
     MC_FORMAT_RE.replace_all(&out, "").trim().to_string()
 }
 
@@ -236,5 +245,30 @@ pub async fn ping_minecraft_server(
             player_count_known: Some(true),
             error: None,
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_motd;
+    use serde_json::json;
+
+    #[test]
+    fn extract_motd_supports_string_object_and_array() {
+        assert_eq!(extract_motd(&json!("§aHello §lWorld")), "Hello World");
+        assert_eq!(
+            extract_motd(&json!({
+                "text": "§bGSM ",
+                "extra": [{ "text": "§fServer" }]
+            })),
+            "GSM Server"
+        );
+        assert_eq!(
+            extract_motd(&json!([
+                "§aWelcome ",
+                { "text": "§lTo ", "extra": [{ "text": "§eGSM" }] }
+            ])),
+            "Welcome To GSM"
+        );
     }
 }

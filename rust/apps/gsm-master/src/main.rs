@@ -242,6 +242,26 @@ impl RemoteDiscordServerProvider for RemoteDiscordBridge {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveAgentSignature {
+    pub enabled: bool,
+    pub host: String,
+    pub port: u16,
+    pub tls_enabled: bool,
+    pub security_lock: bool,
+    pub pairing_key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveDiscordSignature {
+    pub enabled: bool,
+    pub token: String,
+    pub resolved_locale: Locale,
+    pub admin_user_ids: Vec<String>,
+    pub admin_role_ids: Vec<String>,
+    pub embed_theme: gsm_core::DiscordEmbedTheme,
+}
+
 pub struct MasterAppState {
     pub root_dir: PathBuf,
     pub app_logs_dir: PathBuf,
@@ -256,7 +276,9 @@ pub struct MasterAppState {
     pub lan_discovery: Arc<LanDiscoveryService>,
     pub agent_server: RwLock<Option<Arc<AgentServer>>>,
     pub agent_server_error: RwLock<Option<String>>,
+    pub active_agent_sig: RwLock<Option<ActiveAgentSignature>>,
     pub discord_bot: RwLock<Option<Arc<DiscordBotService>>>,
+    pub active_discord_sig: RwLock<Option<ActiveDiscordSignature>>,
     pub latest_update_check: RwLock<Option<UpdateCheckResult>>,
     pub sync_lock: AsyncMutex<()>,
     pub is_quitting: AtomicBool,
@@ -358,85 +380,124 @@ impl MasterAppState {
             *c = cfg.clone();
         }
 
-        // Restart AgentServer / Master Hub (with embedded Mobile HTML Web UI)
-        let old_srv = self
-            .agent_server
-            .write()
+        // Smart-diff AgentServer / Master Hub (with embedded Mobile HTML Web UI)
+        let next_agent_sig = ActiveAgentSignature {
+            enabled: cfg.enable_agent_server,
+            host: cfg.agent_host.clone(),
+            port: cfg.agent_port,
+            tls_enabled: cfg.agent_tls_enabled,
+            security_lock: cfg.agent_security_lock,
+            pairing_key: cfg.agent_pairing_key.clone(),
+        };
+        let prev_agent_sig = self
+            .active_agent_sig
+            .read()
             .unwrap_or_else(|e| e.into_inner())
-            .take();
-        if let Some(s) = old_srv {
-            s.stop().await;
-        }
-        if let Ok(mut e) = self.agent_server_error.write() {
-            *e = None;
-        }
-        if cfg.enable_agent_server {
-            let st_c = self.clone();
-            let st_p = self.clone();
-            let srv = AgentServer::new(
-                self.manager.clone(),
-                AgentServerOptions {
-                    host: cfg.agent_host.clone(),
-                    port: cfg.agent_port,
-                    pairing_key: cfg.agent_pairing_key.clone(),
-                    role: NodeRole::Master,
-                    app_version: self.app_version.clone(),
-                    root_dir: self.root_dir.clone(),
-                    crash_logs_dir: Some(cfg.crash_logs_dir.clone()),
-                    app_logs_dir: Some(self.app_logs_dir.clone()),
-                    active_app_log_path: Some(self.active_app_log_path.clone()),
-                    fingerprint: Some(self.fingerprint.clone()),
-                    security_lock: cfg.agent_security_lock,
-                    allow_legacy_bearer: false,
-                    tls_enabled: cfg.agent_tls_enabled,
-                    tls_cert_pem: None,
-                    tls_key_pem: None,
-                    remote_node_manager: Some(self.remote_nodes.clone()),
-                    on_clients_change: Some(Arc::new(move |_cnt| {
-                        let _ = st_c
-                            .app_handle
-                            .emit("gsm:serviceStatus", st_c.get_service_status_payload());
-                        st_c.refresh_tray();
-                    })),
-                    on_profiles_changed: Some(Arc::new(move || {
-                        st_p.scheduler.reload_profiles();
-                        st_p.refresh_tray();
-                        let _ = st_p.app_handle.emit(
-                            "gsm:profilesUpdated",
-                            serde_json::json!({
-                                "profiles": st_p.manager.get_profiles(),
-                                "snapshots": st_p.manager.get_snapshots(false),
-                            }),
-                        );
-                    })),
-                },
-            );
-            match srv.start().await {
-                Ok(()) => {
-                    if let Ok(mut g) = self.agent_server.write() {
-                        *g = Some(srv);
-                    }
-                }
-                Err(err) => {
-                    tracing::error!("[Master] AgentServer start failed: {err}");
-                    if let Ok(mut e) = self.agent_server_error.write() {
-                        *e = Some(format!("Port {}: {err}", cfg.agent_port));
-                    }
-                    srv.stop().await;
-                }
+            .clone();
+        let current_srv = self.get_agent_server();
+
+        if !cfg.enable_agent_server {
+            let old_srv = self
+                .agent_server
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+            if let Some(s) = old_srv {
+                s.stop().await;
             }
+            if let Ok(mut g) = self.active_agent_sig.write() {
+                *g = None;
+            }
+            if let Ok(mut e) = self.agent_server_error.write() {
+                *e = None;
+            }
+        } else if let (Some(srv), Some(prev)) = (current_srv, prev_agent_sig) {
+            let needs_restart = prev.enabled != next_agent_sig.enabled
+                || prev.host != next_agent_sig.host
+                || prev.port != next_agent_sig.port
+                || prev.tls_enabled != next_agent_sig.tls_enabled
+                || prev.security_lock != next_agent_sig.security_lock;
+            if !needs_restart {
+                if prev.pairing_key != next_agent_sig.pairing_key {
+                    srv.set_pairing_key(&cfg.agent_pairing_key);
+                    if let Ok(mut g) = self.active_agent_sig.write() {
+                        *g = Some(next_agent_sig);
+                    }
+                }
+            } else {
+                let old_srv = self
+                    .agent_server
+                    .write()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+                if let Some(s) = old_srv {
+                    s.stop().await;
+                }
+                if let Ok(mut e) = self.agent_server_error.write() {
+                    *e = None;
+                }
+                self.start_agent_server(&cfg, next_agent_sig).await;
+            }
+        } else {
+            let old_srv = self
+                .agent_server
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+            if let Some(s) = old_srv {
+                s.stop().await;
+            }
+            if let Ok(mut e) = self.agent_server_error.write() {
+                *e = None;
+            }
+            self.start_agent_server(&cfg, next_agent_sig).await;
         }
 
-        // Restart Discord Bot
-        let old_bot = self
-            .discord_bot
-            .write()
+        // Smart-diff Discord Bot
+        let effective_dc_locale = match cfg.discord_locale {
+            gsm_core::LocaleSetting::Auto => cfg.app_locale.resolve(None),
+            other => other.resolve(None),
+        };
+        let norm_token = gsm_discord::normalize_discord_bot_token(&cfg.discord_token);
+        let next_discord_sig = ActiveDiscordSignature {
+            enabled: cfg.enable_discord_bot && !norm_token.is_empty(),
+            token: norm_token.clone(),
+            resolved_locale: effective_dc_locale,
+            admin_user_ids: cfg.discord_admin_user_ids.clone(),
+            admin_role_ids: cfg.discord_admin_role_ids.clone(),
+            embed_theme: cfg.discord_embed_theme.clone(),
+        };
+        let prev_discord_sig = self
+            .active_discord_sig
+            .read()
             .unwrap_or_else(|e| e.into_inner())
-            .take();
-        if let Some(b) = old_bot {
-            b.stop().await;
-        }
-        if cfg.enable_discord_bot && !cfg.discord_token.trim().is_empty() {
+            .clone();
+
+        if !next_discord_sig.enabled {
+            let old_bot = self
+                .discord_bot
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+            if let Some(b) = old_bot {
+                b.stop().await;
+            }
+            if let Ok(mut g) = self.active_discord_sig.write() {
+                *g = None;
+            }
+        } else if self.get_discord_bot().is_some()
+            && prev_discord_sig.as_ref() == Some(&next_discord_sig)
+        {
+            // No relevant Discord config changed; keep existing gateway connection alive.
+        } else {
+            let old_bot = self
+                .discord_bot
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+            if let Some(b) = old_bot {
+                b.stop().await;
+            }
             let st_d = self.clone();
             let rp = Arc::new(RemoteDiscordBridge {
                 remote_nodes: self.remote_nodes.clone(),
@@ -455,6 +516,9 @@ impl MasterAppState {
             if let Ok(mut g) = self.discord_bot.write() {
                 *g = Some(bot.clone());
             }
+            if let Ok(mut g) = self.active_discord_sig.write() {
+                *g = Some(next_discord_sig);
+            }
             bot.start().await;
         }
 
@@ -462,6 +526,73 @@ impl MasterAppState {
             .app_handle
             .emit("gsm:serviceStatus", self.get_service_status_payload());
         self.refresh_tray();
+    }
+
+    async fn start_agent_server(
+        self: &Arc<Self>,
+        cfg: &GlobalRuntimeConfig,
+        sig: ActiveAgentSignature,
+    ) {
+        let st_c = self.clone();
+        let st_p = self.clone();
+        let srv = AgentServer::new(
+            self.manager.clone(),
+            AgentServerOptions {
+                host: cfg.agent_host.clone(),
+                port: cfg.agent_port,
+                pairing_key: cfg.agent_pairing_key.clone(),
+                role: NodeRole::Master,
+                app_version: self.app_version.clone(),
+                root_dir: self.root_dir.clone(),
+                crash_logs_dir: Some(cfg.crash_logs_dir.clone()),
+                app_logs_dir: Some(self.app_logs_dir.clone()),
+                active_app_log_path: Some(self.active_app_log_path.clone()),
+                fingerprint: Some(self.fingerprint.clone()),
+                security_lock: cfg.agent_security_lock,
+                allow_legacy_bearer: false,
+                tls_enabled: cfg.agent_tls_enabled,
+                tls_cert_pem: None,
+                tls_key_pem: None,
+                remote_node_manager: Some(self.remote_nodes.clone()),
+                on_clients_change: Some(Arc::new(move |_cnt| {
+                    let _ = st_c
+                        .app_handle
+                        .emit("gsm:serviceStatus", st_c.get_service_status_payload());
+                    st_c.refresh_tray();
+                })),
+                on_profiles_changed: Some(Arc::new(move || {
+                    st_p.scheduler.reload_profiles();
+                    st_p.refresh_tray();
+                    let _ = st_p.app_handle.emit(
+                        "gsm:profilesUpdated",
+                        serde_json::json!({
+                            "profiles": st_p.manager.get_profiles(),
+                            "snapshots": st_p.manager.get_snapshots(false),
+                        }),
+                    );
+                })),
+            },
+        );
+        match srv.start().await {
+            Ok(()) => {
+                if let Ok(mut g) = self.agent_server.write() {
+                    *g = Some(srv);
+                }
+                if let Ok(mut g) = self.active_agent_sig.write() {
+                    *g = Some(sig);
+                }
+            }
+            Err(err) => {
+                tracing::error!("[Master] AgentServer start failed: {err}");
+                if let Ok(mut e) = self.agent_server_error.write() {
+                    *e = Some(format!("Port {}: {err}", cfg.agent_port));
+                }
+                if let Ok(mut g) = self.active_agent_sig.write() {
+                    *g = None;
+                }
+                srv.stop().await;
+            }
+        }
     }
 
     async fn handle_safe_quit(self: &Arc<Self>) {
@@ -646,7 +777,9 @@ fn main() {
                 lan_discovery,
                 agent_server: RwLock::new(None),
                 agent_server_error: RwLock::new(None),
+                active_agent_sig: RwLock::new(None),
                 discord_bot: RwLock::new(None),
+                active_discord_sig: RwLock::new(None),
                 latest_update_check: RwLock::new(None),
                 sync_lock: AsyncMutex::new(()),
                 is_quitting: AtomicBool::new(false),

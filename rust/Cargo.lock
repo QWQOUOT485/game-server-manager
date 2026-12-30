@@ -1749,7 +1749,6 @@ dependencies = [
  "sha2 0.10.9",
  "sysinfo",
  "tempfile",
- "thiserror 2.0.27",
  "tokio",
  "tokio-util",
  "tracing",

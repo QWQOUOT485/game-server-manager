@@ -1,6 +1,6 @@
 {
   "name": "game-server-manager",
-  "version": "0.8.7",
+  "version": "0.8.8",
   "private": true,
   "description": "Universal Game Server Manager (Rust + Tauri v2, Master-Agent, Discord Bot & Embedded Mobile PWA)",
   "engines": {

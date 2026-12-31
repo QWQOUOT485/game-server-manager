@@ -150,6 +150,9 @@
       'fieldDiscordAnnounceCh': 'Discord 公告頻道 ID（選填）',
       'phDiscordChannelId': '例如 123456789012345678',
       'failed': '失敗：{err}',
+      'introSkip': '跳過動畫',
+      'introSkipAlways': '下次自動略過',
+      'introReplayTitle': '點擊重播啟動動畫',
     },
     en: {
       'title': 'GSM Agent Node',
@@ -301,6 +304,9 @@
       'fieldDiscordAnnounceCh': 'Discord Announce Channel ID (Optional)',
       'phDiscordChannelId': 'e.g. 123456789012345678',
       'failed': 'Failed: {err}',
+      'introSkip': 'Skip Intro',
+      'introSkipAlways': 'Skip on startup',
+      'introReplayTitle': 'Click to replay launch animation',
     },
   };
 

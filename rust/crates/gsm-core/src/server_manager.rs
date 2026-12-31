@@ -5,7 +5,9 @@ use crate::config_loader::{delete_profile_file, load_profiles, save_profile};
 use crate::events::{ConsoleLogEvent, EventBus, GsmEvent, LogLevel, ServerCrashedEvent, StateChangedEvent};
 use crate::metrics_probe::{clear_process_metric_sample, probe_process_metrics};
 use crate::path_utils::{is_same_or_parent, iso_now, normalize_lexical_path, normalize_path_for_compare, path_root_string};
-use crate::process_runner::ProcessRunner;
+use crate::process_runner::{
+    has_live_child_processes, is_press_any_key_prompt, is_strong_post_stop_prompt, ProcessRunner,
+};
 use crate::steamcmd::{build_steamcmd_args, detect_steamcmd, run_steamcmd_process, SteamUpdateResult};
 use crate::telemetry_store::TelemetryStore;
 use crate::types::{
@@ -34,6 +36,7 @@ struct ManagedRuntime {
     is_operation_busy: bool,
     generation: u64,
     ready_in_flight: bool,
+    post_stop_dismiss_gen: Option<u64>,
 }
 
 struct RunnerChannel {
@@ -238,6 +241,7 @@ impl ServerManager {
             is_operation_busy: false,
             generation: 0,
             ready_in_flight: false,
+            post_stop_dismiss_gen: None,
         }
     }
 
@@ -785,6 +789,94 @@ impl ServerManager {
             }
             ConsoleSignal::None => {}
         }
+
+        if is_press_any_key_prompt(line) {
+            let dismiss_info = {
+                if let Ok(mut servers) = self.servers.lock() {
+                    if let Some(rt) = servers.get_mut(profile_id) {
+                        let is_closing = rt.state == ServerLifecycleState::Closing;
+                        let strong = is_strong_post_stop_prompt(line);
+                        if rt.runner.is_running()
+                            && (is_closing || strong || rt.runner.is_win_batch())
+                            && rt.post_stop_dismiss_gen != Some(rt.generation)
+                        {
+                            rt.post_stop_dismiss_gen = Some(rt.generation);
+                            Some((rt.runner.clone(), rt.generation, is_closing, strong))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+            if let Some((runner, gen, was_closing, strong)) = dismiss_info {
+                self.push_system_log(
+                    profile_id,
+                    "偵測到啟動腳本停留在「按任意鍵關閉」提示，已自動送出按鍵結束外殼程序",
+                    LogLevel::System,
+                );
+                runner.write_stdin("");
+                let mgr = self.clone();
+                let pid_str = profile_id.to_string();
+                tokio::spawn(async move {
+                    let wait1 = runner
+                        .wait_for_exit(std::time::Duration::from_millis(1500))
+                        .await;
+                    if wait1.exited || !runner.is_running() {
+                        return;
+                    }
+                    let same_gen = mgr
+                        .servers
+                        .lock()
+                        .ok()
+                        .and_then(|s| s.get(&pid_str).map(|rt| rt.generation == gen))
+                        .unwrap_or(false);
+                    if !same_gen {
+                        return;
+                    }
+                    runner.write_stdin("");
+                    runner.close_stdin();
+                    let wait2 = runner
+                        .wait_for_exit(std::time::Duration::from_millis(2000))
+                        .await;
+                    if wait2.exited || !runner.is_running() {
+                        return;
+                    }
+                    let (still_same, still_closing) = mgr
+                        .servers
+                        .lock()
+                        .ok()
+                        .and_then(|s| {
+                            s.get(&pid_str).map(|rt| {
+                                (
+                                    rt.generation == gen,
+                                    rt.state == ServerLifecycleState::Closing,
+                                )
+                            })
+                        })
+                        .unwrap_or((false, false));
+                    if !still_same {
+                        return;
+                    }
+                    let no_children = runner
+                        .pid()
+                        .and_then(has_live_child_processes)
+                        .map(|has| !has)
+                        .unwrap_or(false);
+                    if was_closing || still_closing || strong || no_children {
+                        mgr.push_system_log(
+                            &pid_str,
+                            "外殼程序仍停留在關閉提示，已安全結束外殼程序",
+                            LogLevel::System,
+                        );
+                        runner.force_kill();
+                    }
+                });
+            }
+        }
     }
 
     fn handle_process_exit(&self, profile_id: &str, code: Option<i32>, signal: Option<String>) {
@@ -817,6 +909,7 @@ impl ServerManager {
             rt.detected_port = None;
             rt.last_probe_error = None;
             rt.ready_in_flight = false;
+            rt.post_stop_dismiss_gen = None;
             rt.generation += 1;
             rt.snapshot.managed_by_app = false;
             rt.snapshot.pid = None;
@@ -1023,11 +1116,79 @@ impl ServerManager {
         }
 
         if runner.is_running() {
+            let stop_gen = self
+                .servers
+                .lock()
+                .ok()
+                .and_then(|s| s.get(&profile.id).map(|rt| rt.generation));
+            let batch_watcher = if runner.is_win_batch() {
+                let mgr_w = self.clone();
+                let pid_w = profile.id.clone();
+                let runner_w = runner.clone();
+                Some(tokio::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+                    let mut zero_child_streak = 0u8;
+                    while runner_w.is_running() {
+                        let same = mgr_w
+                            .servers
+                            .lock()
+                            .ok()
+                            .and_then(|s| {
+                                s.get(&pid_w).map(|rt| {
+                                    Some(rt.generation) == stop_gen
+                                        && rt.state == ServerLifecycleState::Closing
+                                })
+                            })
+                            .unwrap_or(false);
+                        if !same {
+                            break;
+                        }
+                        if runner_w.pid().and_then(has_live_child_processes) == Some(false) {
+                            zero_child_streak = zero_child_streak.saturating_add(1);
+                            if zero_child_streak >= 2 {
+                                mgr_w.push_system_log(
+                                    &pid_w,
+                                    "偵測到遊戲程序已結束但批次外殼仍在等待輸入，正在自動關閉外殼...",
+                                    LogLevel::System,
+                                );
+                                runner_w.write_stdin("");
+                                let w1 = runner_w
+                                    .wait_for_exit(std::time::Duration::from_millis(1200))
+                                    .await;
+                                if w1.exited || !runner_w.is_running() {
+                                    break;
+                                }
+                                runner_w.close_stdin();
+                                let w2 = runner_w
+                                    .wait_for_exit(std::time::Duration::from_millis(2000))
+                                    .await;
+                                if !w2.exited
+                                    && runner_w.is_running()
+                                    && runner_w.pid().and_then(has_live_child_processes)
+                                        == Some(false)
+                                {
+                                    runner_w.force_kill();
+                                }
+                                break;
+                            }
+                        } else {
+                            zero_child_streak = 0;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    }
+                }))
+            } else {
+                None
+            };
+
             let wait = runner
                 .wait_for_exit(std::time::Duration::from_secs(
                     profile.launch.shutdown_timeout_sec,
                 ))
                 .await;
+            if let Some(w) = batch_watcher {
+                w.abort();
+            }
             if !wait.exited && runner.is_running() {
                 self.push_system_log(
                     &profile.id,

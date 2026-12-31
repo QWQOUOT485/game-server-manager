@@ -57,8 +57,8 @@ pub type BotStatusCallback = Arc<dyn Fn(DiscordBotRuntimeInfo) + Send + Sync>;
 
 struct BotShared {
     manager: Arc<ServerManager>,
-    config: GlobalRuntimeConfig,
-    locale: Locale,
+    config: RwLock<GlobalRuntimeConfig>,
+    locale: RwLock<Locale>,
     remote_provider: Option<Arc<dyn RemoteDiscordServerProvider>>,
     on_status_change: Option<BotStatusCallback>,
     running: RwLock<bool>,
@@ -72,6 +72,28 @@ struct BotShared {
 }
 
 impl BotShared {
+    fn resolve_bot_locale(config: &GlobalRuntimeConfig) -> Locale {
+        match config.discord_locale {
+            gsm_core::LocaleSetting::Auto => config.app_locale.resolve(None),
+            other => other.resolve(None),
+        }
+    }
+
+    fn current_locale(&self) -> Locale {
+        *self.locale.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn current_config(&self) -> GlobalRuntimeConfig {
+        self.config.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn current_embed_theme(&self) -> gsm_core::DiscordEmbedTheme {
+        self.config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .discord_embed_theme
+            .clone()
+    }
     fn spawn_task<F>(&self, fut: F)
     where
         F: std::future::Future<Output = ()> + Send + 'static,
@@ -137,44 +159,37 @@ impl BotShared {
     }
 
     fn build_status_embeds(&self, profile_id: Option<&str>) -> Vec<CreateEmbed> {
+        let loc = self.current_locale();
+        let theme = self.current_embed_theme();
         let snaps = self.filter_public_snapshots(profile_id);
         if snaps.is_empty() {
-            let palette = resolve_embed_palette(Some(&self.config.discord_embed_theme));
+            let palette = resolve_embed_palette(Some(&theme));
             return vec![CreateEmbed::new()
                 .color(palette.empty)
-                .title(bt(self.locale, "emptyTitle", &[]))
-                .description(bt(self.locale, "emptyDesc", &[]))
+                .title(bt(loc, "emptyTitle", &[]))
+                .description(bt(loc, "emptyDesc", &[]))
                 .timestamp(Timestamp::now())];
         }
         let mut embeds = Vec::new();
         let mut total_chars = 0usize;
         const MAX_TOTAL_CHARS: usize = 5800;
         for s in snaps.iter().take(10) {
-            let est = estimate_status_embed_len(s, self.locale);
+            let est = estimate_status_embed_len(s, loc);
             if !embeds.is_empty() && total_chars + est > MAX_TOTAL_CHARS {
                 break;
             }
             total_chars += est;
-            embeds.push(build_status_embed(
-                s,
-                Some(&self.config.discord_embed_theme),
-                self.locale,
-            ));
+            embeds.push(build_status_embed(s, Some(&theme), loc));
         }
         embeds
     }
 
     fn is_authorized_admin(&self, user_id: &str, role_ids: &[String]) -> bool {
-        if self
-            .config
-            .discord_admin_user_ids
-            .iter()
-            .any(|id| id == user_id)
-        {
+        let cfg = self.config.read().unwrap_or_else(|e| e.into_inner());
+        if cfg.discord_admin_user_ids.iter().any(|id| id == user_id) {
             return true;
         }
-        self.config
-            .discord_admin_role_ids
+        cfg.discord_admin_role_ids
             .iter()
             .any(|admin_r| role_ids.iter().any(|mr| mr == admin_r))
     }
@@ -364,7 +379,11 @@ impl EventHandler for Handler {
                             &ctx.http,
                             CreateInteractionResponse::Message(
                                 CreateInteractionResponseMessage::new()
-                                    .content(bt(self.shared.locale, "interactionError", &[]))
+                                    .content(bt(
+                                        self.shared.current_locale(),
+                                        "interactionError",
+                                        &[],
+                                    ))
                                     .ephemeral(true),
                             ),
                         )
@@ -384,7 +403,7 @@ impl EventHandler for Handler {
             return;
         }
         let embeds = self.shared.build_status_embeds(None);
-        let row = build_status_refresh_row(None, self.shared.locale);
+        let row = build_status_refresh_row(None, self.shared.current_locale());
         if let Err(err) = msg
             .channel_id
             .send_message(
@@ -416,7 +435,7 @@ impl Handler {
             .strip_prefix(&prefix_colon)
             .filter(|s| !s.is_empty());
         let embeds = self.shared.build_status_embeds(profile_id);
-        let row = build_status_refresh_row(profile_id, self.shared.locale);
+        let row = build_status_refresh_row(profile_id, self.shared.current_locale());
         comp.create_response(
             &ctx.http,
             CreateInteractionResponse::UpdateMessage(
@@ -466,7 +485,8 @@ impl Handler {
             .map(|m| m.roles.iter().map(|r| r.get().to_string()).collect())
             .unwrap_or_default();
         let is_admin = self.shared.is_authorized_admin(&user_id, &role_ids);
-        let loc = self.shared.locale;
+        let loc = self.shared.current_locale();
+        let theme = self.shared.current_embed_theme();
 
         match cmd.data.name.as_str() {
             "status" => {
@@ -503,11 +523,7 @@ impl Handler {
                     .await?;
                     return Ok(());
                 }
-                let embed = build_players_embed(
-                    &snaps,
-                    Some(&self.shared.config.discord_embed_theme),
-                    loc,
-                );
+                let embed = build_players_embed(&snaps, Some(&theme), loc);
                 cmd.create_response(
                     &ctx.http,
                     CreateInteractionResponse::Message(
@@ -546,7 +562,7 @@ impl Handler {
                         &target.name,
                         &stats,
                         player_arg,
-                        Some(&self.shared.config.discord_embed_theme),
+                        Some(&theme),
                         loc,
                     );
                     cmd.edit_response(
@@ -564,7 +580,7 @@ impl Handler {
                         &target.name,
                         &stats,
                         player_arg,
-                        Some(&self.shared.config.discord_embed_theme),
+                        Some(&theme),
                         loc,
                     );
                     cmd.create_response(
@@ -791,15 +807,12 @@ impl DiscordBotService {
         remote_provider: Option<Arc<dyn RemoteDiscordServerProvider>>,
         on_status_change: Option<BotStatusCallback>,
     ) -> Arc<Self> {
-        let locale = match config.discord_locale {
-            gsm_core::LocaleSetting::Auto => config.app_locale.resolve(None),
-            other => other.resolve(None),
-        };
+        let locale = BotShared::resolve_bot_locale(&config);
         Arc::new(Self {
             shared: Arc::new(BotShared {
                 manager,
-                config,
-                locale,
+                config: RwLock::new(config),
+                locale: RwLock::new(locale),
                 remote_provider,
                 on_status_change,
                 running: RwLock::new(false),
@@ -815,6 +828,26 @@ impl DiscordBotService {
             events_task: Mutex::new(None),
             shard_manager: Mutex::new(None),
         })
+    }
+
+    pub fn set_locale(&self, locale: Locale) {
+        if let Ok(mut g) = self.shared.locale.write() {
+            *g = locale;
+        }
+    }
+
+    pub fn current_locale(&self) -> Locale {
+        self.shared.current_locale()
+    }
+
+    pub fn update_runtime_config(&self, config: GlobalRuntimeConfig) {
+        let next_locale = BotShared::resolve_bot_locale(&config);
+        if let Ok(mut c) = self.shared.config.write() {
+            *c = config;
+        }
+        if let Ok(mut l) = self.shared.locale.write() {
+            *l = next_locale;
+        }
     }
 
     pub fn get_status(&self) -> DiscordBotRuntimeInfo {
@@ -833,12 +866,11 @@ impl DiscordBotService {
         if self.client_task.lock().map(|g| g.is_some()).unwrap_or(false) {
             return self.get_status();
         }
-        let token = crate::bot_appearance::normalize_discord_bot_token(
-            &self.shared.config.discord_token,
-        );
+        let raw_token = self.shared.current_config().discord_token;
+        let token = crate::bot_appearance::normalize_discord_bot_token(&raw_token);
         if token.is_empty() {
             if let Ok(mut e) = self.shared.last_error.write() {
-                *e = Some(bt(self.shared.locale, "missingToken", &[]));
+                *e = Some(bt(self.shared.current_locale(), "missingToken", &[]));
             }
             self.shared.emit_status();
             return self.get_status();
@@ -855,7 +887,8 @@ impl DiscordBotService {
         let mut client = match Client::builder(&token, intents).event_handler(handler).await {
             Ok(c) => c,
             Err(err) => {
-                let friendly = format_discord_error(&err.to_string(), self.shared.locale);
+                let friendly =
+                    format_discord_error(&err.to_string(), self.shared.current_locale());
                 tracing::error!("[DiscordBot] Client build failed: {err}");
                 if let Ok(mut e) = self.shared.last_error.write() {
                     *e = Some(friendly);
@@ -875,7 +908,8 @@ impl DiscordBotService {
                 );
             }
             Err(err) => {
-                let friendly = format_discord_error(&err.to_string(), self.shared.locale);
+                let friendly =
+                    format_discord_error(&err.to_string(), self.shared.current_locale());
                 tracing::error!("[DiscordBot] Token/HTTP validation failed: {err}");
                 if let Ok(mut e) = self.shared.last_error.write() {
                     *e = Some(friendly);
@@ -936,6 +970,8 @@ impl DiscordBotService {
                         }
                         if let Some(ref acid) = dc.announce_channel_id {
                             if !acid.trim().is_empty() {
+                                let theme = sh_ev.current_embed_theme();
+                                let loc = sh_ev.current_locale();
                                 if evt.current_state == ServerLifecycleState::Online
                                     && evt.previous_state != ServerLifecycleState::Online
                                     && dc.notify_on_start
@@ -945,8 +981,8 @@ impl DiscordBotService {
                                         &profile.name,
                                         Some(&evt.snapshot),
                                         None,
-                                        Some(&sh_ev.config.discord_embed_theme),
-                                        sh_ev.locale,
+                                        Some(&theme),
+                                        loc,
                                     );
                                     sh_ev.send_announcement(acid, em).await;
                                 } else if evt.current_state == ServerLifecycleState::Closing
@@ -957,8 +993,8 @@ impl DiscordBotService {
                                         &profile.name,
                                         Some(&evt.snapshot),
                                         None,
-                                        Some(&sh_ev.config.discord_embed_theme),
-                                        sh_ev.locale,
+                                        Some(&theme),
+                                        loc,
                                     );
                                     sh_ev.send_announcement(acid, em).await;
                                 } else if evt.current_state == ServerLifecycleState::Offline
@@ -970,8 +1006,8 @@ impl DiscordBotService {
                                         &profile.name,
                                         Some(&evt.snapshot),
                                         None,
-                                        Some(&sh_ev.config.discord_embed_theme),
-                                        sh_ev.locale,
+                                        Some(&theme),
+                                        loc,
                                     );
                                     sh_ev.send_announcement(acid, em).await;
                                 }
@@ -984,13 +1020,15 @@ impl DiscordBotService {
                                 if dc.notify_on_crash {
                                     if let Some(ref acid) = dc.announce_channel_id {
                                         if !acid.trim().is_empty() {
+                                            let theme = sh_ev.current_embed_theme();
+                                            let loc = sh_ev.current_locale();
                                             let em = build_announcement_embed(
                                                 AnnouncementKind::Crashed,
                                                 &profile.name,
                                                 None,
                                                 evt.exit_code,
-                                                Some(&sh_ev.config.discord_embed_theme),
-                                                sh_ev.locale,
+                                                Some(&theme),
+                                                loc,
                                             );
                                             sh_ev.send_announcement(acid, em).await;
                                         }
@@ -1004,11 +1042,9 @@ impl DiscordBotService {
                             if let Some(ref dc) = profile.discord {
                                 if let Some(ref acid) = dc.announce_channel_id {
                                     if !acid.trim().is_empty() {
-                                        let em = build_alert_embed(
-                                            &alert,
-                                            Some(&sh_ev.config.discord_embed_theme),
-                                            sh_ev.locale,
-                                        );
+                                        let theme = sh_ev.current_embed_theme();
+                                        let loc = sh_ev.current_locale();
+                                        let em = build_alert_embed(&alert, Some(&theme), loc);
                                         sh_ev.send_announcement(acid, em).await;
                                     }
                                 }
@@ -1037,7 +1073,7 @@ impl DiscordBotService {
                         .map(|e| e.is_some())
                         .unwrap_or(false);
                     if !is_stopping && !was_running && !has_err {
-                        let msg = bt(sh_cl.locale, "errGatewayClosed", &[]);
+                        let msg = bt(sh_cl.current_locale(), "errGatewayClosed", &[]);
                         tracing::warn!("[DiscordBot] client exited before ready");
                         if let Ok(mut e) = sh_cl.last_error.write() {
                             *e = Some(msg);
@@ -1046,7 +1082,8 @@ impl DiscordBotService {
                 }
                 Err(err) => {
                     if !sh_cl.stopping.load(std::sync::atomic::Ordering::SeqCst) {
-                        let friendly = format_discord_error(&err.to_string(), sh_cl.locale);
+                        let friendly =
+                            format_discord_error(&err.to_string(), sh_cl.current_locale());
                         tracing::error!("[DiscordBot] client stopped with error: {err}");
                         if let Ok(mut e) = sh_cl.last_error.write() {
                             *e = Some(friendly);
@@ -1168,13 +1205,15 @@ impl DiscordBotService {
                         };
                         if let Some(k) = kind {
                             self.shared.spawn_task(async move {
+                                let theme = sh.current_embed_theme();
+                                let loc = sh.current_locale();
                                 let em = build_announcement_embed(
                                     k,
                                     &pname,
                                     Some(&snap_c),
                                     None,
-                                    Some(&sh.config.discord_embed_theme),
-                                    sh.locale,
+                                    Some(&theme),
+                                    loc,
                                 );
                                 sh.send_announcement(&acid, em).await;
                             });
@@ -1200,7 +1239,9 @@ impl DiscordBotService {
         let sh = self.shared.clone();
         let alert_c = alert.clone();
         self.shared.spawn_task(async move {
-            let em = build_alert_embed(&alert_c, Some(&sh.config.discord_embed_theme), sh.locale);
+            let theme = sh.current_embed_theme();
+            let loc = sh.current_locale();
+            let em = build_alert_embed(&alert_c, Some(&theme), loc);
             sh.send_announcement(&acid, em).await;
         });
     }
@@ -1221,13 +1262,15 @@ impl DiscordBotService {
         let sh = self.shared.clone();
         let pname = profile.name.clone();
         self.shared.spawn_task(async move {
+            let theme = sh.current_embed_theme();
+            let loc = sh.current_locale();
             let em = build_announcement_embed(
                 AnnouncementKind::Crashed,
                 &pname,
                 None,
                 exit_code,
-                Some(&sh.config.discord_embed_theme),
-                sh.locale,
+                Some(&theme),
+                loc,
             );
             sh.send_announcement(&acid, em).await;
         });
@@ -1242,7 +1285,7 @@ impl DiscordBotService {
         profile_id: &str,
         immediate: bool,
     ) -> DiscordSyncResult {
-        let loc = self.shared.locale;
+        let loc = self.shared.current_locale();
         let (Some(profile), Some(snap)) = (
             self.shared.find_profile(profile_id),
             self.shared.find_snapshot(profile_id),
@@ -1348,5 +1391,45 @@ impl DiscordBotService {
                 error: Some(format_discord_error(&err.to_string(), loc)),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hot_updates_locale_and_runtime_config_without_recreating_service() {
+        let dir = std::env::temp_dir().join(format!(
+            "gsm-dc-hot-test-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut cfg = gsm_core::load_global_config(&dir);
+        cfg.app_locale = gsm_core::LocaleSetting::ZhTw;
+        cfg.discord_locale = gsm_core::LocaleSetting::Auto;
+        cfg.discord_admin_user_ids = vec!["111".to_string()];
+
+        let mgr = ServerManager::new(cfg.clone());
+        let bot = DiscordBotService::new(mgr, cfg.clone(), None, None);
+        assert_eq!(bot.current_locale(), Locale::ZhTw);
+        assert!(bot.shared.is_authorized_admin("111", &[]));
+        assert!(!bot.shared.is_authorized_admin("222", &[]));
+
+        // Hot-switch app locale without touching gateway state
+        bot.set_locale(Locale::En);
+        assert_eq!(bot.current_locale(), Locale::En);
+
+        // Hot-update runtime config (admin IDs + embed theme + explicit locale)
+        cfg.discord_locale = gsm_core::LocaleSetting::ZhTw;
+        cfg.discord_admin_user_ids = vec!["222".to_string()];
+        cfg.discord_embed_theme.online = "#112233".to_string();
+        bot.update_runtime_config(cfg);
+        assert_eq!(bot.current_locale(), Locale::ZhTw);
+        assert_eq!(bot.shared.current_embed_theme().online, "#112233");
+        assert!(!bot.shared.is_authorized_admin("111", &[]));
+        assert!(bot.shared.is_authorized_admin("222", &[]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

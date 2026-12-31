@@ -3,12 +3,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://cdn.discordapp.com; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://cdn.discordapp.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; script-src 'self';" />
   <title data-i18n="app.title">Game Server Manager - 通用遊戲伺服器管理中心</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
+  <!-- Interactive Prism Shatter Launch Intro Overlay -->
+  <div id="launch-intro" class="launch-intro hidden" aria-hidden="true">
+    <canvas id="intro-canvas" class="intro-canvas"></canvas>
+    <div class="intro-controls">
+      <label class="intro-skip-pref">
+        <input type="checkbox" id="chk-intro-skip-always" />
+        <span data-i18n="intro.skipAlways">下次自動略過</span>
+      </label>
+      <button type="button" id="btn-intro-skip" class="btn btn-secondary intro-skip-btn" data-i18n="intro.skip">跳過動畫</button>
+    </div>
+  </div>
+
   <div class="ambient-bg" aria-hidden="true">
+    <div class="ambient-grid"></div>
     <span class="orb orb-1"></span>
     <span class="orb orb-2"></span>
     <span class="orb orb-3"></span>
@@ -18,8 +34,10 @@
     <!-- 左側邊欄 -->
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-logo">GSM</div>
-        <div>
+        <button type="button" id="brand-logo-btn" class="brand-logo" data-i18n-title="intro.replayTitle" title="點擊重播啟動動畫">
+          <img src="./brand-icon.png" class="brand-logo-img" alt="" width="40" height="40" />
+        </button>
+        <div class="brand-meta">
           <div class="brand-title" data-i18n="brand.title">Server Manager</div>
           <div class="brand-sub" data-i18n="brand.sub">通用伺服器管理中心</div>
         </div>
@@ -39,6 +57,7 @@
             <div class="service-name" data-i18n="sidebar.agent">跨電腦機台連線</div>
             <div class="service-detail" id="agent-detail" data-i18n="sidebar.agent.unpaired">未配對</div>
           </div>
+          <svg class="ui-ico service-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
         </div>
         <div class="service-pill" id="pill-discord">
           <span class="dot offline" id="discord-dot"></span>
@@ -46,6 +65,7 @@
             <div class="service-name" data-i18n="sidebar.discord">Discord 機器人</div>
             <div class="service-detail" id="discord-detail" data-i18n="sidebar.discord.disabled">未啟用</div>
           </div>
+          <svg class="ui-ico service-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
         </div>
         <div class="service-pill update-pill hidden" id="pill-update-available" data-i18n-title="sidebar.update.pillTitle" title="點擊查看並更新到最新版本">
           <span class="dot online"></span>
@@ -54,14 +74,19 @@
             <div class="service-detail" id="pill-update-version">—</div>
           </div>
         </div>
-        <button id="btn-open-integrations" class="btn-secondary full-width" data-i18n="sidebar.integrations">全域整合設定</button>
+        <button id="btn-open-integrations" class="btn btn-secondary full-width btn-with-ico">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span data-i18n="sidebar.integrations">全域整合設定</span>
+        </button>
         <div class="sidebar-version-row">
-          <span id="app-version-label" class="muted">v0.8.8</span>
-          <div class="btn-group">
+          <div class="sidebar-ver-top">
+            <span id="app-version-label" class="ver-badge">v0.8.8</span>
+            <button type="button" id="btn-check-update" class="btn-ghost-sm" data-i18n="sidebar.checkUpdate">檢查更新</button>
+          </div>
+          <div class="sidebar-util-dock">
             <button type="button" id="btn-toggle-lang" class="btn-ghost-sm" title="Switch Language">EN</button>
             <button type="button" id="btn-toggle-theme" class="btn-ghost-sm" data-i18n-title="sidebar.themeTitle" title="切換背景琉璃主題配色" data-i18n="theme.aurora">極光</button>
             <button type="button" id="btn-toggle-eco" class="btn-ghost-sm" data-i18n-title="sidebar.ecoTitle" title="切換動態流光與靜態省電模式" data-i18n="eco.on">流光: 開</button>
-            <button type="button" id="btn-check-update" class="btn-ghost-sm" data-i18n="sidebar.checkUpdate">檢查更新</button>
           </div>
         </div>
       </div>
@@ -69,6 +94,23 @@
 
     <!-- 主工作區 -->
     <main class="workspace">
+      <!-- 頂部鑲嵌核心寶石（啟動時由此流光生成各細項，平時點擊可重播動效） -->
+      <button type="button" id="top-prism-gem" class="top-prism-gem" data-i18n-title="intro.replayTitle" title="點擊重播啟動動畫" aria-label="Core Prism">
+        <span class="top-gem-halo" aria-hidden="true"></span>
+        <svg class="top-gem-svg" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <defs>
+            <linearGradient id="topGemFill" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#f8fafc" />
+              <stop offset="50%" stop-color="var(--gem-mid, #93c5fd)" />
+              <stop offset="100%" stop-color="var(--gem-deep, #475569)" />
+            </linearGradient>
+          </defs>
+          <polygon points="12,2 21,12 12,22 3,12" fill="url(#topGemFill)" stroke="rgba(255,255,255,0.55)" stroke-width="1" />
+          <polygon points="12,2 12,22 3,12" fill="rgba(255,255,255,0.18)" />
+          <polygon points="12,7.5 16.5,12 12,16.5 7.5,12" fill="rgba(255,255,255,0.92)" />
+        </svg>
+      </button>
+
       <!-- 頂部控制列 -->
       <header class="topbar" id="server-topbar">
         <div class="topbar-left">
@@ -84,47 +126,101 @@
         </div>
 
         <div class="topbar-actions" id="action-buttons">
-          <button id="btn-start" class="btn btn-success" data-i18n="btn.start">開啟伺服器</button>
-          <button id="btn-save" class="btn btn-info" data-i18n="btn.save">立即存檔</button>
-          <button id="btn-backup" class="btn btn-secondary" data-i18n="btn.backup">立即備份</button>
-          <button id="btn-restart" class="btn btn-warning" data-i18n="btn.restart">重啟</button>
-          <button id="btn-stop" class="btn btn-danger" data-i18n="btn.stop">安全關服</button>
+          <button id="btn-start" class="btn btn-success btn-with-ico">
+            <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>
+            <span data-i18n="btn.start">開啟伺服器</span>
+          </button>
+          <button id="btn-save" class="btn btn-info btn-with-ico">
+            <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+            <span data-i18n="btn.save">立即存檔</span>
+          </button>
+          <button id="btn-backup" class="btn btn-secondary btn-with-ico">
+            <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>
+            <span data-i18n="btn.backup">立即備份</span>
+          </button>
+          <button id="btn-restart" class="btn btn-warning btn-with-ico">
+            <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+            <span data-i18n="btn.restart">重啟</span>
+          </button>
+          <button id="btn-stop" class="btn btn-danger btn-with-ico">
+            <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+            <span data-i18n="btn.stop">安全關服</span>
+          </button>
         </div>
       </header>
 
       <!-- 頁籤切換 -->
       <nav class="tabs" id="main-tabs">
-        <button class="tab active" data-tab="overview" data-i18n="tab.overview">總覽 & 主控台</button>
-        <button class="tab" data-tab="players" data-i18n="tab.players">玩家管理</button>
-        <button class="tab" data-tab="backups" data-i18n="tab.backups">世界備份</button>
-        <button class="tab" data-tab="schedules" data-i18n="tab.schedules">排程自動化</button>
-        <button class="tab" data-tab="files" data-i18n="tab.files">設定與模組</button>
-        <button class="tab" data-tab="telemetry" data-i18n="tab.telemetry">監控與統計</button>
-        <button class="tab" data-tab="lan" data-i18n="tab.lan">機台看板</button>
-        <button class="tab" data-tab="settings" data-i18n="tab.settings">伺服器設定</button>
-        <button class="tab" data-tab="integrations" data-i18n="tab.integrations">全域整合設定</button>
+        <button class="tab active" data-tab="overview">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          <span data-i18n="tab.overview">總覽 & 主控台</span>
+        </button>
+        <button class="tab" data-tab="players">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span data-i18n="tab.players">玩家管理</span>
+        </button>
+        <button class="tab" data-tab="backups">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>
+          <span data-i18n="tab.backups">世界備份</span>
+        </button>
+        <button class="tab" data-tab="schedules">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span data-i18n="tab.schedules">排程自動化</span>
+        </button>
+        <button class="tab" data-tab="files">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+          <span data-i18n="tab.files">設定與模組</span>
+        </button>
+        <button class="tab" data-tab="telemetry">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span data-i18n="tab.telemetry">監控與統計</span>
+        </button>
+        <button class="tab" data-tab="lan">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/></svg>
+          <span data-i18n="tab.lan">機台看板</span>
+        </button>
+        <button class="tab" data-tab="settings">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          <span data-i18n="tab.settings">伺服器設定</span>
+        </button>
+        <button class="tab" data-tab="integrations">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span data-i18n="tab.integrations">全域整合設定</span>
+        </button>
       </nav>
 
       <!-- Tab 1: 總覽 & 主控台 -->
       <section class="tab-panel active" id="tab-overview">
         <div class="metrics-grid">
-          <div class="metric-card">
-            <div class="metric-label" data-i18n="metric.state">狀態與倒數</div>
+          <div class="metric-card metric-card-state">
+            <div class="metric-head">
+              <div class="metric-label" data-i18n="metric.state">狀態與倒數</div>
+              <span class="metric-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span>
+            </div>
             <div class="metric-value" id="metric-state" data-i18n="state.offline">離線</div>
             <div class="metric-sub" id="metric-state-sub" data-i18n="metric.waiting">等待操作</div>
           </div>
-          <div class="metric-card">
-            <div class="metric-label" data-i18n="metric.players">線上玩家</div>
+          <div class="metric-card metric-card-players">
+            <div class="metric-head">
+              <div class="metric-label" data-i18n="metric.players">線上玩家</div>
+              <span class="metric-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+            </div>
             <div class="metric-value" id="metric-players">0</div>
             <div class="metric-sub" id="metric-players-list" data-i18n="metric.noPlayers">無人上線</div>
           </div>
-          <div class="metric-card">
-            <div class="metric-label" data-i18n="metric.resources">資源使用 / 運行時間</div>
+          <div class="metric-card metric-card-resources">
+            <div class="metric-head">
+              <div class="metric-label" data-i18n="metric.resources">資源使用 / 運行時間</div>
+              <span class="metric-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg></span>
+            </div>
             <div class="metric-value" id="metric-resources">—</div>
             <div class="metric-sub" id="metric-uptime" data-i18n="metric.noProc">尚未啟動</div>
           </div>
-          <div class="metric-card">
-            <div class="metric-label" data-i18n="metric.versionLatency">版本與延遲</div>
+          <div class="metric-card metric-card-version">
+            <div class="metric-head">
+              <div class="metric-label" data-i18n="metric.versionLatency">版本與延遲</div>
+              <span class="metric-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span>
+            </div>
             <div class="metric-value" id="metric-version">—</div>
             <div class="metric-sub" id="metric-latency">Port —</div>
           </div>
@@ -132,7 +228,10 @@
 
         <div class="console-card">
           <div class="console-toolbar">
-            <div class="console-title" data-i18n="console.title">即時主控台 (Console)</div>
+            <div class="console-title-wrap">
+              <span class="console-prompt-badge" aria-hidden="true">&gt;_</span>
+              <div class="console-title" data-i18n="console.title">即時主控台 (Console)</div>
+            </div>
             <div class="console-controls">
               <input type="text" id="console-filter" class="input-sm" data-i18n-placeholder="console.filter" placeholder="過濾日誌關鍵字..." />
               <label class="checkbox-inline">
@@ -157,14 +256,17 @@
           </div>
 
           <form id="console-form" class="console-input-row">
-            <input
-              type="text"
-              id="console-input"
-              class="input"
-              data-i18n-placeholder="console.inputPlaceholder"
-              placeholder="輸入伺服器指令（例如 list、save-all flush、say 大家好）按 Enter 送出..."
-              autocomplete="off"
-            />
+            <div class="console-input-wrap">
+              <span class="console-input-caret" aria-hidden="true">›</span>
+              <input
+                type="text"
+                id="console-input"
+                class="input"
+                data-i18n-placeholder="console.inputPlaceholder"
+                placeholder="輸入伺服器指令（例如 list、save-all flush、say 大家好）按 Enter 送出..."
+                autocomplete="off"
+              />
+            </div>
             <button type="submit" class="btn btn-primary" data-i18n="console.send">送出指令</button>
           </form>
         </div>
@@ -754,6 +856,12 @@
               <span data-i18n="gl.autostart">登入 Windows 時自動啟動桌面管理中心（常駐系統匣）</span>
             </label>
           </div>
+          <div class="field span-2">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="gl-show-intro" checked />
+              <span data-i18n="gl.showIntro">開啟程式時播放稜鏡破碎啟動動畫</span>
+            </label>
+          </div>
           <label class="field span-2">
             <span data-i18n="gl.rootDir">設定檔與 .env 資料目錄</span>
             <div class="inline-sync-row">
@@ -1184,6 +1292,7 @@
   <script src="./js/lan.js" charset="UTF-8"></script>
   <script src="./js/updater.js" charset="UTF-8"></script>
   <script src="./js/settings.js" charset="UTF-8"></script>
+  <script src="./js/intro.js" charset="UTF-8"></script>
   <script src="./js/app.js" charset="UTF-8"></script>
 </body>
 </html>

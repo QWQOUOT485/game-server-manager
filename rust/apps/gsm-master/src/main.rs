@@ -256,10 +256,6 @@ pub struct ActiveAgentSignature {
 pub struct ActiveDiscordSignature {
     pub enabled: bool,
     pub token: String,
-    pub resolved_locale: Locale,
-    pub admin_user_ids: Vec<String>,
-    pub admin_role_ids: Vec<String>,
-    pub embed_theme: gsm_core::DiscordEmbedTheme,
 }
 
 pub struct MasterAppState {
@@ -453,19 +449,11 @@ impl MasterAppState {
             self.start_agent_server(&cfg, next_agent_sig).await;
         }
 
-        // Smart-diff Discord Bot
-        let effective_dc_locale = match cfg.discord_locale {
-            gsm_core::LocaleSetting::Auto => cfg.app_locale.resolve(None),
-            other => other.resolve(None),
-        };
+        // Smart-diff Discord Bot (gateway identity only — locale/admins/embed theme hot-update live!)
         let norm_token = gsm_discord::normalize_discord_bot_token(&cfg.discord_token);
         let next_discord_sig = ActiveDiscordSignature {
             enabled: cfg.enable_discord_bot && !norm_token.is_empty(),
             token: norm_token.clone(),
-            resolved_locale: effective_dc_locale,
-            admin_user_ids: cfg.discord_admin_user_ids.clone(),
-            admin_role_ids: cfg.discord_admin_role_ids.clone(),
-            embed_theme: cfg.discord_embed_theme.clone(),
         };
         let prev_discord_sig = self
             .active_discord_sig
@@ -485,10 +473,11 @@ impl MasterAppState {
             if let Ok(mut g) = self.active_discord_sig.write() {
                 *g = None;
             }
-        } else if self.get_discord_bot().is_some()
-            && prev_discord_sig.as_ref() == Some(&next_discord_sig)
-        {
-            // No relevant Discord config changed; keep existing gateway connection alive.
+        } else if let Some(bot) = self.get_discord_bot().filter(|_| {
+            prev_discord_sig.as_ref() == Some(&next_discord_sig)
+        }) {
+            // Keep existing gateway connection alive and hot-update runtime settings in place.
+            bot.update_runtime_config(cfg.clone());
         } else {
             let old_bot = self
                 .discord_bot

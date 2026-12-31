@@ -50,6 +50,7 @@ const MOBILE_CSS: &str = include_str!("web/mobile.css");
 const MOBILE_JS: &str = include_str!("web/mobile.js");
 const MOBILE_MANIFEST: &str = include_str!("web/manifest.json");
 const MOBILE_ICON_SVG: &str = include_str!("web/icon.svg");
+const MOBILE_ICON_PNG: &[u8] = include_bytes!("web/icon-192.png");
 
 #[derive(Clone)]
 pub struct AgentServerOptions {
@@ -600,6 +601,7 @@ impl AgentServer {
             .route("/mobile.js", get(serve_mobile_js))
             .route("/manifest.json", get(serve_mobile_manifest))
             .route("/icon.svg", get(serve_mobile_icon))
+            .route("/icon-192.png", get(serve_mobile_icon_png))
             // Public discovery
             .route("/api/v1/agent/ping", get(handle_ping))
             // Authenticated Agent/Hub API
@@ -834,6 +836,14 @@ async fn serve_mobile_icon() -> Response {
         StatusCode::OK,
         [(header::CONTENT_TYPE, "image/svg+xml")],
         MOBILE_ICON_SVG,
+    )
+        .into_response()
+}
+async fn serve_mobile_icon_png() -> Response {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "image/png")],
+        MOBILE_ICON_PNG,
     )
         .into_response()
 }

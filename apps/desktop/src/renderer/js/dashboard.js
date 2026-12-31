@@ -545,7 +545,8 @@
     btnStart.disabled = st !== 'offline' || isMonitorOnly;
     btnSave.disabled = st === 'offline';
     btnBackup.disabled = isBackupBlocked;
-    btnBackup.textContent = snap?.backingUp ? G.t('btn.backupBusy') : G.t('btn.backup');
+    const btnBackupLabel = btnBackup.querySelector('[data-i18n]') || btnBackup;
+    btnBackupLabel.textContent = snap?.backingUp ? G.t('btn.backupBusy') : G.t('btn.backup');
     btnRestart.disabled = st === 'offline' || st === 'closing';
     btnStop.disabled = st === 'offline' || st === 'closing';
     const backupNowBtn = document.getElementById('btn-backup-now');
@@ -712,7 +713,8 @@
       const nowBtn = document.getElementById('btn-backup-now');
       if (btn) {
         btn.disabled = true;
-        btn.textContent = G.t('btn.backupBusy');
+        const lbl = btn.querySelector('[data-i18n]') || btn;
+        lbl.textContent = G.t('btn.backupBusy');
       }
       if (nowBtn) {
         nowBtn.disabled = true;

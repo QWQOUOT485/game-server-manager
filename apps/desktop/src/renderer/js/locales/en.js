@@ -714,4 +714,10 @@ window.GSM_LOCALES.en = {
   'btn.close': 'Close',
   'btn.saveChanges': 'Save Changes',
   'toast.selectServer': 'Please select a server first',
+
+  // Launch Intro Animation
+  'intro.skip': 'Skip Intro',
+  'intro.skipAlways': 'Skip on startup',
+  'intro.replayTitle': 'Click to replay launch animation',
+  'gl.showIntro': 'Play prism shatter launch animation on startup',
 };

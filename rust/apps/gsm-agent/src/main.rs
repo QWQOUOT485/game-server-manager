@@ -520,19 +520,18 @@ fn agent_set_locale(state: State<'_, Arc<AgentAppState>>, locale: String) -> Str
     let mut map = HashMap::new();
     map.insert("APP_LOCALE".to_string(), setting.as_str().to_string());
     let _ = update_env_values(&state.root_dir, &map);
-    let should_resync_discord = if let Ok(mut c) = state.config.write() {
+    let resolved = setting.resolve(None);
+    let auto_discord_locale = if let Ok(mut c) = state.config.write() {
         c.app_locale = setting;
-        c.enable_discord_bot && c.discord_locale == LocaleSetting::Auto
+        c.discord_locale == LocaleSetting::Auto
     } else {
         false
     };
-    if should_resync_discord {
-        let st = state.inner().clone();
-        tauri::async_runtime::spawn(async move {
-            st.sync_discord(true, true).await;
-        });
+    if auto_discord_locale {
+        if let Some(bot) = state.bot_slot.lock().ok().and_then(|g| g.clone()) {
+            bot.set_locale(resolved);
+        }
     }
-    let resolved = state.get_locale();
     if let Some(win) = state.app_handle.get_webview_window("main") {
         let _ = win.set_title(if resolved == Locale::En {
             "GSM Agent Node"
@@ -842,10 +841,17 @@ async fn agent_update_discord_settings(
     state: State<'_, Arc<AgentAppState>>,
     payload: DiscordSettingsPayload,
 ) -> Result<serde_json::Value, String> {
-    let pairing_key = state
+    let (pairing_key, prev_enabled, prev_standby, prev_norm_token) = state
         .config
         .read()
-        .map(|c| c.agent_pairing_key.clone())
+        .map(|c| {
+            (
+                c.agent_pairing_key.clone(),
+                c.enable_discord_bot,
+                c.agent_discord_standby,
+                gsm_discord::normalize_discord_bot_token(&c.discord_token),
+            )
+        })
         .unwrap_or_default();
     let mut map = HashMap::new();
     map.insert(
@@ -887,10 +893,31 @@ async fn agent_update_discord_settings(
     update_env_values(&state.root_dir, &map).map_err(|e| e.to_string())?;
     let mut next_cfg = load_global_config(&state.root_dir);
     next_cfg.agent_pairing_key = pairing_key;
+    let next_norm_token = gsm_discord::normalize_discord_bot_token(&next_cfg.discord_token);
+    let token_changed = prev_norm_token != next_norm_token;
+    let lifecycle_changed = prev_enabled != next_cfg.enable_discord_bot
+        || prev_standby != next_cfg.agent_discord_standby
+        || token_changed;
     if let Ok(mut c) = state.config.write() {
-        *c = next_cfg;
+        *c = next_cfg.clone();
     }
-    state.sync_discord(true, true).await;
+    let hot_updated = if !lifecycle_changed {
+        if let Some(bot) = state.bot_slot.lock().ok().and_then(|g| g.clone()) {
+            if bot.get_status().running {
+                bot.update_runtime_config(next_cfg);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if !hot_updated {
+        state.sync_discord(true, token_changed).await;
+    }
     state.emit_state();
     Ok(state.get_ui_state())
 }

@@ -47,16 +47,35 @@
     let maxV = Math.max(...values);
     if (maxV <= minV) maxV = minV + 1;
 
-    const coords = valid.map((d, idx) => {
-      const x = padX + (idx / (valid.length - 1)) * (w - padX * 2);
-      const y = h - padY - ((d.val - minV) / (maxV - minV)) * (h - padY * 2);
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    });
+    const pts = valid.map((d, idx) => ({
+      x: padX + (idx / (valid.length - 1)) * (w - padX * 2),
+      y: h - padY - ((d.val - minV) / (maxV - minV)) * (h - padY * 2),
+    }));
+
+    // Smooth Catmull-Rom -> cubic Bezier curve path (editorial analytics look, zero jagged spikes)
+    let lineD = `M ${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[Math.max(0, i - 1)];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const p3 = pts[Math.min(pts.length - 1, i + 2)];
+      const cp1x = p1.x + (p2.x - p0.x) / 6;
+      const cp1y = Math.max(padY, Math.min(h - padY, p1.y + (p2.y - p0.y) / 6));
+      const cp2x = p2.x - (p3.x - p1.x) / 6;
+      const cp2y = Math.max(padY, Math.min(h - padY, p2.y - (p3.y - p1.y) / 6));
+      lineD += ` C ${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${p2.x.toFixed(1)},${p2.y.toFixed(1)}`;
+    }
 
     const firstX = padX;
     const lastX = w - padX;
     const baseY = h - padY;
-    const areaPoints = `${firstX},${baseY} ${coords.join(' ')} ${lastX},${baseY}`;
+    const topY = padY;
+    const midY1 = (topY + (baseY - topY) * 0.33).toFixed(1);
+    const midY2 = (topY + (baseY - topY) * 0.66).toFixed(1);
+    const lastPt = pts[pts.length - 1];
+    const endX = lastPt.x.toFixed(1);
+    const endY = lastPt.y.toFixed(1);
+    const areaD = `${lineD} L ${lastX},${baseY} L ${firstX},${baseY} Z`;
     const gradId = `grad_${containerId}`;
     const startTime = new Date(valid[0].ts).toLocaleTimeString(timeLocale, { hour: '2-digit', minute: '2-digit' });
     const endTime = new Date(valid[valid.length - 1].ts).toLocaleTimeString(timeLocale, { hour: '2-digit', minute: '2-digit' });
@@ -65,13 +84,19 @@
       <svg viewBox="0 0 ${w} ${h}" class="chart-svg" preserveAspectRatio="none">
         <defs>
           <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="${colorHex}" stop-opacity="0.42" />
-            <stop offset="100%" stop-color="${colorHex}" stop-opacity="0.02" />
+            <stop offset="0%" stop-color="${colorHex}" stop-opacity="0.22" />
+            <stop offset="78%" stop-color="${colorHex}" stop-opacity="0.03" />
+            <stop offset="100%" stop-color="${colorHex}" stop-opacity="0.0" />
           </linearGradient>
         </defs>
-        <line x1="${padX}" y1="${baseY}" x2="${w - padX}" y2="${baseY}" stroke="rgba(255,255,255,0.1)" stroke-width="1" />
-        <polygon points="${areaPoints}" fill="url(#${gradId})" />
-        <polyline points="${coords.join(' ')}" fill="none" stroke="${colorHex}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+        <line x1="${padX}" y1="${topY}" x2="${w - padX}" y2="${topY}" stroke="rgba(255,255,255,0.045)" stroke-width="1" stroke-dasharray="2 5" />
+        <line x1="${padX}" y1="${midY1}" x2="${w - padX}" y2="${midY1}" stroke="rgba(255,255,255,0.045)" stroke-width="1" stroke-dasharray="2 5" />
+        <line x1="${padX}" y1="${midY2}" x2="${w - padX}" y2="${midY2}" stroke="rgba(255,255,255,0.045)" stroke-width="1" stroke-dasharray="2 5" />
+        <line x1="${padX}" y1="${baseY}" x2="${w - padX}" y2="${baseY}" stroke="rgba(255,255,255,0.09)" stroke-width="1" />
+        <path d="${areaD}" fill="url(#${gradId})" />
+        <path d="${lineD}" fill="none" stroke="${colorHex}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+        <circle cx="${endX}" cy="${endY}" r="5" fill="${colorHex}" fill-opacity="0.18" />
+        <circle cx="${endX}" cy="${endY}" r="2.5" fill="${colorHex}" />
       </svg>
       <div class="chart-axis">
         <span>${startTime}</span>
@@ -112,10 +137,10 @@
       return;
     }
 
-    renderSvgLineChart('chart-cpu', 'chart-val-cpu', points || [], (p) => p.cpuPercent, '#60a5fa', '%');
-    renderSvgLineChart('chart-ram', 'chart-val-ram', points || [], (p) => p.memoryMB, '#34d399', 'MB');
-    renderSvgLineChart('chart-latency', 'chart-val-latency', points || [], (p) => p.latencyMs, '#facc15', 'ms');
-    renderSvgLineChart('chart-players', 'chart-val-players', points || [], (p) => p.playerCount, '#c084fc', G.t('common.unitPeople'));
+    renderSvgLineChart('chart-cpu', 'chart-val-cpu', points || [], (p) => p.cpuPercent, '#93c5fd', '%');
+    renderSvgLineChart('chart-ram', 'chart-val-ram', points || [], (p) => p.memoryMB, '#6ee7b7', 'MB');
+    renderSvgLineChart('chart-latency', 'chart-val-latency', points || [], (p) => p.latencyMs, '#fcd34d', 'ms');
+    renderSvgLineChart('chart-players', 'chart-val-players', points || [], (p) => p.playerCount, '#c4b5fd', G.t('common.unitPeople'));
 
     const tbody = document.getElementById('stats-table-body');
     if (!tbody) return;

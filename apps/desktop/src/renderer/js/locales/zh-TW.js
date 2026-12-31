@@ -714,4 +714,10 @@ window.GSM_LOCALES['zh-TW'] = {
   'btn.close': '關閉',
   'btn.saveChanges': '儲存變更',
   'toast.selectServer': '請先選擇伺服器',
+
+  // Launch Intro Animation
+  'intro.skip': '跳過動畫',
+  'intro.skipAlways': '下次自動略過',
+  'intro.replayTitle': '點擊重播啟動動畫',
+  'gl.showIntro': '開啟程式時播放稜鏡破碎啟動動畫',
 };

@@ -154,20 +154,20 @@ pub fn gsm_set_locale(state: State<'_, Arc<MasterAppState>>, locale: String) -> 
     let mut map = HashMap::new();
     map.insert("APP_LOCALE".to_string(), setting.as_str().to_string());
     let _ = update_env_values(&state.root_dir, &map);
-    let should_resync_discord = if let Ok(mut c) = state.config.write() {
+    let resolved = setting.resolve(None);
+    let auto_discord_locale = if let Ok(mut c) = state.config.write() {
         c.app_locale = setting;
-        c.enable_discord_bot && c.discord_locale == LocaleSetting::Auto
+        c.discord_locale == LocaleSetting::Auto
     } else {
         false
     };
-    if should_resync_discord {
-        let st = state.inner().clone();
-        tauri::async_runtime::spawn(async move {
-            st.sync_integrations().await;
-        });
+    if auto_discord_locale {
+        if let Some(bot) = state.get_discord_bot() {
+            bot.set_locale(resolved);
+        }
     }
     state.refresh_tray();
-    state.get_locale().as_str().to_string()
+    resolved.as_str().to_string()
 }
 
 #[tauri::command]

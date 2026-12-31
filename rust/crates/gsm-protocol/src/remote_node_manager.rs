@@ -48,7 +48,24 @@ fn extract_next_sse_block(buffer: &mut Vec<u8>) -> Option<String> {
     Some(String::from_utf8_lossy(&block_bytes[..sep_idx]).into_owned())
 }
 
+pub fn compact_pairing_key(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !(c.is_whitespace() || matches!(c, '-' | '\u{2010}'..='\u{2015}' | '\u{FF0D}')))
+        .collect::<String>()
+        .to_ascii_uppercase()
+}
+
 pub fn normalize_pairing_key(raw: &str) -> String {
+    let compact = compact_pairing_key(raw);
+    if compact.len() == 16 && compact.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return format!(
+            "{}-{}-{}-{}",
+            &compact[0..4],
+            &compact[4..8],
+            &compact[8..12],
+            &compact[12..16]
+        );
+    }
     raw.trim().to_ascii_uppercase()
 }
 
@@ -481,7 +498,7 @@ impl RemoteNodeManager {
         if host.is_empty() {
             anyhow::bail!("請輸入機台 IP 或主機名稱");
         }
-        let pairing_key = pairing_key.trim().to_string();
+        let pairing_key = normalize_pairing_key(pairing_key);
         if pairing_key.is_empty() {
             anyhow::bail!("請輸入配對金鑰");
         }
@@ -1560,5 +1577,24 @@ mod tests {
         let block2 = extract_next_sse_block(&mut crlf).expect("CRLF SSE block");
         assert_eq!(block2, "event: ping\r\ndata: ok");
         assert!(crlf.is_empty());
+    }
+
+    #[test]
+    fn normalize_pairing_key_accepts_dashless_spaced_and_custom_keys() {
+        use super::{compact_pairing_key, normalize_pairing_key};
+        assert_eq!(
+            normalize_pairing_key("abcd1234efgh5678"),
+            "ABCD-1234-EFGH-5678"
+        );
+        assert_eq!(
+            normalize_pairing_key("  abcd 1234\u{2013}efgh\u{ff0d}5678  "),
+            "ABCD-1234-EFGH-5678"
+        );
+        assert_eq!(
+            normalize_pairing_key("abcd-1234-efgh-5678"),
+            "ABCD-1234-EFGH-5678"
+        );
+        assert_eq!(normalize_pairing_key("  my-custom-key "), "MY-CUSTOM-KEY");
+        assert_eq!(compact_pairing_key("  my-custom-key "), "MYCUSTOMKEY");
     }
 }

@@ -1,4 +1,6 @@
-use crate::remote_node_manager::{normalize_pairing_key, sign_agent_request, RemoteNodeManager};
+use crate::remote_node_manager::{
+    compact_pairing_key, normalize_pairing_key, sign_agent_request, RemoteNodeManager,
+};
 use crate::self_signed_tls::{
     compute_pem_fingerprint256, ensure_rustls_ring_provider, ensure_self_signed_tls_cert,
 };
@@ -377,9 +379,19 @@ impl SharedState {
                     ));
                 }
                 let expected = sign_agent_request(&pairing_key, method, path_with_query, h_ts, h_nonce);
-                if h_sig.as_bytes().len() != expected.as_bytes().len()
-                    || h_sig.as_bytes().ct_eq(expected.as_bytes()).unwrap_u8() != 1
-                {
+                let mut matched = h_sig.as_bytes().len() == expected.as_bytes().len()
+                    && h_sig.as_bytes().ct_eq(expected.as_bytes()).unwrap_u8() == 1;
+                if !matched {
+                    let compact_pk = compact_pairing_key(&pairing_key);
+                    if !compact_pk.is_empty() && compact_pk != pairing_key {
+                        let expected_compact =
+                            sign_agent_request(&compact_pk, method, path_with_query, h_ts, h_nonce);
+                        matched = h_sig.as_bytes().len() == expected_compact.as_bytes().len()
+                            && h_sig.as_bytes().ct_eq(expected_compact.as_bytes()).unwrap_u8()
+                                == 1;
+                    }
+                }
+                if !matched {
                     drop(nonces);
                     self.record_auth_failure(ip);
                     return Err(json_err(StatusCode::UNAUTHORIZED, "配對金鑰簽章驗證失敗"));
@@ -404,9 +416,14 @@ impl SharedState {
                 .or_else(|| auth.strip_prefix("bearer "))
             {
                 let norm_tok = normalize_pairing_key(token);
-                if norm_tok.len() == pairing_key.len()
-                    && norm_tok.as_bytes().ct_eq(pairing_key.as_bytes()).unwrap_u8() == 1
-                {
+                let compact_tok = compact_pairing_key(token);
+                let compact_pk = compact_pairing_key(&pairing_key);
+                let norm_ok = norm_tok.len() == pairing_key.len()
+                    && norm_tok.as_bytes().ct_eq(pairing_key.as_bytes()).unwrap_u8() == 1;
+                let compact_ok = !compact_pk.is_empty()
+                    && compact_tok.len() == compact_pk.len()
+                    && compact_tok.as_bytes().ct_eq(compact_pk.as_bytes()).unwrap_u8() == 1;
+                if norm_ok || compact_ok {
                     if let Ok(mut fails) = self.auth_failures.lock() {
                         fails.remove(ip);
                     }
@@ -2073,6 +2090,52 @@ mod tests {
             .expect("srv3 should bind same HTTPS port immediately after stop");
         srv3.stop().await;
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn agent_server_accepts_dashless_pairing_keys() {
+        let dir = std::env::temp_dir().join(format!(
+            "gsm-agent-dashless-key-{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+
+        // 1. Standard 16-char key signed without dashes & lowercase
+        let srv = make_test_server(&dir, 0, false);
+        srv.start().await.expect("srv start");
+        let port = srv.get_status().port;
+        let client = reqwest::Client::new();
+        let path = "/api/v1/agent/info";
+        let ts = chrono::Utc::now().timestamp_millis().to_string();
+        let nonce = "nonce-dashless-1";
+        let sig = sign_agent_request("testkey1key2key3", "GET", path, &ts, nonce);
+        let resp = client
+            .get(format!("http://127.0.0.1:{port}{path}"))
+            .header("X-GSM-Auth-Ts", &ts)
+            .header("X-GSM-Auth-Nonce", nonce)
+            .header("X-GSM-Auth-Sig", sig)
+            .send()
+            .await
+            .expect("request 1");
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // 2. Custom non-16-char key with dashes signed without dashes
+        srv.set_pairing_key("MY-CUSTOM-KEY");
+        let nonce2 = "nonce-dashless-2";
+        let ts2 = chrono::Utc::now().timestamp_millis().to_string();
+        let sig2 = sign_agent_request("mycustomkey", "GET", path, &ts2, nonce2);
+        let resp2 = client
+            .get(format!("http://127.0.0.1:{port}{path}"))
+            .header("X-GSM-Auth-Ts", &ts2)
+            .header("X-GSM-Auth-Nonce", nonce2)
+            .header("X-GSM-Auth-Sig", sig2)
+            .send()
+            .await
+            .expect("request 2");
+        assert_eq!(resp2.status(), StatusCode::OK);
+
+        srv.stop().await;
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

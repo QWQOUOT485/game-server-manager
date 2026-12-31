@@ -92,7 +92,12 @@
   }
 
   function normalizePairingKey(raw) {
-    return String(raw || '').trim().toUpperCase();
+    const trimmed = String(raw || '').trim().toUpperCase();
+    const compact = trimmed.replace(/[\s\-\u2010-\u2015\uFF0D]+/g, '');
+    if (/^[A-Z0-9]{16}$/.test(compact)) {
+      return `${compact.slice(0, 4)}-${compact.slice(4, 8)}-${compact.slice(8, 12)}-${compact.slice(12, 16)}`;
+    }
+    return trimmed;
   }
 
   function buildAuthHeaders(pairingKey, method, pathWithQuery) {
@@ -112,6 +117,7 @@
     'zh-TW': {
       loginSub: '輸入配對金鑰即可透過瀏覽器遠端控制主機與所有節點伺服器。',
       keyLabel: '配對金鑰 (Pairing Key)',
+      keyPlaceholder: '直接輸入 16 碼即可（不需打 -）',
       remember: '記住此裝置上的配對金鑰',
       connect: '連線至主控台',
       online: '已連線',
@@ -149,6 +155,7 @@
     en: {
       loginSub: 'Enter your Pairing Key to control this host and all paired nodes from your browser.',
       keyLabel: 'Pairing Key',
+      keyPlaceholder: 'Enter 16-char key (dashes optional)',
       remember: 'Remember pairing key on this device',
       connect: 'Connect',
       online: 'Connected',
@@ -227,6 +234,7 @@
   function applyTexts() {
     $('txt-login-sub').textContent = t('loginSub');
     $('txt-key-label').textContent = t('keyLabel');
+    $('input-pairing-key').placeholder = t('keyPlaceholder');
     $('txt-remember').textContent = t('remember');
     $('btn-login').textContent = t('connect');
     $('empty-servers').textContent = t('emptyServers');

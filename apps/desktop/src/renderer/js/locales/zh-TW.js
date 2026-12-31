@@ -382,7 +382,7 @@ window.GSM_LOCALES['zh-TW'] = {
   'lan.mclanOff': 'MC 區網監聽：未啟用',
   'lan.shutdownAll': '全部機台安全關服',
   'lan.pairHostPlaceholder': '對方機台 IP（例：192.168.0.147）',
-  'lan.pairKeyPlaceholder': '配對金鑰（16 碼）',
+  'lan.pairKeyPlaceholder': '配對金鑰（16 碼，可省略 -）',
   'lan.pairBtn': '配對連線',
   'lan.scanPortsPlaceholder': '掃描埠號（例：25565,25566）',
   'lan.scanBtn': '掃描同網段伺服器',

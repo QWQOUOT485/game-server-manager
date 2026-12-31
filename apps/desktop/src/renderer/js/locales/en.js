@@ -382,7 +382,7 @@ window.GSM_LOCALES.en = {
   'lan.mclanOff': 'MC LAN Listener: Inactive',
   'lan.shutdownAll': 'Safe Stop All Nodes',
   'lan.pairHostPlaceholder': 'Remote IP (e.g. 192.168.0.147)',
-  'lan.pairKeyPlaceholder': 'Pairing key (16 chars)',
+  'lan.pairKeyPlaceholder': 'Pairing key (16 chars, dashes optional)',
   'lan.pairBtn': 'Pair Node',
   'lan.scanPortsPlaceholder': 'Ports (e.g. 25565,25566)',
   'lan.scanBtn': 'Scan LAN Subnet',

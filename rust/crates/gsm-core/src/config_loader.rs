@@ -211,7 +211,11 @@ pub fn load_env_file(root_dir: &Path) -> HashMap<String, String> {
     parsed
 }
 
+static ENV_FILE_LOCK: LazyLock<std::sync::Mutex<()>> =
+    LazyLock::new(|| std::sync::Mutex::new(()));
+
 pub fn update_env_values(root_dir: &Path, updates: &HashMap<String, String>) -> anyhow::Result<()> {
+    let _env_guard = ENV_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     fs::create_dir_all(root_dir)?;
     let env_path = root_dir.join(".env");
     let existing_lines: Vec<String> = if env_path.exists() {

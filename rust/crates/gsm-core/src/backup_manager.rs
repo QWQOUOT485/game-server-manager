@@ -7,7 +7,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tokio::sync::Notify;
+use tokio::sync::watch;
 use walkdir::WalkDir;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -31,7 +31,7 @@ fn should_skip_lock_file(path: &Path) -> bool {
 #[derive(Clone)]
 pub struct BackupManager {
     default_backup_root: Option<PathBuf>,
-    active: Arc<Mutex<HashMap<String, Arc<Notify>>>>,
+    active: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
 }
 
 impl BackupManager {
@@ -69,13 +69,13 @@ impl BackupManager {
     }
 
     pub async fn wait_for_backup(&self, profile_id: &str) {
-        let notify = self
+        let rx_opt = self
             .active
             .lock()
             .ok()
-            .and_then(|m| m.get(profile_id).cloned());
-        if let Some(n) = notify {
-            n.notified().await;
+            .and_then(|m| m.get(profile_id).map(|tx| tx.subscribe()));
+        if let Some(mut rx) = rx_opt {
+            let _ = rx.wait_for(|done| *done).await;
         }
     }
 
@@ -159,7 +159,7 @@ impl BackupManager {
         FBefore: std::future::Future<Output = anyhow::Result<()>>,
         FAfter: std::future::Future<Output = anyhow::Result<()>>,
     {
-        let notify = Arc::new(Notify::new());
+        let (tx, _rx) = watch::channel(false);
         {
             let mut active = self
                 .active
@@ -168,26 +168,26 @@ impl BackupManager {
             if active.contains_key(&profile.id) {
                 anyhow::bail!("伺服器 {} 目前正在執行備份中", profile.name);
             }
-            active.insert(profile.id.clone(), notify.clone());
+            active.insert(profile.id.clone(), tx.clone());
         }
 
         struct ActiveGuard {
-            active: Arc<Mutex<HashMap<String, Arc<Notify>>>>,
+            active: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
             id: String,
-            notify: Arc<Notify>,
+            tx: watch::Sender<bool>,
         }
         impl Drop for ActiveGuard {
             fn drop(&mut self) {
                 if let Ok(mut m) = self.active.lock() {
                     m.remove(&self.id);
                 }
-                self.notify.notify_waiters();
+                let _ = self.tx.send(true);
             }
         }
         let _guard = ActiveGuard {
             active: self.active.clone(),
             id: profile.id.clone(),
-            notify,
+            tx,
         };
 
         let resolved_output_dir = self
@@ -298,10 +298,30 @@ impl BackupManager {
     }
 }
 
+fn open_file_with_retry(path: &Path) -> std::io::Result<File> {
+    let mut last_err = None;
+    for attempt in 0..3 {
+        match File::open(path) {
+            Ok(f) => return Ok(f),
+            Err(e) => {
+                last_err = Some(e);
+                if attempt < 2 {
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::Other, "failed to open backup source file")
+    }))
+}
+
 fn zip_sources(sources: &[(PathBuf, String, bool)], output_zip: &Path) -> anyhow::Result<()> {
     let out_file = File::create(output_zip)?;
     let mut zip = ZipWriter::new(out_file);
-    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let opts = SimpleFileOptions::default()
+        .compression_method(CompressionMethod::Deflated)
+        .large_file(true);
     let mut buf = vec![0u8; 64 * 1024];
 
     for (abs_src, archive_name, is_dir) in sources {
@@ -323,20 +343,29 @@ fn zip_sources(sources: &[(PathBuf, String, bool)], output_zip: &Path) -> anyhow
                     .collect::<Vec<_>>()
                     .join("/");
                 let entry_name = format!("{archive_name}/{rel_posix}");
+                let mut f = open_file_with_retry(p).map_err(|e| {
+                    anyhow::anyhow!(
+                        "無法讀取備份來源檔案（可能遭佔用）: {} ({e})",
+                        p.display()
+                    )
+                })?;
                 zip.start_file(&entry_name, opts)?;
-                if let Ok(mut f) = File::open(p) {
-                    loop {
-                        let n = f.read(&mut buf)?;
-                        if n == 0 {
-                            break;
-                        }
-                        zip.write_all(&buf[..n])?;
+                loop {
+                    let n = f.read(&mut buf)?;
+                    if n == 0 {
+                        break;
                     }
+                    zip.write_all(&buf[..n])?;
                 }
             }
         } else {
+            let mut f = open_file_with_retry(abs_src).map_err(|e| {
+                anyhow::anyhow!(
+                    "無法讀取備份來源檔案（可能遭佔用）: {} ({e})",
+                    abs_src.display()
+                )
+            })?;
             zip.start_file(archive_name, opts)?;
-            let mut f = File::open(abs_src)?;
             loop {
                 let n = f.read(&mut buf)?;
                 if n == 0 {

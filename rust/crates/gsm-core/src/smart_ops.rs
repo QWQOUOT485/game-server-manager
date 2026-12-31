@@ -16,13 +16,16 @@ fn default_disk_free_gb(target_dir: &Path) -> Option<f64> {
         return None;
     }
     let disks = Disks::new_with_refreshed_list();
-    let target_str = target_dir.to_string_lossy().to_ascii_lowercase();
+    let target_norm = crate::path_utils::normalize_path_for_compare(target_dir);
+    let target_path = Path::new(&target_norm);
     let mut best_match_len = 0usize;
     let mut best_free: Option<u64> = None;
     for disk in &disks {
-        let mount = disk.mount_point().to_string_lossy().to_ascii_lowercase();
-        if target_str.starts_with(&mount) && mount.len() >= best_match_len {
-            best_match_len = mount.len();
+        let mount_norm = crate::path_utils::normalize_path_for_compare(disk.mount_point());
+        if crate::path_utils::is_same_or_parent(disk.mount_point(), target_path)
+            && mount_norm.len() >= best_match_len
+        {
+            best_match_len = mount_norm.len();
             best_free = Some(disk.available_space());
         }
     }

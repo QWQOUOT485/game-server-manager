@@ -520,8 +520,17 @@ fn agent_set_locale(state: State<'_, Arc<AgentAppState>>, locale: String) -> Str
     let mut map = HashMap::new();
     map.insert("APP_LOCALE".to_string(), setting.as_str().to_string());
     let _ = update_env_values(&state.root_dir, &map);
-    if let Ok(mut c) = state.config.write() {
+    let should_resync_discord = if let Ok(mut c) = state.config.write() {
         c.app_locale = setting;
+        c.enable_discord_bot && c.discord_locale == LocaleSetting::Auto
+    } else {
+        false
+    };
+    if should_resync_discord {
+        let st = state.inner().clone();
+        tauri::async_runtime::spawn(async move {
+            st.sync_discord(true, true).await;
+        });
     }
     let resolved = state.get_locale();
     if let Some(win) = state.app_handle.get_webview_window("main") {
@@ -1030,6 +1039,7 @@ async fn agent_install_update(
                 AGENT_UPDATE_LOG_FILE,
             ) {
                 state.is_quitting.store(false, Ordering::SeqCst);
+                state.manager.reset_shutting_down();
                 state.manager.start_monitoring();
                 state.scheduler.start();
                 state.smart_ops.start();

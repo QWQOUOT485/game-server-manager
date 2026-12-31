@@ -389,13 +389,17 @@
     }
   }
 
+  function errText(err) {
+    return err instanceof Error ? err.message : String(err ?? '');
+  }
+
   async function act(fn, okMsg) {
     try {
       await fn();
       showToast(okMsg);
       return true;
     } catch (err) {
-      showToast(t('failed', { err: err.message }));
+      showToast(t('failed', { err: errText(err) }));
       return false;
     }
   }
@@ -646,7 +650,7 @@
           showToast(t('updStartedToast'));
         }
       } catch (err) {
-        setUpdateError(t('updFailed', { err: err.message }));
+        setUpdateError(t('updFailed', { err: errText(err) }));
         if (installBtn) installBtn.textContent = t('updRetry');
       } finally {
         if (!stayLocked) {

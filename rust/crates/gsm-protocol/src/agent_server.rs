@@ -132,14 +132,15 @@ impl SharedState {
             0.0
         };
         let disks = Disks::new_with_refreshed_list();
-        let root_str = self.root_dir.to_string_lossy().to_ascii_lowercase();
+        let root_norm = gsm_core::normalize_path_for_compare(&self.root_dir);
+        let root_path = std::path::Path::new(&root_norm);
         let mut disk_free_gb = None;
         let mut disk_total_gb = None;
         let mut best_len = 0;
         for d in &disks {
-            let m = d.mount_point().to_string_lossy().to_ascii_lowercase();
-            if root_str.starts_with(&m) && m.len() >= best_len {
-                best_len = m.len();
+            let m_norm = gsm_core::normalize_path_for_compare(d.mount_point());
+            if gsm_core::is_same_or_parent(d.mount_point(), root_path) && m_norm.len() >= best_len {
+                best_len = m_norm.len();
                 disk_free_gb = Some(((d.available_space() as f64 / 1073741824.0) * 10.0).round() / 10.0);
                 disk_total_gb = Some(((d.total_space() as f64 / 1073741824.0) * 10.0).round() / 10.0);
             }
@@ -936,7 +937,7 @@ async fn handle_shutdown_all(
         .and_then(|v| v.as_u64())
         .unwrap_or(10)
         .min(300);
-    state.manager.shutdown_all_managed(countdown).await;
+    state.manager.stop_all_managed(countdown).await;
     json_ok(serde_json::json!({ "ok": true }))
 }
 
@@ -1465,6 +1466,12 @@ async fn handle_delete_backup(
 ) -> Response {
     if let Err(r) = guard_request(&state, &req, conn) {
         return r;
+    }
+    if state.security_lock.load(Ordering::SeqCst) {
+        return json_err(
+            StatusCode::FORBIDDEN,
+            "此節點已開啟安全鎖定，禁止遠端刪除世界備份",
+        );
     }
     match state.manager.delete_backup(&id, &file) {
         Ok(ok) => json_ok(serde_json::json!({ "ok": ok })),

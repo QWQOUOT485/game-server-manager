@@ -618,17 +618,24 @@ impl ServerManager {
         }
 
         let spec = adapter.build_launch_spec(profile);
-        if let Ok(mut servers) = self.servers.lock() {
-            if let Some(rt) = servers.get_mut(&profile.id) {
-                rt.tracked_players.clear();
-                rt.closing = None;
-                rt.closing_until_epoch = None;
-                rt.detected_port = None;
-                rt.last_probe_error = None;
-                rt.ready_in_flight = false;
-                rt.generation += 1;
+        let start_gen = {
+            if let Ok(mut servers) = self.servers.lock() {
+                if let Some(rt) = servers.get_mut(&profile.id) {
+                    rt.tracked_players.clear();
+                    rt.closing = None;
+                    rt.closing_until_epoch = None;
+                    rt.detected_port = None;
+                    rt.last_probe_error = None;
+                    rt.ready_in_flight = false;
+                    rt.generation += 1;
+                    rt.generation
+                } else {
+                    0
+                }
+            } else {
+                0
             }
-        }
+        };
 
         self.push_system_log(
             &profile.id,
@@ -655,15 +662,29 @@ impl ServerManager {
             },
         )?;
 
-        if let Ok(mut servers) = self.servers.lock() {
-            if let Some(rt) = servers.get_mut(&profile.id) {
-                rt.snapshot.managed_by_app = true;
-                rt.snapshot.pid = Some(pid);
-                rt.snapshot.players.clear();
-                rt.snapshot.player_count = 0;
-                rt.snapshot.closing = None;
-                rt.snapshot.probe_error = None;
+        let fast_exit_snap = {
+            if let Ok(mut servers) = self.servers.lock() {
+                if let Some(rt) = servers.get_mut(&profile.id) {
+                    if rt.generation == start_gen && runner.is_running() {
+                        rt.snapshot.managed_by_app = true;
+                        rt.snapshot.pid = Some(pid);
+                        rt.snapshot.players.clear();
+                        rt.snapshot.player_count = 0;
+                        rt.snapshot.closing = None;
+                        rt.snapshot.probe_error = None;
+                        None
+                    } else {
+                        Some(rt.snapshot.clone())
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
             }
+        };
+        if let Some(snap) = fast_exit_snap {
+            return Ok(snap);
         }
         Ok(self
             .transition_state(&profile.id, ServerLifecycleState::Starting)
@@ -1356,8 +1377,11 @@ impl ServerManager {
         res
     }
 
-    pub async fn shutdown_all_managed(self: &Arc<Self>, countdown_sec: u64) {
-        self.shutting_down.store(true, Ordering::SeqCst);
+    pub fn reset_shutting_down(&self) {
+        self.shutting_down.store(false, Ordering::SeqCst);
+    }
+
+    pub async fn stop_all_managed(self: &Arc<Self>, countdown_sec: u64) {
         let running: Vec<(String, ProcessRunner, u64)> = self
             .servers
             .lock()
@@ -1407,6 +1431,11 @@ impl ServerManager {
         for h in handles {
             let _ = h.await;
         }
+    }
+
+    pub async fn shutdown_all_managed(self: &Arc<Self>, countdown_sec: u64) {
+        self.shutting_down.store(true, Ordering::SeqCst);
+        self.stop_all_managed(countdown_sec).await;
     }
 
     pub async fn poll_all_servers(&self) {

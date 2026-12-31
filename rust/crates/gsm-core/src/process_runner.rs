@@ -457,6 +457,7 @@ impl ProcessRunner {
         }
         let notified = self.exit_notify.notified();
         tokio::pin!(notified);
+        notified.as_mut().enable();
         if !self.is_running() {
             let (code, signal) = self
                 .inner

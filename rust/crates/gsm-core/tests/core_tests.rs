@@ -526,3 +526,140 @@ fn self_update_zip_replaces_exe_preserves_user_data_and_avoids_nested_templates(
         "Missing completion log:\n{log_content}"
     );
 }
+
+#[tokio::test]
+async fn stop_all_managed_does_not_lock_future_starts_and_reset_shutting_down_recovers() {
+    let dir = TempDir::new().unwrap();
+    let cfg = load_global_config(dir.path());
+    let mgr = ServerManager::new(cfg);
+
+    // stop_all_managed must not set the permanent app-exit shutting_down flag.
+    mgr.stop_all_managed(1).await;
+    let err = mgr.start_server("missing-id").await.unwrap_err().to_string();
+    assert!(
+        !err.contains("管理程式正在關閉中"),
+        "stop_all_managed locked future starts: {err}"
+    );
+
+    // shutdown_all_managed sets the flag, and reset_shutting_down clears it on rollback.
+    mgr.shutdown_all_managed(1).await;
+    let err_locked = mgr.start_server("missing-id").await.unwrap_err().to_string();
+    assert!(
+        err_locked.contains("管理程式正在關閉中"),
+        "expected shutting_down guard, got: {err_locked}"
+    );
+    mgr.reset_shutting_down();
+    let err_recovered = mgr.start_server("missing-id").await.unwrap_err().to_string();
+    assert!(
+        !err_recovered.contains("管理程式正在關閉中"),
+        "reset_shutting_down failed to recover: {err_recovered}"
+    );
+}
+
+#[tokio::test]
+async fn backup_manager_wait_for_backup_completes_without_lost_wakeup() {
+    let dir = TempDir::new().unwrap();
+    let work = dir.path().join("srv");
+    let world = work.join("world");
+    let out = dir.path().join("backups");
+    fs::create_dir_all(&world).unwrap();
+    fs::write(world.join("level.dat"), b"world-data-12345").unwrap();
+
+    let bm = BackupManager::new(Some(out.clone()));
+    let prof = ServerProfile {
+        id: "watch-test".into(),
+        name: "Watch Test".into(),
+        adapter: AdapterKind::Minecraft,
+        enabled: true,
+        public_visible: true,
+        launch: LaunchConfig {
+            working_dir: work.to_string_lossy().into(),
+            executable: "java".into(),
+            args: vec![],
+            startup_timeout_sec: 60,
+            shutdown_timeout_sec: 60,
+        },
+        network: NetworkConfig {
+            host: "127.0.0.1".into(),
+            port: 25565,
+            protocol: NetworkProtocol::Tcp,
+        },
+        adapter_options: HashMap::new(),
+        backup: BackupConfig {
+            enabled: true,
+            source_dirs: vec!["world".into()],
+            output_dir: out.to_string_lossy().into(),
+            max_keep: 5,
+            backup_before_shutdown: false,
+            cron_schedule: None,
+        },
+        discord: None,
+        schedules: None,
+        quick_commands: None,
+        steam_update: None,
+        smart_ops: None,
+        public_info: None,
+    };
+
+    // Calling wait_for_backup when idle returns immediately.
+    tokio::time::timeout(std::time::Duration::from_secs(1), bm.wait_for_backup("watch-test"))
+        .await
+        .expect("idle wait_for_backup should return immediately");
+
+    // Calling wait_for_backup while create_backup is active resolves cleanly when backup completes.
+    let bm_wait = bm.clone();
+    let bm_run = bm.clone();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+    let run_handle = tokio::spawn(async move {
+        bm_run
+            .create_backup(
+                &prof,
+                BackupTrigger::Manual,
+                Some(async move {
+                    let _ = started_tx.send(());
+                    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                    Ok(())
+                }),
+                Option::<std::future::Ready<anyhow::Result<()>>>::None,
+            )
+            .await
+    });
+    started_rx.await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), bm_wait.wait_for_backup("watch-test"))
+        .await
+        .expect("wait_for_backup should wake when active backup finishes");
+    run_handle.await.unwrap().expect("backup succeeds");
+}
+
+#[test]
+fn select_release_asset_skips_agent_and_headless_for_master() {
+    let assets = vec![
+        GitHubReleaseAsset {
+            name: "GSM-Agent-0.8.7-win-x64.zip".into(),
+            size: 100,
+            download_url: "https://example.invalid/agent".into(),
+            api_url: "https://api.example.invalid/agent".into(),
+            content_type: None,
+        },
+        GitHubReleaseAsset {
+            name: "GSM-Headless-0.8.7-win-x64.zip".into(),
+            size: 100,
+            download_url: "https://example.invalid/headless".into(),
+            api_url: "https://api.example.invalid/headless".into(),
+            content_type: None,
+        },
+    ];
+    assert!(select_release_asset(&assets, "GameServerManager", InstallMode::Portable).is_none());
+
+    let mut assets_with_master = assets;
+    assets_with_master.push(GitHubReleaseAsset {
+        name: "CustomMaster-0.8.7-win-x64.zip".into(),
+        size: 100,
+        download_url: "https://example.invalid/master".into(),
+        api_url: "https://api.example.invalid/master".into(),
+        content_type: None,
+    });
+    let picked = select_release_asset(&assets_with_master, "GameServerManager", InstallMode::Portable)
+        .expect("should pick master zip");
+    assert_eq!(picked.name, "CustomMaster-0.8.7-win-x64.zip");
+}

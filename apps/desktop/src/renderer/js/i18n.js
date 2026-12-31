@@ -18,6 +18,7 @@
     [/^配對金鑰錯誤次數過多，請稍後再試$/, 'Too many failed attempts. Please try again later.'],
     [/^節點尚未設定配對金鑰，已拒絕未授權連線$/, 'Pairing key is not configured on this node.'],
     [/^此節點已開啟安全鎖定，禁止遠端刪除伺服器檔案$/, 'Security Lock enabled: remote file deletion is blocked.'],
+    [/^此節點已開啟安全鎖定，禁止遠端刪除世界備份$/, 'Security Lock enabled: remote backup deletion is blocked.'],
     [/^此節點已開啟安全鎖定，禁止遠端新增設定檔或修改執行檔／工作目錄$/, 'Security Lock enabled: remote profile path edits are blocked.'],
     [/^主機指紋變更（疑似 IP 異動或區網偽造），請核對後重新配對$/, 'Host fingerprint changed. Please verify and re-pair.'],
     [/^目前已是最新版本(?:，無需更新)?$/, 'You are already on the latest version.'],

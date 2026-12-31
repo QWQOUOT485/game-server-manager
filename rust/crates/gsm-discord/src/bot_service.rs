@@ -62,6 +62,8 @@ struct BotShared {
     remote_provider: Option<Arc<dyn RemoteDiscordServerProvider>>,
     on_status_change: Option<BotStatusCallback>,
     running: RwLock<bool>,
+    stopping: std::sync::atomic::AtomicBool,
+    rt_handle: RwLock<Option<tokio::runtime::Handle>>,
     bot_tag: RwLock<Option<String>>,
     last_error: RwLock<Option<String>>,
     http: RwLock<Option<Arc<Http>>>,
@@ -70,6 +72,20 @@ struct BotShared {
 }
 
 impl BotShared {
+    fn spawn_task<F>(&self, fut: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let handle = tokio::runtime::Handle::try_current()
+            .ok()
+            .or_else(|| self.rt_handle.read().ok().and_then(|g| g.clone()));
+        if let Some(h) = handle {
+            h.spawn(fut);
+        } else {
+            tracing::warn!("[DiscordBot] Cannot spawn async task: no Tokio runtime handle");
+        }
+    }
+
     fn get_status(&self) -> DiscordBotRuntimeInfo {
         DiscordBotRuntimeInfo {
             running: *self.running.read().unwrap_or_else(|e| e.into_inner()),
@@ -787,6 +803,8 @@ impl DiscordBotService {
                 remote_provider,
                 on_status_change,
                 running: RwLock::new(false),
+                stopping: std::sync::atomic::AtomicBool::new(false),
+                rt_handle: RwLock::new(tokio::runtime::Handle::try_current().ok()),
                 bot_tag: RwLock::new(None),
                 last_error: RwLock::new(None),
                 http: RwLock::new(None),
@@ -804,6 +822,14 @@ impl DiscordBotService {
     }
 
     pub async fn start(self: &Arc<Self>) -> DiscordBotRuntimeInfo {
+        if let Ok(h) = tokio::runtime::Handle::try_current() {
+            if let Ok(mut g) = self.shared.rt_handle.write() {
+                *g = Some(h);
+            }
+        }
+        self.shared
+            .stopping
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         if self.client_task.lock().map(|g| g.is_some()).unwrap_or(false) {
             return self.get_status();
         }
@@ -1003,13 +1029,14 @@ impl DiscordBotService {
         let cl_task = tokio::spawn(async move {
             match client.start().await {
                 Ok(()) => {
+                    let is_stopping = sh_cl.stopping.load(std::sync::atomic::Ordering::SeqCst);
                     let was_running = sh_cl.running.read().map(|r| *r).unwrap_or(false);
                     let has_err = sh_cl
                         .last_error
                         .read()
                         .map(|e| e.is_some())
                         .unwrap_or(false);
-                    if !was_running && !has_err {
+                    if !is_stopping && !was_running && !has_err {
                         let msg = bt(sh_cl.locale, "errGatewayClosed", &[]);
                         tracing::warn!("[DiscordBot] client exited before ready");
                         if let Ok(mut e) = sh_cl.last_error.write() {
@@ -1018,17 +1045,21 @@ impl DiscordBotService {
                     }
                 }
                 Err(err) => {
-                    let friendly = format_discord_error(&err.to_string(), sh_cl.locale);
-                    tracing::error!("[DiscordBot] client stopped with error: {err}");
-                    if let Ok(mut e) = sh_cl.last_error.write() {
-                        *e = Some(friendly);
+                    if !sh_cl.stopping.load(std::sync::atomic::Ordering::SeqCst) {
+                        let friendly = format_discord_error(&err.to_string(), sh_cl.locale);
+                        tracing::error!("[DiscordBot] client stopped with error: {err}");
+                        if let Ok(mut e) = sh_cl.last_error.write() {
+                            *e = Some(friendly);
+                        }
                     }
                 }
             }
             if let Ok(mut r) = sh_cl.running.write() {
                 *r = false;
             }
-            sh_cl.emit_status();
+            if !sh_cl.stopping.load(std::sync::atomic::Ordering::SeqCst) {
+                sh_cl.emit_status();
+            }
         });
         if let Ok(mut ct) = self.client_task.lock() {
             *ct = Some(cl_task);
@@ -1052,6 +1083,9 @@ impl DiscordBotService {
     }
 
     pub async fn stop(&self) {
+        self.shared
+            .stopping
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         if let Ok(mut et) = self.events_task.lock() {
             if let Some(t) = et.take() {
                 t.abort();
@@ -1133,7 +1167,7 @@ impl DiscordBotService {
                             None
                         };
                         if let Some(k) = kind {
-                            tokio::spawn(async move {
+                            self.shared.spawn_task(async move {
                                 let em = build_announcement_embed(
                                     k,
                                     &pname,
@@ -1165,7 +1199,7 @@ impl DiscordBotService {
         };
         let sh = self.shared.clone();
         let alert_c = alert.clone();
-        tokio::spawn(async move {
+        self.shared.spawn_task(async move {
             let em = build_alert_embed(&alert_c, Some(&sh.config.discord_embed_theme), sh.locale);
             sh.send_announcement(&acid, em).await;
         });
@@ -1186,7 +1220,7 @@ impl DiscordBotService {
         };
         let sh = self.shared.clone();
         let pname = profile.name.clone();
-        tokio::spawn(async move {
+        self.shared.spawn_task(async move {
             let em = build_announcement_embed(
                 AnnouncementKind::Crashed,
                 &pname,

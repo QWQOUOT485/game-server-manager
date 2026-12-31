@@ -923,6 +923,15 @@ pub async fn gsm_write_server_properties(
                 prof.network.port = p;
                 if state.manager.upsert_profile(prof).is_ok() {
                     synced_port = Some(p);
+                    state.scheduler.reload_profiles();
+                    if let Some(srv) = state.get_agent_server() {
+                        srv.notify_profiles_changed();
+                    }
+                    let mgr = state.manager.clone();
+                    let sid = profile_id.clone();
+                    tokio::spawn(async move {
+                        mgr.poll_single_server(&sid).await;
+                    });
                 }
             }
         }
@@ -1487,6 +1496,9 @@ pub async fn gsm_pull_agent_app_logs(
             }
         }
     }
+    if pulled.is_empty() {
+        return Err("拉回遠端 Agent 除錯日誌失敗".to_string());
+    }
     Ok(serde_json::json!({
         "count": pulled.len(),
         "dirPath": dir_path,
@@ -1702,6 +1714,7 @@ pub async fn gsm_download_and_install_update(
                 "gsm-last-update.log",
             ) {
                 state.is_quitting.store(false, Ordering::SeqCst);
+                state.manager.reset_shutting_down();
                 state.manager.start_monitoring();
                 state.scheduler.start();
                 state.smart_ops.start();

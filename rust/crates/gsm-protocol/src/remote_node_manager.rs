@@ -29,6 +29,25 @@ type HmacSha256 = Hmac<Sha256>;
 const RECONNECT_BACKOFF_MS: [u64; 4] = [1500, 3000, 5000, 10_000];
 const RATE_LIMIT_BACKOFF_MS: u64 = 60_000;
 
+fn extract_next_sse_block(buffer: &mut Vec<u8>) -> Option<String> {
+    let pos_lf = buffer.windows(2).position(|w| w == b"\n\n");
+    let pos_crlf = buffer.windows(4).position(|w| w == b"\r\n\r\n");
+    let (sep_idx, sep_len) = match (pos_lf, pos_crlf) {
+        (Some(a), Some(b)) => {
+            if a < b {
+                (a, 2)
+            } else {
+                (b, 4)
+            }
+        }
+        (Some(a), None) => (a, 2),
+        (None, Some(b)) => (b, 4),
+        (None, None) => return None,
+    };
+    let block_bytes: Vec<u8> = buffer.drain(..sep_idx + sep_len).collect();
+    Some(String::from_utf8_lossy(&block_bytes[..sep_idx]).into_owned())
+}
+
 pub fn normalize_pairing_key(raw: &str) -> String {
     raw.trim().to_ascii_uppercase()
 }
@@ -799,7 +818,7 @@ impl RemoteNodeManager {
             mgr.emit_nodes_changed();
 
             let mut stream = sse_resp.bytes_stream();
-            let mut buffer = String::new();
+            let mut buffer: Vec<u8> = Vec::new();
             loop {
                 let next_chunk = tokio::select! {
                     _ = cancel.cancelled() => return,
@@ -808,13 +827,11 @@ impl RemoteNodeManager {
                         _ => break,
                     }
                 };
-                buffer.push_str(&String::from_utf8_lossy(&next_chunk));
+                buffer.extend_from_slice(&next_chunk);
                 if buffer.len() > 2 * 1024 * 1024 {
                     break;
                 }
-                while let Some(sep) = buffer.find("\n\n") {
-                    let block = buffer[..sep].to_string();
-                    buffer.drain(..sep + 2);
+                while let Some(block) = extract_next_sse_block(&mut buffer) {
                     mgr.handle_sse_block(&nid, &block);
                 }
             }
@@ -835,6 +852,7 @@ impl RemoteNodeManager {
     }
 
     fn schedule_reconnect(self: &Arc<Self>, node_id: &str, reason: String, override_ms: Option<u64>) {
+        let cancel = CancellationToken::new();
         let delay_ms = {
             let Ok(mut nodes) = self.nodes.lock() else {
                 return;
@@ -845,6 +863,10 @@ impl RemoteNodeManager {
             if rt.stopped {
                 return;
             }
+            if let Some(old) = rt.cancel.take() {
+                old.cancel();
+            }
+            rt.cancel = Some(cancel.clone());
             rt.state = RemoteNodeConnectionState::Offline;
             rt.last_error = Some(reason);
             let d = override_ms.unwrap_or_else(|| {
@@ -859,7 +881,13 @@ impl RemoteNodeManager {
         let mgr = self.clone();
         let nid = node_id.to_string();
         self.spawn_task(async move {
-            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            tokio::select! {
+                _ = cancel.cancelled() => return,
+                _ = tokio::time::sleep(Duration::from_millis(delay_ms)) => {}
+            }
+            if cancel.is_cancelled() {
+                return;
+            }
             mgr.spawn_connect_loop(&nid);
         });
     }
@@ -1506,5 +1534,31 @@ impl RemoteNodeManager {
         if let Ok(s) = serde_json::to_string_pretty(&doc) {
             let _ = std::fs::write(&self.storage_path, s);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_next_sse_block;
+
+    #[test]
+    fn sse_block_extractor_preserves_split_multibyte_utf8() {
+        let raw = "event: console\ndata: {\"line\":\"哈基米伺服器啟動完成\"}\n\n".as_bytes();
+        // Split right in the middle of a 3-byte UTF-8 Chinese character
+        let split_at = raw.iter().position(|&b| b == 0xE5).unwrap() + 1;
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&raw[..split_at]);
+        assert!(extract_next_sse_block(&mut buf).is_none());
+        buf.extend_from_slice(&raw[split_at..]);
+        let block = extract_next_sse_block(&mut buf).expect("complete SSE block");
+        assert!(block.contains("哈基米伺服器啟動完成"));
+        assert!(!block.contains('\u{FFFD}'));
+        assert!(buf.is_empty());
+
+        // Also verify CRLF delimiter handling
+        let mut crlf = b"event: ping\r\ndata: ok\r\n\r\n".to_vec();
+        let block2 = extract_next_sse_block(&mut crlf).expect("CRLF SSE block");
+        assert_eq!(block2, "event: ping\r\ndata: ok");
+        assert!(crlf.is_empty());
     }
 }

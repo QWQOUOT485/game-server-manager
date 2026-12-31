@@ -150,7 +150,7 @@ pub fn select_release_asset<'a>(
     if !is_agent {
         for a in assets {
             let lower = a.name.to_ascii_lowercase();
-            if lower.starts_with("gsm-agent-") {
+            if lower.starts_with("gsm-agent-") || lower.starts_with("gsm-headless-") {
                 continue;
             }
             if lower.ends_with("-win-x64.zip") || lower.ends_with(".exe") {
@@ -349,13 +349,19 @@ impl AppUpdater {
         })?;
         fs::create_dir_all(work_dir)?;
 
-        // Fetch SHA256SUMS.txt
-        let mut sums_req = self
-            .client
-            .get(&sums_asset.download_url)
-            .timeout(Duration::from_secs(30));
+        // Fetch SHA256SUMS.txt (use GitHub API asset endpoint for private repos with token)
+        let use_sums_api = !self.token.is_empty() && !sums_asset.api_url.is_empty();
+        let sums_url = if use_sums_api {
+            &sums_asset.api_url
+        } else {
+            &sums_asset.download_url
+        };
+        let mut sums_req = self.client.get(sums_url).timeout(Duration::from_secs(30));
         if !self.token.is_empty() {
             sums_req = sums_req.bearer_auth(&self.token);
+            if use_sums_api {
+                sums_req = sums_req.header("Accept", "application/octet-stream");
+            }
         }
         let sums_text = sums_req.send().await?.error_for_status()?.text().await?;
         let expected_hash = parse_sha256_sums(&sums_text, &asset.name).ok_or_else(|| {
@@ -366,9 +372,18 @@ impl AppUpdater {
             .user_agent("GameServerManager-Rust-Updater")
             .timeout(Duration::from_secs(300))
             .build()?;
-        let mut req = dl_client.get(&asset.download_url);
+        let use_asset_api = !self.token.is_empty() && !asset.api_url.is_empty();
+        let asset_url = if use_asset_api {
+            &asset.api_url
+        } else {
+            &asset.download_url
+        };
+        let mut req = dl_client.get(asset_url);
         if !self.token.is_empty() {
             req = req.bearer_auth(&self.token);
+            if use_asset_api {
+                req = req.header("Accept", "application/octet-stream");
+            }
         }
         let resp = req.send().await?.error_for_status()?;
         let total = resp.content_length().unwrap_or(asset.size);

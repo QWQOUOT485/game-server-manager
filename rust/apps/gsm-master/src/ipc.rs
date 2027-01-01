@@ -1957,10 +1957,11 @@ pub async fn gsm_window_ready(
     window: tauri::Window,
     state: State<'_, Arc<MasterAppState>>,
 ) -> Result<(), String> {
-    state.window_revealed.store(true, Ordering::SeqCst);
-    let _ = window.show();
-    let _ = window.unminimize();
-    let _ = window.set_focus();
+    if !state.window_revealed.swap(true, Ordering::SeqCst) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
     Ok(())
 }
 

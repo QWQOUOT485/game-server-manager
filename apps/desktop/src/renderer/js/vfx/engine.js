@@ -89,7 +89,8 @@
       }
     }
     function resize() {
-      const scale = Math.min(devicePixelRatio, 2, Math.sqrt(3400000 / (innerWidth * innerHeight)));
+      if (innerWidth < 2 || innerHeight < 2) return;
+      const scale = Math.min(devicePixelRatio, 2, Math.sqrt(3400000 / Math.max(1, innerWidth * innerHeight)));
       const w = Math.max(1, Math.round(innerWidth * scale)), h = Math.max(1, Math.round(innerHeight * scale));
       if (!levels.length || w !== canvas.width || h !== canvas.height) {
         release();
@@ -99,7 +100,14 @@
       }
     }
 
+    function idle() {
+      release();
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+
     function draw({ time, sweep, flow, layout, palette, fade }) {
+      if (innerWidth < 2 || innerHeight < 2 || !levels.length) return;
       const { frame, sidebar, titlebar, gem, radius, targets } = layout;
       const count = targets.length / 4;
       function use(name) {
@@ -111,7 +119,7 @@
         if (u.time) gl.uniform1f(u.time, time);
         if (u.flow) gl.uniform1f(u.flow, flow);
         if (u.sweep) gl.uniform1f(u.sweep, sweep);
-        if (u.pixelRatio) gl.uniform1f(u.pixelRatio, canvas.width / innerWidth);
+        if (u.pixelRatio) gl.uniform1f(u.pixelRatio, canvas.width / Math.max(1, innerWidth));
         for (const key of ['mid', 'core', 'deep', 'prism']) {
           if (u[key]) gl.uniform3fv(u[key], palette[key]);
         }
@@ -194,6 +202,6 @@
       gl.activeTexture(gl.TEXTURE0);
       pass(levels[0], null);
     }
-    return { draw, resize };
+    return { draw, resize, idle };
   };
 })();

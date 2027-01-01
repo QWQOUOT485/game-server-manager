@@ -511,7 +511,7 @@ input[type="checkbox"]:checked::after { transform: translateX(15px); background:
 .data-table tbody tr:hover { background: rgba(255, 255, 255, 0.028); }
 .empty-cell { text-align: center; color: var(--muted); padding: 28px 14px !important; }
 
-.modal { position: absolute; inset: 0; z-index: 900; display: flex; align-items: center; justify-content: center; padding: 20px; }
+.modal { position: absolute; inset: 36px 0 0; z-index: 900; display: flex; align-items: center; justify-content: center; padding: 20px; }
 .modal-backdrop { position: absolute; inset: 0; background: rgba(4, 5, 8, 0.78); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 .modal-card { position: relative; background: var(--glass-surface-strong); border: 1px solid var(--glass-border-strong); border-radius: var(--radius-xl); padding: 22px 24px; width: 450px; max-width: 94vw; display: flex; flex-direction: column; gap: 13px; box-shadow: var(--shadow-float); }
 .modal-card h3 { margin: 0; font-family: var(--font-display); font-size: calc(16.5px * var(--font-scale, 1)); font-weight: 600; letter-spacing: -0.02em; color: #ffffff; }

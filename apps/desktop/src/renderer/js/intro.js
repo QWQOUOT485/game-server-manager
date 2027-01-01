@@ -11,6 +11,23 @@
   const params = new URLSearchParams(location.search);
   const tabPreview = params.get('tabSwitch');
   let renderer, activeRun;
+  let idleTimer = 0;
+
+  function scheduleIdleRelease(delayMs) {
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = 0;
+    }
+    if (!renderer) return;
+    if (delayMs <= 0) {
+      if (!activeRun) renderer.idle?.();
+      return;
+    }
+    idleTimer = window.setTimeout(() => {
+      idleTimer = 0;
+      if (!activeRun) renderer?.idle?.();
+    }, delayMs);
+  }
 
   function freezeTime(key) {
     const value = params.get(key);
@@ -101,6 +118,7 @@
     overlay.classList.remove('intro-fading', 'tab-cascade');
     overlay.setAttribute('aria-hidden', 'true');
     notifyWindowReady();
+    scheduleIdleRelease(document.hidden ? 0 : 4000);
   }
 
   function measure(run) {
@@ -108,33 +126,60 @@
     const rect = frame.getBoundingClientRect();
     const origin = gem.getBoundingClientRect();
     const panel = G.vfxViewport || document.getElementById('tab-' + tab);
-    const viewport = panel.getBoundingClientRect();
-    const items = [];
-    run.items.forEach(clearSeed);
-    for (const el of G.vfxTargets(tab, launch)) {
+    const viewport = (panel || frame).getBoundingClientRect();
+    const prevByEl = new Map(run.items.map((it) => [it.el, it]));
+    const nextItems = [];
+    const nextSet = new Set();
+    let observedAny = false;
+    run.observer.disconnect();
+    for (const el of G.vfxTargets(tab, launch) || []) {
+      if (!el || typeof el.getBoundingClientRect !== 'function') continue;
       run.observer.observe(el);
+      observedAny = true;
       const r = el.getBoundingClientRect();
-      const bounds = panel.contains(el) ? viewport : rect;
+      const bounds = panel && panel.contains(el) ? viewport : rect;
       const top = Math.max(bounds.top, r.top), left = Math.max(bounds.left, r.left);
       const bottom = Math.min(bounds.bottom, r.bottom), right = Math.min(bounds.right, r.right);
       if (right - left < 4 || bottom - top < 4) continue;
-      items.push({ el, width: right - left, x: left + (right - left) * (G.vfxAnchor?.(el, launch) ?? .5), y: top + Math.min(7, (bottom - top) / 2) });
+      const width = right - left;
+      const x = left + width * (G.vfxAnchor?.(el, launch) ?? .5);
+      const y = top + Math.min(7, (bottom - top) / 2);
+      const existing = prevByEl.get(el);
+      if (existing) {
+        existing.width = width;
+        existing.x = x;
+        existing.y = y;
+        nextItems.push(existing);
+      } else {
+        nextItems.push({ el, width, x, y, isNew: true });
+      }
+      nextSet.add(el);
     }
-    items.sort((a, b) => a.y - b.y || a.x - b.x);
-    run.items = items.slice(0, 24);
+    for (const [oldEl, oldItem] of prevByEl) {
+      if (!nextSet.has(oldEl)) clearSeed(oldItem);
+    }
+    nextItems.sort((a, b) => a.y - b.y || a.x - b.x);
+    const kept = nextItems.slice(0, 24);
+    for (let i = 24; i < nextItems.length; i++) {
+      if (!nextItems[i].isNew) clearSeed(nextItems[i]);
+    }
+    run.items = kept;
     const targets = [];
-    const single = !launch && items.length === 1;
+    const single = !launch && kept.length === 1;
     run.items.forEach((item, index) => {
-      const delay = index * (launch ? .018 : .04);
-      const travel = (single ? .215 : .174) + Math.min(.065, item.y * .0001);
-      item.impact = delay + travel;
-      targets.push(item.x, item.y, delay, travel);
+      if (item.isNew) {
+        item.delay = index * (launch ? .018 : .04);
+        item.travel = (single ? .215 : .174) + Math.min(.065, item.y * .0001);
+        item.impact = item.delay + item.travel;
+        delete item.isNew;
+        item.el.classList.add('gem-seed');
+      }
+      targets.push(item.x, item.y, item.delay, item.travel);
       // A lone full-width form gets two more landing points on the same rim.
       if (single && item.width > 440) {
         const dx = item.width * .36;
-        targets.push(item.x - dx, item.y, .04, travel, item.x + dx, item.y, .08, travel);
+        targets.push(item.x - dx, item.y, .04, item.travel, item.x + dx, item.y, .08, item.travel);
       }
-      item.el.classList.add('gem-seed');
     });
     run.layout = {
       frame: [rect.left, rect.top, rect.width, rect.height],
@@ -144,11 +189,13 @@
       gem: [origin.x + origin.width / 2, origin.y + origin.height / 2],
       targets: new Float32Array(targets),
     };
+    run.ignoreNextResize = observedAny;
     run.dirty = false;
   }
 
   const clamp = n => Math.min(1, Math.max(0, n));
   function render(run, elapsed) {
+    if (innerWidth < 2 || innerHeight < 2) return;
     const { launch } = run;
     const time = launch ? elapsed / 1000 : -1;
     const flow = launch ? time - 2.1 : elapsed / 1000;
@@ -182,13 +229,23 @@
   }
 
   function play(tab, launch, freeze) {
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = 0;
+    }
     if (activeRun) finishIntroImmediately();
     const duration = launch ? 3850 : 980;
     if (disabled() || freeze >= duration) return finishIntroImmediately();
     const run = {
-      tab, launch, duration, dirty: true, items: [], palette: AURA_PALETTES[getCurrentAura()],
-      observer: new ResizeObserver(() => { run.dirty = true; }),
+      tab, launch, duration, dirty: true, ignoreNextResize: false, items: [], palette: AURA_PALETTES[getCurrentAura()],
     };
+    run.observer = new ResizeObserver(() => {
+      if (run.ignoreNextResize) {
+        run.ignoreNextResize = false;
+        return;
+      }
+      run.dirty = true;
+    });
     activeRun = run;
     function fail(error) {
       finishIntroImmediately();
@@ -255,7 +312,10 @@
     if (activeRun) activeRun.dirty = true;
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && activeRun) finishIntroImmediately();
+    if (document.hidden) {
+      if (activeRun) finishIntroImmediately();
+      scheduleIdleRelease(0);
+    }
   });
   document.addEventListener('scroll', e => {
     if (activeRun && (e.target === G.vfxViewport || e.target.classList?.contains('tab-panel'))) activeRun.dirty = true;

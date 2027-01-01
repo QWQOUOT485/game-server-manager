@@ -13,8 +13,8 @@
     vfxViewport: viewport,
     vfxTargets(name, launch) {
       if (!launch) {
-        if (name === 'editor') return [document.getElementById('server-form')];
-        return [document.querySelector(panels[name])];
+        if (name === 'editor') return [document.getElementById('server-form')].filter(Boolean);
+        return [document.querySelector(panels[name])].filter(Boolean);
       }
       return document.querySelectorAll('.shell > .card, #update-banner, #modal-update .modal-card');
     },

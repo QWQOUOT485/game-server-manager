@@ -91,13 +91,18 @@
         c += spectrum(.6)*exp(-r*7.)*(1.-smoothstep(.78,1.28,time));
       }
       if (time>1. && time<2.42) {
-        c += architecture(p-frame.xy);
-        float x = (p.x-frame.x)/frame.z;
+        vec2 fp = p-frame.xy;
+        vec2 fh = frame.zw*.5;
+        vec2 fq = abs(fp-fh)-fh+radius;
+        float frameDist = length(max(fq,0.))+min(max(fq.x,fq.y),0.)-radius;
+        float inFrame = 1.-smoothstep(-1.5,4.,frameDist);
+        c += architecture(fp);
+        float x = fp.x/frame.z;
         float d = p.y-front(x,sweep).y;
         float hot = .65+.35*sin(94.*x+time*19.+sin(184.*x-time*25.));
         float grid = pow(abs(cos(.23*p.y)*cos(.23*p.x)),10.);
         c += (core*line(d,2.2)*2.+spectrum(hot)*line(d,32.)*.53
-          + prism*grid*line(d,102.)*.21*step(d,0.))*smoothstep(1.16,1.28,time)*(1.-smoothstep(2.23,2.4,time));
+          + prism*grid*line(d,102.)*.21*step(d,0.))*inFrame*smoothstep(1.16,1.28,time)*(1.-smoothstep(2.23,2.4,time));
       }
       if (flow>=0.) {
         vec2 q = p-gem;

@@ -123,14 +123,26 @@ describe('Frontend i18n & zero-CJK guard', () => {
     );
   });
 
-  it('has zero hardcoded CJK in non-locale renderer JS files (including tauri-bridge.js)', () => {
+  it('has zero hardcoded CJK in non-locale renderer JS files (including vfx/, agent intro, and tauri-bridge.js)', () => {
+    function collectJsFiles(dir) {
+      const results = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name === 'locales') continue;
+          results.push(...collectJsFiles(full));
+        } else if (entry.name.endsWith('.js') && entry.name !== 'i18n.js') {
+          results.push(full);
+        }
+      }
+      return results;
+    }
+
     const desktopJsDir = path.join(root, 'apps', 'desktop', 'src', 'renderer', 'js');
-    const jsFiles = fs
-      .readdirSync(desktopJsDir)
-      .filter((f) => f.endsWith('.js') && f !== 'i18n.js')
-      .map((f) => path.join(desktopJsDir, f));
+    const jsFiles = collectJsFiles(desktopJsDir);
     jsFiles.push(
       path.join(root, 'apps', 'agent', 'src', 'renderer', 'agent.js'),
+      path.join(root, 'apps', 'agent', 'src', 'renderer', 'intro.js'),
       path.join(root, 'apps', 'agent', 'src', 'renderer', 'tauri-bridge.js')
     );
 

@@ -21,6 +21,8 @@
   }
 
   function switchFilesSubtab(subName) {
+    const next = document.getElementById(`files-sub-${subName}`);
+    const changed = Boolean(next && !next.classList.contains('active'));
     document.querySelectorAll('#files-subtabs .subtab').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.subtab === subName);
     });
@@ -30,6 +32,7 @@
     if (subName === 'props') void refreshProperties();
     else if (subName === 'mods') void refreshMods();
     else if (subName === 'logs') void refreshLogsList();
+    if (changed) G.playTabVfx?.('files');
   }
 
   function humanizePropKey(key) {

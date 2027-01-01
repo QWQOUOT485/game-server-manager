@@ -715,9 +715,32 @@ window.GSM_LOCALES.en = {
   'btn.saveChanges': 'Save Changes',
   'toast.selectServer': 'Please select a server first',
 
-  // Launch Intro Animation
+  // Window Controls & Launch Intro Animation
+  'win.minimize': 'Minimize',
+  'win.maximize': 'Maximize',
+  'win.restore': 'Restore',
+  'win.close': 'Minimize to Tray',
   'intro.skip': 'Skip Intro',
   'intro.skipAlways': 'Skip on startup',
   'intro.replayTitle': 'Click to replay launch animation',
+  'intro.auraTitle': 'Switch crystal & particle aura',
+  'intro.aura.prismatic': 'Prismatic',
+  'intro.aura.platinum': 'Platinum',
+  'intro.aura.aurora': 'Aurora',
   'gl.showIntro': 'Play prism shatter launch animation on startup',
+  'gl.tabVfx': 'Play crystal light-stream transition when switching tabs',
+  'gl.introAura': 'Launch crystal & particle aura',
+  'gl.introPreview': 'Preview Intro',
+
+  // Display Scale & Font Size Controls
+  'display.btnTitle': 'Adjust UI scale and font size',
+  'display.popoverTitle': 'Display & Typography',
+  'display.uiScale': 'UI Scale',
+  'display.fontSize': 'Font Size',
+  'display.reset': 'Reset',
+  'display.shortcutHint': 'Shortcuts: Ctrl + / - zoom · Ctrl + 0 reset',
+  'display.presetSmall': '85%',
+  'display.presetNormal': 'Default',
+  'display.presetLarge': '115%',
+  'display.presetXL': '130%',
 };

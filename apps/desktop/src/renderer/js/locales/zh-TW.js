@@ -715,9 +715,32 @@ window.GSM_LOCALES['zh-TW'] = {
   'btn.saveChanges': '儲存變更',
   'toast.selectServer': '請先選擇伺服器',
 
-  // Launch Intro Animation
+  // Window Controls & Launch Intro Animation
+  'win.minimize': '最小化',
+  'win.maximize': '最大化',
+  'win.restore': '還原視窗',
+  'win.close': '縮小至系統匣',
   'intro.skip': '跳過動畫',
   'intro.skipAlways': '下次自動略過',
   'intro.replayTitle': '點擊重播啟動動畫',
+  'intro.auraTitle': '切換寶石與粒子色系',
+  'intro.aura.prismatic': '雙相星晶',
+  'intro.aura.platinum': '冰晶白金',
+  'intro.aura.aurora': '星穹藍紫',
   'gl.showIntro': '開啟程式時播放稜鏡破碎啟動動畫',
+  'gl.tabVfx': '切換分頁時播放寶石流光生長動效',
+  'gl.introAura': '啟動寶石與粒子色系',
+  'gl.introPreview': '預覽啟動動效',
+
+  // Display Scale & Font Size Controls
+  'display.btnTitle': '調整介面比例與字體大小',
+  'display.popoverTitle': '顯示比例與字體',
+  'display.uiScale': 'UI 縮放比例',
+  'display.fontSize': '字體大小',
+  'display.reset': '重設',
+  'display.shortcutHint': '快捷鍵：Ctrl + / - 縮放 · Ctrl + 0 重設',
+  'display.presetSmall': '小 85%',
+  'display.presetNormal': '標準',
+  'display.presetLarge': '大 115%',
+  'display.presetXL': '特大 130%',
 };

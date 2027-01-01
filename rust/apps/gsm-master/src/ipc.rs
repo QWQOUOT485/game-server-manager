@@ -1951,3 +1951,83 @@ pub async fn gsm_import_lan_server(
     state.refresh_tray();
     Ok(saved)
 }
+
+#[tauri::command]
+pub async fn gsm_window_ready(
+    window: tauri::Window,
+    state: State<'_, Arc<MasterAppState>>,
+) -> Result<(), String> {
+    state.window_revealed.store(true, Ordering::SeqCst);
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn gsm_window_minimize(window: tauri::Window) -> Result<(), String> {
+    window.minimize().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn gsm_window_toggle_maximize(window: tauri::Window) -> Result<bool, String> {
+    let currently = window.is_maximized().map_err(|e| e.to_string())?;
+    if currently {
+        window.unmaximize().map_err(|e| e.to_string())?;
+    } else {
+        window.maximize().map_err(|e| e.to_string())?;
+    }
+    let next = window.is_maximized().unwrap_or(!currently);
+    let _ = window.emit("gsm:windowState", serde_json::json!({ "maximized": next }));
+    Ok(next)
+}
+
+#[tauri::command]
+pub async fn gsm_window_is_maximized(window: tauri::Window) -> Result<bool, String> {
+    window.is_maximized().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn gsm_window_close(window: tauri::Window) -> Result<(), String> {
+    window.close().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn gsm_window_start_drag(window: tauri::Window) -> Result<(), String> {
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn gsm_window_start_resize(
+    window: tauri::Window,
+    direction: String,
+) -> Result<(), String> {
+    let dir = match direction.trim().to_ascii_lowercase().as_str() {
+        "n" => tauri_runtime::ResizeDirection::North,
+        "s" => tauri_runtime::ResizeDirection::South,
+        "e" => tauri_runtime::ResizeDirection::East,
+        "w" => tauri_runtime::ResizeDirection::West,
+        "ne" => tauri_runtime::ResizeDirection::NorthEast,
+        "nw" => tauri_runtime::ResizeDirection::NorthWest,
+        "se" => tauri_runtime::ResizeDirection::SouthEast,
+        "sw" => tauri_runtime::ResizeDirection::SouthWest,
+        other => return Err(format!("Unsupported resize direction: {other}")),
+    };
+    window
+        .start_resize_dragging(dir)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn gsm_window_set_zoom(
+    window: tauri::WebviewWindow,
+    scale: f64,
+) -> Result<f64, String> {
+    let clamped = if scale.is_finite() {
+        scale.clamp(0.75, 1.50)
+    } else {
+        1.0
+    };
+    window.set_zoom(clamped).map_err(|e| e.to_string())?;
+    Ok(clamped)
+}

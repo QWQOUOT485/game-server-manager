@@ -129,6 +129,16 @@
       invoke('gsm_shutdown_all_nodes', { countdownSec: countdownSec == null ? null : Number(countdownSec) }),
     regenerateAgentKey: () => invoke('gsm_regenerate_agent_key'),
 
+    // Frameless window controls
+    windowReady: () => invoke('gsm_window_ready'),
+    windowMinimize: () => invoke('gsm_window_minimize'),
+    windowToggleMaximize: () => invoke('gsm_window_toggle_maximize'),
+    windowIsMaximized: () => invoke('gsm_window_is_maximized'),
+    windowClose: () => invoke('gsm_window_close'),
+    windowStartDrag: () => invoke('gsm_window_start_drag'),
+    windowStartResize: (direction) => invoke('gsm_window_start_resize', { direction }),
+    windowSetZoom: (scale) => invoke('gsm_window_set_zoom', { scale: Number(scale) }),
+
     // Live event subscriptions
     onSnapshotUpdated: (cb) => subscribe('gsm:snapshotUpdated', cb),
     onConsoleLog: (cb) => subscribe('gsm:consoleLog', cb),
@@ -142,6 +152,7 @@
     onLanUpdated: (cb) => subscribe('gsm:lanUpdated', cb),
     onNodesUpdated: (cb) => subscribe('gsm:nodesUpdated', cb),
     onProfilesUpdated: (cb) => subscribe('gsm:profilesUpdated', cb),
+    onWindowState: (cb) => subscribe('gsm:windowState', cb),
   };
 
   // Wire Tauri v2 native drag-and-drop paths into the mods dropzone.

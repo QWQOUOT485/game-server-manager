@@ -279,6 +279,7 @@ pub struct MasterAppState {
     pub sync_lock: AsyncMutex<()>,
     pub is_quitting: AtomicBool,
     pub quit_prompt_in_flight: AtomicBool,
+    pub window_revealed: AtomicBool,
     pub mutex_handle: Mutex<isize>,
     pub app_handle: AppHandle,
 }
@@ -773,11 +774,22 @@ fn main() {
                 sync_lock: AsyncMutex::new(()),
                 is_quitting: AtomicBool::new(false),
                 quit_prompt_in_flight: AtomicBool::new(false),
+                window_revealed: AtomicBool::new(false),
                 mutex_handle: Mutex::new(mutex_handle),
                 app_handle: handle.clone(),
             });
 
             app.manage(state.clone());
+
+            // Fallback reveal in case frontend startup fails before invoking gsm_window_ready
+            let st_reveal = state.clone();
+            let h_reveal = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                if !st_reveal.window_revealed.swap(true, Ordering::SeqCst) {
+                    show_main_window(&h_reveal);
+                }
+            });
 
             // System Tray
             let open_i = MenuItemBuilder::with_id("open", "Open Game Server Manager").build(app)?;
@@ -979,8 +991,8 @@ fn main() {
 
             Ok(())
         })
-        .on_window_event(|win, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|win, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 if let Some(st) = win.app_handle().try_state::<Arc<MasterAppState>>() {
                     if !st.is_quitting.load(Ordering::SeqCst) {
                         api.prevent_close();
@@ -988,6 +1000,14 @@ fn main() {
                     }
                 }
             }
+            WindowEvent::Resized(_) => {
+                let maximized = win.is_maximized().unwrap_or(false);
+                let _ = win.emit(
+                    "gsm:windowState",
+                    serde_json::json!({ "maximized": maximized }),
+                );
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             ipc::gsm_get_initial_state,
@@ -1056,6 +1076,14 @@ fn main() {
             ipc::gsm_shutdown_all_on_node,
             ipc::gsm_shutdown_all_nodes,
             ipc::gsm_import_lan_server,
+            ipc::gsm_window_ready,
+            ipc::gsm_window_minimize,
+            ipc::gsm_window_toggle_maximize,
+            ipc::gsm_window_is_maximized,
+            ipc::gsm_window_close,
+            ipc::gsm_window_start_drag,
+            ipc::gsm_window_start_resize,
+            ipc::gsm_window_set_zoom,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Game Server Manager");

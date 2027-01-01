@@ -82,11 +82,15 @@
       installBtn.disabled = !check.asset || isUpdating;
       installBtn.textContent = check.installMode === 'dev' ? t('updDevInstall') : t('updInstall');
     }
-    modal.classList.remove('hidden');
+    if (modal.classList.contains('hidden')) {
+      modal.classList.remove('hidden');
+      window.GSM_APP.showPanel('update');
+    }
   }
 
   function hideUpdateModal() {
     if (isUpdating) return;
+    window.GSM_APP.stopTabVfx?.();
     document.getElementById('modal-update')?.classList.add('hidden');
   }
 
@@ -226,6 +230,12 @@
     document.getElementById('f-discord-announce-ch').value = profile?.discord?.announceChannelId || '';
     document.getElementById('btn-delete-srv').classList.toggle('hidden', !isEdit);
     card.classList.remove('hidden');
+    window.GSM_APP.showPanel('editor');
+  }
+
+  function hideEditor() {
+    window.GSM_APP.stopTabVfx?.();
+    document.getElementById('editor-card').classList.add('hidden');
   }
 
   function render(s) {
@@ -481,6 +491,8 @@
       if (!panel) return;
       const willShow = panel.classList.contains('hidden');
       panel.classList.toggle('hidden', !willShow);
+      if (willShow) window.GSM_APP.showPanel('discord');
+      else window.GSM_APP.stopTabVfx?.();
       e.currentTarget.textContent = willShow ? t('discordCloseConfig') : t('discordConfigure');
     });
     ['chk-discord-enabled', 'chk-discord-standby', 'd-token', 'd-locale', 'd-admin-users', 'd-admin-roles'].forEach(
@@ -512,9 +524,7 @@
       }
     });
     document.getElementById('btn-add-server').addEventListener('click', () => openEditor(null));
-    document.getElementById('btn-close-editor').addEventListener('click', () => {
-      document.getElementById('editor-card').classList.add('hidden');
-    });
+    document.getElementById('btn-close-editor').addEventListener('click', hideEditor);
     document.getElementById('btn-pick-dir').addEventListener('click', async () => {
       const dir = await window.gsmAgent.pickFolder();
       if (dir) document.getElementById('f-workdir').value = dir;
@@ -527,7 +537,7 @@
       const id = document.getElementById('f-id').value.trim();
       if (!id || !confirm(t('confirmDelete'))) return;
       const ok = await act(() => window.gsmAgent.deleteProfile(id), t('toastDeleted'));
-      if (ok) document.getElementById('editor-card').classList.add('hidden');
+      if (ok) hideEditor();
     });
     document.getElementById('server-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -568,7 +578,7 @@
           }),
         t('toastPathSaved')
       );
-      if (ok) document.getElementById('editor-card').classList.add('hidden');
+      if (ok) hideEditor();
     });
     document.getElementById('btn-check-update').addEventListener('click', () => {
       void triggerCheckUpdate();

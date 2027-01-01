@@ -19,7 +19,12 @@
         "height": 640,
         "minWidth": 680,
         "minHeight": 500,
-        "backgroundColor": "#08090d",
+        "center": true,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "noRedirectionBitmap": true,
+        "visible": false,
         "resizable": true
       }
     ]

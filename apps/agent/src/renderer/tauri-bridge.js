@@ -60,8 +60,17 @@
     openUpdateLog: () => invoke('agent_open_update_log'),
     openAppLogsFolder: () => invoke('agent_open_app_logs_folder'),
     clearAppLogs: () => invoke('agent_clear_app_logs'),
+    windowReady: () => invoke('agent_window_ready'),
+    windowMinimize: () => invoke('agent_window_minimize'),
+    windowToggleMaximize: () => invoke('agent_window_toggle_maximize'),
+    windowIsMaximized: () => invoke('agent_window_is_maximized'),
+    windowClose: () => invoke('agent_window_close'),
+    windowStartDrag: () => invoke('agent_window_start_drag'),
+    windowStartResize: (direction) => invoke('agent_window_start_resize', { direction }),
+    windowSetZoom: (scale) => invoke('agent_window_set_zoom', { scale: Number(scale) }),
     onStateUpdated: (cb) => subscribe('agent:stateUpdated', cb),
     onUpdateAvailable: (cb) => subscribe('agent:updateAvailable', cb),
     onUpdateProgress: (cb) => subscribe('agent:updateProgress', cb),
+    onWindowState: (cb) => subscribe('agent:windowState', cb),
   };
 })();

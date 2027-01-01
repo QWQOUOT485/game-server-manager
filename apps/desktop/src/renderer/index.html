@@ -3,18 +3,20 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://cdn.discordapp.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; script-src 'self';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://cdn.discordapp.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self';" />
   <title data-i18n="app.title">Game Server Manager - 通用遊戲伺服器管理中心</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" />
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./window.css" />
 </head>
 <body>
-  <!-- Interactive Prism Shatter Launch Intro Overlay -->
+  <!-- Interactive WebGL2 Crystal Shatter Launch Intro Overlay -->
   <div id="launch-intro" class="launch-intro hidden" aria-hidden="true">
     <canvas id="intro-canvas" class="intro-canvas"></canvas>
     <div class="intro-controls">
+      <button type="button" id="btn-intro-aura" class="intro-aura-btn" data-i18n-title="intro.auraTitle" title="切換寶石與粒子色系">
+        <span class="aura-dot" aria-hidden="true"></span>
+        <span id="intro-aura-label" data-i18n="intro.aura.prismatic">雙相星晶</span>
+      </button>
       <label class="intro-skip-pref">
         <input type="checkbox" id="chk-intro-skip-always" />
         <span data-i18n="intro.skipAlways">下次自動略過</span>
@@ -23,14 +25,124 @@
     </div>
   </div>
 
-  <div class="ambient-bg" aria-hidden="true">
-    <div class="ambient-grid"></div>
-    <span class="orb orb-1"></span>
-    <span class="orb orb-2"></span>
-    <span class="orb orb-3"></span>
-    <div class="cursor-glow" id="cursor-glow"></div>
+  <!-- 8-Edge Resize Handles for Frameless Transparent Window -->
+  <div class="win-resize-layer" aria-hidden="true">
+    <div class="win-resize-edge edge-n" data-resize="n"></div>
+    <div class="win-resize-edge edge-s" data-resize="s"></div>
+    <div class="win-resize-edge edge-e" data-resize="e"></div>
+    <div class="win-resize-edge edge-w" data-resize="w"></div>
+    <div class="win-resize-edge edge-ne" data-resize="ne"></div>
+    <div class="win-resize-edge edge-nw" data-resize="nw"></div>
+    <div class="win-resize-edge edge-se" data-resize="se"></div>
+    <div class="win-resize-edge edge-sw" data-resize="sw"></div>
   </div>
-  <div class="app-shell">
+
+  <div id="window-frame" class="window-frame">
+    <div class="ambient-bg" aria-hidden="true">
+      <div class="ambient-grid"></div>
+      <span class="orb orb-1"></span>
+      <span class="orb orb-2"></span>
+      <span class="orb orb-3"></span>
+      <div class="cursor-glow" id="cursor-glow"></div>
+    </div>
+
+    <!-- Sleek Custom Frameless Titlebar -->
+    <div class="window-titlebar" id="window-titlebar" data-tauri-drag-region>
+      <div class="titlebar-left" data-tauri-drag-region>
+        <img src="./brand-icon.png" class="titlebar-ico" alt="" width="16" height="16" />
+        <span class="titlebar-name">Game Server Manager</span>
+        <span class="titlebar-ver" id="titlebar-ver-label">v0.9.1</span>
+      </div>
+
+      <div class="titlebar-center" data-tauri-drag-region>
+        <!-- 頂部鑲嵌核心寶石（啟動時由此傾瀉粒子光流生成各細項，平時點擊可重播動效） -->
+        <button type="button" id="top-prism-gem" class="top-prism-gem" data-i18n-title="intro.replayTitle" title="點擊重播啟動動畫" aria-label="Core Prism">
+          <span class="top-gem-halo" aria-hidden="true"></span>
+          <svg class="top-gem-svg" viewBox="0 0 28 28" width="20" height="20" aria-hidden="true">
+            <defs>
+              <linearGradient id="topGemFacetL" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="var(--gem-core, #f8fbff)" />
+                <stop offset="100%" stop-color="var(--gem-mid, #93a8ff)" />
+              </linearGradient>
+              <linearGradient id="topGemFacetR" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="var(--gem-mid, #93a8ff)" />
+                <stop offset="100%" stop-color="var(--gem-deep, #6d4aff)" />
+              </linearGradient>
+              <linearGradient id="topGemCore" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98" />
+                <stop offset="100%" stop-color="var(--gem-core, #e2ebff)" stop-opacity="0.65" />
+              </linearGradient>
+            </defs>
+            <polygon points="14,2 24,14 14,26 4,14" fill="url(#topGemFacetR)" stroke="rgba(255,255,255,0.52)" stroke-width="0.9" />
+            <polygon points="14,2 14,26 4,14" fill="url(#topGemFacetL)" opacity="0.92" />
+            <polygon points="14,2 24,14 14,14" fill="rgba(255,255,255,0.28)" />
+            <polygon points="14,26 4,14 14,14" fill="rgba(8,10,18,0.28)" />
+            <polygon points="14,7.5 19,14 14,20.5 9,14" fill="url(#topGemCore)" />
+            <line x1="14" y1="2" x2="14" y2="26" stroke="rgba(255,255,255,0.4)" stroke-width="0.7" />
+            <line x1="4" y1="14" x2="24" y2="14" stroke="rgba(255,255,255,0.3)" stroke-width="0.6" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="titlebar-right">
+        <button type="button" id="btn-titlebar-display" class="titlebar-display-btn" data-i18n-title="display.btnTitle" title="調整介面比例與字體大小" aria-expanded="false" aria-controls="display-scale-popover">
+          <span class="display-aa" aria-hidden="true">Aa</span>
+          <span id="titlebar-display-pct">100%</span>
+        </button>
+        <button type="button" id="btn-titlebar-aura" class="titlebar-aura-btn" data-i18n-title="intro.auraTitle" title="切換寶石與粒子色系">
+          <span class="aura-dot" aria-hidden="true"></span>
+          <span id="titlebar-aura-label" data-i18n="intro.aura.prismatic">雙相星晶</span>
+        </button>
+        <span class="titlebar-divider" aria-hidden="true"></span>
+        <button type="button" id="btn-win-min" class="win-ctrl-btn" data-i18n-title="win.minimize" title="最小化" aria-label="Minimize">
+          <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        </button>
+        <button type="button" id="btn-win-max" class="win-ctrl-btn" data-i18n-title="win.maximize" title="最大化" aria-label="Maximize">
+          <svg class="win-ico-max" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+          <svg class="win-ico-restore" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><rect x="1.8" y="3.6" width="6.2" height="6.2" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.15"/><path d="M4 3.6V2.5a1 1 0 0 1 1-1h4.2a1 1 0 0 1 1 1v4.2a1 1 0 0 1-1 1H8" fill="none" stroke="currentColor" stroke-width="1.15"/></svg>
+        </button>
+        <button type="button" id="btn-win-close" class="win-ctrl-btn win-ctrl-close" data-i18n-title="win.close" title="縮小至系統匣" aria-label="Close">
+          <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2.6 2.6l6.8 6.8M9.4 2.6L2.6 9.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Display Scale & Font Size Popover -->
+    <div id="display-scale-popover" class="display-popover hidden" role="dialog" aria-modal="false">
+      <div class="display-popover-head">
+        <span class="display-popover-title" data-i18n="display.popoverTitle">顯示比例與字體</span>
+        <button type="button" id="btn-pop-display-reset" class="btn-ghost-sm" data-i18n="display.reset">重設</button>
+      </div>
+      <div class="display-control-group">
+        <div class="display-control-row">
+          <label for="pop-ui-scale" data-i18n="display.uiScale">UI 縮放比例</label>
+          <span class="display-readout" id="pop-ui-scale-val">100%</span>
+        </div>
+        <input type="range" id="pop-ui-scale" class="display-slider" min="80" max="135" step="5" value="100" />
+        <div class="display-preset-row">
+          <button type="button" class="display-chip" data-ui-scale="85">85%</button>
+          <button type="button" class="display-chip" data-ui-scale="100">100%</button>
+          <button type="button" class="display-chip" data-ui-scale="110">110%</button>
+          <button type="button" class="display-chip" data-ui-scale="125">125%</button>
+        </div>
+      </div>
+      <div class="display-control-group">
+        <div class="display-control-row">
+          <label for="pop-font-scale" data-i18n="display.fontSize">字體大小</label>
+          <span class="display-readout" id="pop-font-scale-val">100% · 13.5px</span>
+        </div>
+        <input type="range" id="pop-font-scale" class="display-slider" min="85" max="135" step="5" value="100" />
+        <div class="display-preset-row">
+          <button type="button" class="display-chip" data-font-scale="85" data-i18n="display.presetSmall">小 85%</button>
+          <button type="button" class="display-chip" data-font-scale="100" data-i18n="display.presetNormal">標準</button>
+          <button type="button" class="display-chip" data-font-scale="115" data-i18n="display.presetLarge">大 115%</button>
+          <button type="button" class="display-chip" data-font-scale="130" data-i18n="display.presetXL">特大 130%</button>
+        </div>
+      </div>
+      <div class="display-shortcut-hint" data-i18n="display.shortcutHint">快捷鍵：Ctrl + / - 縮放 · Ctrl + 0 重設</div>
+    </div>
+
+    <div class="app-shell">
     <!-- 左側邊欄 -->
     <aside class="sidebar">
       <div class="brand">
@@ -94,23 +206,6 @@
 
     <!-- 主工作區 -->
     <main class="workspace">
-      <!-- 頂部鑲嵌核心寶石（啟動時由此流光生成各細項，平時點擊可重播動效） -->
-      <button type="button" id="top-prism-gem" class="top-prism-gem" data-i18n-title="intro.replayTitle" title="點擊重播啟動動畫" aria-label="Core Prism">
-        <span class="top-gem-halo" aria-hidden="true"></span>
-        <svg class="top-gem-svg" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-          <defs>
-            <linearGradient id="topGemFill" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stop-color="#f8fafc" />
-              <stop offset="50%" stop-color="var(--gem-mid, #93c5fd)" />
-              <stop offset="100%" stop-color="var(--gem-deep, #475569)" />
-            </linearGradient>
-          </defs>
-          <polygon points="12,2 21,12 12,22 3,12" fill="url(#topGemFill)" stroke="rgba(255,255,255,0.55)" stroke-width="1" />
-          <polygon points="12,2 12,22 3,12" fill="rgba(255,255,255,0.18)" />
-          <polygon points="12,7.5 16.5,12 12,16.5 7.5,12" fill="rgba(255,255,255,0.92)" />
-        </svg>
-      </button>
-
       <!-- 頂部控制列 -->
       <header class="topbar" id="server-topbar">
         <div class="topbar-left">
@@ -862,6 +957,40 @@
               <span data-i18n="gl.showIntro">開啟程式時播放稜鏡破碎啟動動畫</span>
             </label>
           </div>
+          <div class="field span-2">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="gl-tab-vfx" checked />
+              <span data-i18n="gl.tabVfx">切換分頁時播放寶石流光生長動效</span>
+            </label>
+          </div>
+          <label class="field span-2">
+            <span data-i18n="gl.introAura">啟動寶石與粒子色系</span>
+            <div class="inline-sync-row">
+              <select id="gl-intro-aura">
+                <option value="prismatic" data-i18n="intro.aura.prismatic">雙相星晶</option>
+                <option value="platinum" data-i18n="intro.aura.platinum">冰晶白金</option>
+                <option value="aurora" data-i18n="intro.aura.aurora">星穹藍紫</option>
+              </select>
+              <button type="button" id="btn-gl-preview-intro" class="btn btn-secondary" data-i18n="gl.introPreview">預覽啟動動效</button>
+            </div>
+          </label>
+          <div class="field">
+            <div class="display-control-row">
+              <span data-i18n="display.uiScale">UI 縮放比例</span>
+              <span class="display-readout" id="gl-ui-scale-val">100%</span>
+            </div>
+            <input type="range" id="gl-ui-scale" class="display-slider" min="80" max="135" step="5" value="100" />
+          </div>
+          <div class="field">
+            <div class="display-control-row">
+              <span data-i18n="display.fontSize">字體大小</span>
+              <span class="display-readout" id="gl-font-scale-val">100% · 13.5px</span>
+            </div>
+            <div class="inline-sync-row">
+              <input type="range" id="gl-font-scale" class="display-slider" min="85" max="135" step="5" value="100" style="flex: 1;" />
+              <button type="button" id="btn-gl-display-reset" class="btn btn-secondary" data-i18n="display.reset">重設</button>
+            </div>
+          </div>
           <label class="field span-2">
             <span data-i18n="gl.rootDir">設定檔與 .env 資料目錄</span>
             <div class="inline-sync-row">
@@ -1276,6 +1405,7 @@
 
   <!-- Toast 通知容器 -->
   <div id="toast-container" class="toast-container"></div>
+  </div><!-- /#window-frame -->
 
   <script src="./js/tauri-bridge.js" charset="UTF-8"></script>
   <script src="./js/state.js" charset="UTF-8"></script>
@@ -1292,6 +1422,12 @@
   <script src="./js/lan.js" charset="UTF-8"></script>
   <script src="./js/updater.js" charset="UTF-8"></script>
   <script src="./js/settings.js" charset="UTF-8"></script>
+  <script src="./js/vfx/targets.js" charset="UTF-8"></script>
+  <script src="./js/vfx/palettes.js" charset="UTF-8"></script>
+  <script src="./js/vfx/shaders.js" charset="UTF-8"></script>
+  <script src="./js/vfx/geometry.js" charset="UTF-8"></script>
+  <script src="./js/vfx/engine.js" charset="UTF-8"></script>
+  <script src="./js/window.js"></script>
   <script src="./js/intro.js" charset="UTF-8"></script>
   <script src="./js/app.js" charset="UTF-8"></script>
 </body>

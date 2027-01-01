@@ -2,6 +2,8 @@
   const G = window.GSM_APP;
 
   function switchTab(tabName) {
+    const nextPanel = document.getElementById(`tab-${tabName}`);
+    const changed = Boolean(nextPanel && !nextPanel.classList.contains('active'));
     document.querySelectorAll('.tab').forEach((t) => {
       t.classList.toggle('active', t.dataset.tab === tabName);
     });
@@ -20,6 +22,9 @@
       void G.refreshLanTab?.();
     } else if (tabName === 'integrations') {
       void G.loadDiscordBotAppearance?.(true);
+    }
+    if (changed) {
+      G.playTabVfx?.(tabName);
     }
   }
 
@@ -200,7 +205,24 @@
     window.addEventListener('blur', hideGlow);
   }
 
+  function wireTabVfxToggle() {
+    const TAB_VFX_KEY = 'gsm_tab_vfx';
+    const chk = document.getElementById('gl-tab-vfx');
+    if (!chk) return;
+    chk.checked = localStorage.getItem(TAB_VFX_KEY) !== '0';
+    chk.addEventListener('change', (e) => {
+      const enabled = Boolean(e.target.checked);
+      localStorage.setItem(TAB_VFX_KEY, enabled ? '1' : '0');
+      if (!enabled) {
+        G.stopTabVfx?.();
+      }
+    });
+  }
+
   async function init() {
+    G.wireWindowChrome();
+    G.wireDisplayControls();
+    wireTabVfxToggle();
     wirePerfMode();
     wireLiquidBackdrop();
     wireNavigation();
@@ -388,6 +410,10 @@
     });
 
     const initial = await window.gsm.getInitialState();
+    if (initial?.appVersion) {
+      const tbVer = document.getElementById('titlebar-ver-label');
+      if (tbVer) tbVer.textContent = `v${initial.appVersion}`;
+    }
     G.state.rootDir = initial.rootDir || '';
     G.state.profiles = initial.profiles || [];
     G.state.nodes = initial.nodes || [];
@@ -428,6 +454,8 @@
         G.renderHeaderAndMetrics();
       }
     }, 1000);
+
+    G.previewTabVfx?.();
   }
 
   Object.assign(G, { switchTab, selectProfile });

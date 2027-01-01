@@ -194,6 +194,7 @@ struct AgentAppState {
     tls_lock: AsyncMutex<()>,
     is_quitting: AtomicBool,
     quit_prompt_in_flight: AtomicBool,
+    window_revealed: AtomicBool,
     mutex_handle: Mutex<isize>,
     app_handle: AppHandle,
 }
@@ -1134,6 +1135,87 @@ fn agent_clear_app_logs(state: State<'_, Arc<AgentAppState>>) -> gsm_core::Clear
     res
 }
 
+#[tauri::command]
+async fn agent_window_ready(
+    window: tauri::Window,
+    state: State<'_, Arc<AgentAppState>>,
+) -> Result<(), String> {
+    if !state.window_revealed.swap(true, Ordering::SeqCst) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn agent_window_minimize(window: tauri::Window) -> Result<(), String> {
+    window.minimize().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn agent_window_toggle_maximize(window: tauri::Window) -> Result<bool, String> {
+    let currently = window.is_maximized().map_err(|e| e.to_string())?;
+    if currently {
+        window.unmaximize().map_err(|e| e.to_string())?;
+    } else {
+        window.maximize().map_err(|e| e.to_string())?;
+    }
+    let next = window.is_maximized().unwrap_or(!currently);
+    let _ = window.emit("agent:windowState", serde_json::json!({ "maximized": next }));
+    Ok(next)
+}
+
+#[tauri::command]
+async fn agent_window_is_maximized(window: tauri::Window) -> Result<bool, String> {
+    window.is_maximized().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn agent_window_close(window: tauri::Window) -> Result<(), String> {
+    window.close().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn agent_window_start_drag(window: tauri::Window) -> Result<(), String> {
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn agent_window_start_resize(
+    window: tauri::Window,
+    direction: String,
+) -> Result<(), String> {
+    let dir = match direction.trim().to_ascii_lowercase().as_str() {
+        "n" => tauri_runtime::ResizeDirection::North,
+        "s" => tauri_runtime::ResizeDirection::South,
+        "e" => tauri_runtime::ResizeDirection::East,
+        "w" => tauri_runtime::ResizeDirection::West,
+        "ne" => tauri_runtime::ResizeDirection::NorthEast,
+        "nw" => tauri_runtime::ResizeDirection::NorthWest,
+        "se" => tauri_runtime::ResizeDirection::SouthEast,
+        "sw" => tauri_runtime::ResizeDirection::SouthWest,
+        other => return Err(format!("Unsupported resize direction: {other}")),
+    };
+    window
+        .start_resize_dragging(dir)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn agent_window_set_zoom(
+    window: tauri::WebviewWindow,
+    scale: f64,
+) -> Result<f64, String> {
+    let clamped = if scale.is_finite() {
+        scale.clamp(0.75, 1.50)
+    } else {
+        1.0
+    };
+    window.set_zoom(clamped).map_err(|e| e.to_string())?;
+    Ok(clamped)
+}
+
 fn main() {
     ensure_rustls_ring_provider();
     let Some(mutex_handle) = acquire_single_instance_mutex("Local\\GSM_Agent_Tauri_SingleInstance")
@@ -1344,6 +1426,7 @@ fn main() {
                 tls_lock: AsyncMutex::new(()),
                 is_quitting: AtomicBool::new(false),
                 quit_prompt_in_flight: AtomicBool::new(false),
+                window_revealed: AtomicBool::new(false),
                 mutex_handle: Mutex::new(mutex_handle),
                 app_handle: handle.clone(),
             });
@@ -1355,6 +1438,16 @@ fn main() {
             }
 
             app.manage(state.clone());
+
+            // Fallback reveal in case frontend startup fails before invoking agent_window_ready
+            let st_reveal = state.clone();
+            let h_reveal = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                if !st_reveal.window_revealed.swap(true, Ordering::SeqCst) {
+                    show_main_window(&h_reveal);
+                }
+            });
 
             // Build System Tray
             let open_i = MenuItemBuilder::with_id("open", "Open Agent Window").build(app)?;
@@ -1502,8 +1595,8 @@ fn main() {
 
             Ok(())
         })
-        .on_window_event(|win, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|win, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 if let Some(st) = win.app_handle().try_state::<Arc<AgentAppState>>() {
                     if !st.is_quitting.load(Ordering::SeqCst) {
                         api.prevent_close();
@@ -1511,6 +1604,14 @@ fn main() {
                     }
                 }
             }
+            WindowEvent::Resized(_) => {
+                let maximized = win.is_maximized().unwrap_or(false);
+                let _ = win.emit(
+                    "agent:windowState",
+                    serde_json::json!({ "maximized": maximized }),
+                );
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             agent_get_state,
@@ -1538,6 +1639,14 @@ fn main() {
             agent_open_update_log,
             agent_open_app_logs_folder,
             agent_clear_app_logs,
+            agent_window_ready,
+            agent_window_minimize,
+            agent_window_toggle_maximize,
+            agent_window_is_maximized,
+            agent_window_close,
+            agent_window_start_drag,
+            agent_window_start_resize,
+            agent_window_set_zoom,
         ])
         .run(tauri::generate_context!())
         .expect("error while running GSM Agent");
